@@ -69,6 +69,9 @@ interface SlateRepositoryContract {
     suspend fun buildPlaybackRequestForItem(itemKey: String, sourceIndex: Int = 0, episode: EpisodeModel? = null): PlaybackRequest?
     suspend fun buildPlaybackRequestForLive(channelKey: String): PlaybackRequest?
     suspend fun search(query: String): SearchResultsModel
+    suspend fun getSearchHistory(): List<String> = emptyList()
+    suspend fun recordSearchQuery(query: String): List<String> = emptyList()
+    suspend fun clearSearchHistory() {}
 
     suspend fun toggleSaved(itemKey: String, mediaType: MediaType): Boolean
     suspend fun toggleFavoriteChannel(channelKey: String): Boolean

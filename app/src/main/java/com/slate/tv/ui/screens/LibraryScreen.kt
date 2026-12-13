@@ -1,28 +1,49 @@
 package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.background
+import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
+import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
+import com.slate.tv.ui.components.LiveTvCard16x9
+import com.slate.tv.ui.components.PosterCard2x3
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateLoadingState
@@ -56,9 +77,11 @@ fun LibraryScreen(
     }
 
     val columnListState = remember(selectedSubTab) { LazyListState() }
+    val gridState = remember(selectedSubTab) { LazyGridState() }
     val carouselStates = rememberCarouselScrollStates(pageKey = selectedSubTab)
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
+    val noOpFocus = remember { { _: Boolean -> } }
 
     LaunchedEffect(selectedSubTab, syncProgress.lastSyncMs, refreshNonce) {
         isLoading = true
@@ -104,6 +127,106 @@ fun LibraryScreen(
                 SlateEmptyState(title = emptyTitle, subtitle = emptySubtitle)
             }
 
+            selectedSubTab == LibrarySubTab.SAVED -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(6),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = SlateSpace.s36,
+                        end = SlateSpace.s36,
+                        top = SlateSpace.s16,
+                        bottom = SlateSpace.s44,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s16),
+                ) {
+                    rows.forEachIndexed { rowIndex, row ->
+                        if (row.vodItems.isNotEmpty()) {
+                            item(
+                                key = "header_${row.id}",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "grid_header",
+                            ) {
+                                LibraryGridSectionHeader(
+                                    title = row.title,
+                                    mediaType = row.mediaType,
+                                    accentHex = row.accentHex,
+                                    countText = "${intFormat.format(row.vodItems.size)} saved",
+                                    modifier = Modifier.padding(top = if (rowIndex > 0) SlateSpace.s16 else 0.dp),
+                                )
+                            }
+
+                            gridItems(
+                                items = row.vodItems,
+                                key = { "${row.id}:${it.itemKey}" },
+                                contentType = { "poster_grid" },
+                            ) { card ->
+                                PosterCard2x3(
+                                    card = card,
+                                    onClick = { onVodClick(card) },
+                                    onFocusChanged = noOpFocus,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(2f / 3f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            selectedSubTab == LibrarySubTab.FAV_CHANNELS -> {
+                val favChannels = remember(rows) { rows.flatMap { it.liveItems }.distinctBy { it.channelKey } }
+                val headerRow = rows.firstOrNull()
+                val channelCountText = remember(favChannels.size) {
+                    val formatted = intFormat.format(favChannels.size)
+                    if (favChannels.size == 1) "$formatted channel" else "$formatted channels"
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = SlateSpace.s36,
+                        end = SlateSpace.s36,
+                        top = SlateSpace.s16,
+                        bottom = SlateSpace.s44,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s16),
+                ) {
+                    item(
+                        key = "header_fav_channels",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "grid_header",
+                    ) {
+                        LibraryGridSectionHeader(
+                            title = headerRow?.title ?: "Favorite Channels",
+                            mediaType = MediaType.LIVE_TV,
+                            accentHex = headerRow?.accentHex ?: 0xFFEF4444L,
+                            countText = channelCountText,
+                        )
+                    }
+
+                    gridItems(
+                        items = favChannels,
+                        key = { it.channelKey },
+                        contentType = { "live_grid" },
+                    ) { channel ->
+                        LiveTvCard16x9(
+                            liveCard = channel,
+                            onClick = { onLiveClick(channel) },
+                            onFocusChanged = noOpFocus,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f),
+                        )
+                    }
+                }
+            }
+
             else -> {
                 LazyColumn(
                     state = columnListState,
@@ -122,5 +245,54 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LibraryGridSectionHeader(
+    title: String,
+    mediaType: MediaType,
+    accentHex: Long,
+    countText: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = SlateTheme.colors
+    val typeLabel = when (mediaType) {
+        MediaType.LIVE_TV -> "LIVE TV"
+        MediaType.MOVIE -> "MOVIES"
+        MediaType.SERIES -> "SERIES"
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = SlateSize.savilleBlockWidth, height = SlateSize.savilleBlockHeight)
+                .background(Color(accentHex)),
+        )
+        Spacer(modifier = Modifier.width(SlateSpace.s10))
+        Text(
+            text = title,
+            style = SlateTheme.typography.rowHeading,
+            color = colors.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.width(SlateSpace.s10))
+        Text(
+            text = typeLabel,
+            style = SlateTheme.typography.techReadout,
+            color = colors.inkMuted,
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = countText,
+            style = SlateTheme.typography.metaTabular,
+            color = colors.inkMuted,
+            maxLines = 1,
+        )
     }
 }

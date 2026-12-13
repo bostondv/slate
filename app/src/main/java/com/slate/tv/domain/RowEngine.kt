@@ -455,25 +455,40 @@ object RowEngine {
             }
 
             CatalogSubTab.GENRES -> {
-                val targetGenres = if (genreId != null) {
-                    listOf(genreId to (GENRE_LABELS[genreId] ?: "Genre $genreId"))
-                } else {
-                    GENRE_ORDER.mapNotNull { gid -> GENRE_LABELS[gid]?.let { gid to it } }
-                }
-                for ((gid, gLabel) in targetGenres) {
+                if (genreId != null) {
+                    val gLabel = GENRE_LABELS[genreId] ?: "Genre $genreId"
                     val matching = gated
-                        .filter { hasGenre(it.genreIdsCsv, gid) }
+                        .filter { hasGenre(it.genreIdsCsv, genreId) }
                         .sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) }
-                    addRowIfViable(
-                        rows,
-                        "genre_${typeStr}_$gid",
-                        gLabel,
-                        mediaType,
-                        accent,
-                        "Popular First",
-                        matching,
-                        lastWatchedByKey = lastWatchedByKey,
-                    )
+                    if (matching.isNotEmpty()) {
+                        rows.add(
+                            ShelfRowModel(
+                                id = "genre_${typeStr}_$genreId",
+                                title = gLabel,
+                                mediaType = mediaType,
+                                accentHex = accent,
+                                sortCue = "${matching.size} Titles",
+                                cardStyle = ShelfCardStyle.POSTER_2_3,
+                                vodItems = matching.map { toMediaCard(it, lastWatchedAtMs = lastWatchedByKey[it.itemKey]) },
+                            ),
+                        )
+                    }
+                } else {
+                    val allSorted = gated
+                        .sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) }
+                    if (allSorted.isNotEmpty()) {
+                        rows.add(
+                            ShelfRowModel(
+                                id = "genre_${typeStr}_all",
+                                title = if (mediaType == MediaType.SERIES) "All Series" else "All Movies",
+                                mediaType = mediaType,
+                                accentHex = accent,
+                                sortCue = "${allSorted.size} Titles",
+                                cardStyle = ShelfCardStyle.POSTER_2_3,
+                                vodItems = allSorted.map { toMediaCard(it, lastWatchedAtMs = lastWatchedByKey[it.itemKey]) },
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -570,28 +585,43 @@ object RowEngine {
             }
 
             CatalogSubTab.FOLDERS -> {
-                val targetCategories = if (!categoryId.isNullOrBlank()) {
-                    categories.filter { it.categoryId == categoryId }
-                } else {
-                    categories.take(20)
-                }
                 val byCat = filteredAll.groupBy { it.categoryId }
-                for (cat in targetCategories) {
-                    val catItems = byCat[cat.categoryId].orEmpty()
+                val targetCategory = if (!categoryId.isNullOrBlank()) {
+                    categories.firstOrNull { it.categoryId == categoryId }
+                } else {
+                    categories.firstOrNull { !byCat[it.categoryId].isNullOrEmpty() } ?: categories.firstOrNull()
+                }
+
+                if (targetCategory != null) {
+                    val catItems = byCat[targetCategory.categoryId].orEmpty()
                         .sortedByDescendingOnce { if (it.matchConfidence > 0) it.qualityScore else it.addedEpochSec.toFloat() }
                     if (catItems.isNotEmpty()) {
                         rows.add(
                             ShelfRowModel(
-                                id = "folder_${typeStr}_${cat.categoryId}",
-                                title = LiveCuration.cleanCategoryName(cat.name),
+                                id = "folder_${typeStr}_${targetCategory.categoryId}",
+                                title = LiveCuration.cleanCategoryName(targetCategory.name),
                                 mediaType = mediaType,
                                 accentHex = accent,
                                 sortCue = "${catItems.size} Titles",
                                 cardStyle = ShelfCardStyle.POSTER_2_3,
-                                vodItems = catItems.take(30).map { toMediaCard(it, lastWatchedAtMs = lastWatchedByKey[it.itemKey]) },
+                                vodItems = catItems.map { toMediaCard(it, lastWatchedAtMs = lastWatchedByKey[it.itemKey]) },
                             ),
                         )
                     }
+                } else if (categoryId.isNullOrBlank() && filteredAll.isNotEmpty()) {
+                    val allItems = filteredAll
+                        .sortedByDescendingOnce { if (it.matchConfidence > 0) it.qualityScore else it.addedEpochSec.toFloat() }
+                    rows.add(
+                        ShelfRowModel(
+                            id = "folder_${typeStr}_all",
+                            title = if (mediaType == MediaType.SERIES) "All Series" else "All Movies",
+                            mediaType = mediaType,
+                            accentHex = accent,
+                            sortCue = "${allItems.size} Titles",
+                            cardStyle = ShelfCardStyle.POSTER_2_3,
+                            vodItems = allItems.map { toMediaCard(it, lastWatchedAtMs = lastWatchedByKey[it.itemKey]) },
+                        ),
+                    )
                 }
             }
         }
@@ -1373,7 +1403,10 @@ object RowEngine {
         9648 to "Mystery",
         10749 to "Romance",
         878 to "Sci-Fi",
+        10759 to "Action & Adventure",
+        10762 to "Kids",
         10765 to "Sci-Fi & Fantasy",
+        10768 to "War & Politics",
         53 to "Thriller",
         10752 to "War",
     )

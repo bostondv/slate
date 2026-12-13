@@ -1,25 +1,41 @@
 package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.background
+import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.domain.CatalogSubTab
@@ -32,6 +48,7 @@ import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.HeroStage
+import com.slate.tv.ui.components.PosterCard2x3
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateFilterChip
@@ -117,10 +134,14 @@ fun CatalogSectionScreen(
 
     val pageKey = mediaType to selectedSubTab
     val columnListState = remember(pageKey) { LazyListState() }
+    val gridState = remember(mediaType, selectedSubTab, selectedGenreId, selectedCategoryId) { LazyGridState() }
     val carouselStates = rememberCarouselScrollStates(pageKey = pageKey)
+    val isGridSubTab = selectedSubTab == CatalogSubTab.GENRES || selectedSubTab == CatalogSubTab.FOLDERS
+    val allCards = remember(rows) { rows.flatMap { it.vodItems }.distinctBy { it.itemKey } }
 
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
+    val noOpFocus = remember { { _: Boolean -> } }
     val onVodFocus = remember(pendingHeroFlow, columnListState) {
         { card: MediaCardModel ->
             if (columnListState.firstVisibleItemIndex == 0) {
@@ -287,7 +308,7 @@ fun CatalogSectionScreen(
                 SlateLoadingState(message = "Loading $sectionTitle…")
             }
 
-            rows.isEmpty() -> {
+            rows.isEmpty() || (isGridSubTab && allCards.isEmpty()) -> {
                 val (emptyTitle, emptySub) = when (selectedSubTab) {
                     CatalogSubTab.SAVED -> "No Saved $sectionTitle" to "Save titles from any detail page to build your watchlist."
                     CatalogSubTab.HISTORY -> "No Watch History" to "Titles you start watching will appear here."
@@ -295,6 +316,85 @@ fun CatalogSectionScreen(
                     else -> "No $sectionTitle Found" to "No titles matched this filter in your active playlist."
                 }
                 SlateEmptyState(title = emptyTitle, subtitle = emptySub)
+            }
+
+            isGridSubTab -> {
+                val gridHeaderTitle = rows.firstOrNull()?.title ?: when (selectedSubTab) {
+                    CatalogSubTab.GENRES -> genreOptions.firstOrNull { it.id == selectedGenreId }?.label ?: "All Genres"
+                    CatalogSubTab.FOLDERS -> categories.firstOrNull { it.categoryId == selectedCategoryId }?.name ?: sectionTitle
+                    else -> sectionTitle
+                }
+                val gridAccentHex = rows.firstOrNull()?.accentHex ?: sectionAccentHex
+                val countLabel = remember(allCards.size, mediaType) {
+                    val formatted = intFormat.format(allCards.size)
+                    val noun = if (mediaType == MediaType.MOVIE) {
+                        if (allCards.size == 1) "movie" else "movies"
+                    } else {
+                        "series"
+                    }
+                    "$formatted $noun"
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(6),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = SlateSpace.s36,
+                        end = SlateSpace.s36,
+                        top = SlateSpace.s8,
+                        bottom = SlateSpace.s44,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s16),
+                ) {
+                    item(
+                        key = "grid_header",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "grid_header",
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = SlateSize.savilleBlockWidth, height = SlateSize.savilleBlockHeight)
+                                    .background(Color(gridAccentHex)),
+                            )
+                            Spacer(modifier = Modifier.width(SlateSpace.s10))
+                            Text(
+                                text = gridHeaderTitle,
+                                style = SlateTheme.typography.rowHeading,
+                                color = colors.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = countLabel,
+                                style = SlateTheme.typography.metaTabular,
+                                color = colors.inkMuted,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    gridItems(
+                        items = allCards,
+                        key = { it.itemKey },
+                        contentType = { "poster_grid" },
+                    ) { card ->
+                        PosterCard2x3(
+                            card = card,
+                            onClick = { onVodClick(card) },
+                            onFocusChanged = noOpFocus,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(2f / 3f),
+                        )
+                    }
+                }
             }
 
             else -> {

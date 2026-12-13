@@ -1120,6 +1120,26 @@ class SlateRepository(
         }
     }
 
+    private fun searchHistoryKey(): String = "${KEY_SEARCH_HISTORY_PREFIX}$profileId"
+
+    override suspend fun getSearchHistory(): List<String> = withContext(Dispatchers.IO) {
+        decodeSearchHistory(prefs.getString(searchHistoryKey(), null))
+    }
+
+    override suspend fun recordSearchQuery(query: String): List<String> = withContext(Dispatchers.IO) {
+        val key = searchHistoryKey()
+        val existing = decodeSearchHistory(prefs.getString(key, null))
+        val updated = mergeSearchHistory(existing, query, MAX_SEARCH_HISTORY)
+        if (updated != existing) {
+            prefs.edit().putString(key, encodeSearchHistory(updated)).apply()
+        }
+        updated
+    }
+
+    override suspend fun clearSearchHistory() = withContext(Dispatchers.IO) {
+        prefs.edit().remove(searchHistoryKey()).apply()
+    }
+
     override suspend fun toggleSaved(itemKey: String, mediaType: MediaType): Boolean =
         activity.toggleSaved(itemKey, mediaType)
 
@@ -1761,8 +1781,43 @@ class SlateRepository(
         private const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_language"
         private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
         private const val KEY_PLAYLISTS_MIRROR = "playlists_mirror_json"
+        private const val KEY_SEARCH_HISTORY_PREFIX = "search_history_"
+        internal const val MAX_SEARCH_HISTORY = 12
         private const val SNAPSHOT_TTL_MS = CatalogSyncer.SNAPSHOT_TTL_MS
         private const val STARTUP_REFRESH_COOLDOWN_MS = 2L * 60L * 1000L
+
+        internal fun encodeSearchHistory(queries: List<String>): String {
+            val arr = JSONArray()
+            for (q in queries) {
+                val trimmed = q.trim()
+                if (trimmed.length >= 2) arr.put(trimmed)
+            }
+            return arr.toString()
+        }
+
+        internal fun decodeSearchHistory(raw: String?): List<String> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                val result = ArrayList<String>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i, "").trim()
+                    if (item.length >= 2) result.add(item)
+                }
+                result
+            }.getOrDefault(emptyList())
+        }
+
+        internal fun mergeSearchHistory(
+            existing: List<String>,
+            query: String,
+            maxItems: Int = MAX_SEARCH_HISTORY,
+        ): List<String> {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return existing
+            val deduplicated = existing.filterNot { it.equals(trimmed, ignoreCase = true) }
+            return (listOf(trimmed) + deduplicated).take(maxItems.coerceAtLeast(0))
+        }
 
         internal fun encodePlaylistsMirror(playlists: List<PlaylistConfigEntity>): String {
             val arr = org.json.JSONArray()

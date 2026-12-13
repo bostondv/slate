@@ -1,5 +1,10 @@
 package com.slate.tv.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
@@ -8,6 +13,8 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +30,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +52,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -60,6 +72,7 @@ import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateFilterChip
+import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
@@ -68,6 +81,7 @@ import com.slate.tv.ui.theme.SlateTheme
 import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class SearchFilter(val label: String) {
     ALL("All"),
@@ -79,6 +93,7 @@ enum class SearchFilter(val label: String) {
 /**
  * Instant FTS4 local search bar + type filter chips (All, Movies, Series, Live) + grouped pure rows.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     repository: SlateRepositoryContract,
@@ -88,6 +103,7 @@ fun SearchScreen(
 ) {
     val colors = SlateTheme.colors
     val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
 
     var field by remember { mutableStateOf(TextFieldValue("")) }
     val query = field.text
@@ -95,10 +111,35 @@ fun SearchScreen(
     var isSearching by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf(SearchResultsModel()) }
     var isInputFocused by remember { mutableStateOf(false) }
+    var searchHistory by remember { mutableStateOf<List<String>>(emptyList()) }
+    var voiceStatusMessage by remember { mutableStateOf<String?>(null) }
+    val voiceFocusRequester = remember { FocusRequester() }
     val searchInputFocusRequester = remember { FocusRequester() }
 
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (spoken.isNotEmpty()) {
+                voiceStatusMessage = null
+                field = TextFieldValue(spoken, TextRange(spoken.length))
+                if (spoken.length >= 2) {
+                    coroutineScope.launch {
+                        searchHistory = repository.recordSearchQuery(spoken)
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
-        runCatching { searchInputFocusRequester.requestFocus() }
+        runCatching { voiceFocusRequester.requestFocus() }
+        searchHistory = repository.getSearchHistory()
     }
 
     LaunchedEffect(query) {
@@ -161,8 +202,28 @@ fun SearchScreen(
     val totalHits = results.movies.size + results.series.size + results.liveChannels.size
     val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val carouselStates = rememberCarouselScrollStates(pageKey = query.trim() to filter)
-    val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
-    val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
+    val onVodClick = remember(onOpenDetail, query) {
+        { card: MediaCardModel ->
+            val trimmed = query.trim()
+            if (trimmed.length >= 2) {
+                coroutineScope.launch {
+                    searchHistory = repository.recordSearchQuery(trimmed)
+                }
+            }
+            onOpenDetail(card.itemKey)
+        }
+    }
+    val onLiveClick = remember(onPlayLive, query) {
+        { live: LiveCardModel ->
+            val trimmed = query.trim()
+            if (trimmed.length >= 2) {
+                coroutineScope.launch {
+                    searchHistory = repository.recordSearchQuery(trimmed)
+                }
+            }
+            onPlayLive(live.channelKey)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -220,6 +281,44 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
             ) {
+                SlateActionButton(
+                    onClick = {
+                        voiceStatusMessage = null
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                            )
+                            putExtra(
+                                RecognizerIntent.EXTRA_PROMPT,
+                                "Search movies, series, or live channels",
+                            )
+                        }
+                        runCatching { voiceLauncher.launch(intent) }.onFailure {
+                            voiceStatusMessage = "Voice search isn't available on this device — type to search."
+                            runCatching { searchInputFocusRequester.requestFocus() }
+                        }
+                    },
+                    primary = true,
+                    contentPadding = PaddingValues(horizontal = SlateSpace.s16, vertical = SlateSpace.s12),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .focusRequester(voiceFocusRequester),
+                ) { ink ->
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Voice search",
+                        tint = ink,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Voice",
+                        style = SlateTheme.typography.cardTitle,
+                        color = ink,
+                        maxLines = 1,
+                    )
+                }
+
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -251,12 +350,25 @@ fun SearchScreen(
                         }
                         BasicTextField(
                             value = field,
-                            onValueChange = { field = it },
+                            onValueChange = {
+                                voiceStatusMessage = null
+                                field = it
+                            },
                             singleLine = true,
                             textStyle = SlateTheme.typography.cardTitle.copy(color = colors.inkPrimary),
                             cursorBrush = SolidColor(colors.inkPrimary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { focusManager.moveFocus(FocusDirection.Down) }),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    val trimmed = field.text.trim()
+                                    if (trimmed.length >= 2) {
+                                        coroutineScope.launch {
+                                            searchHistory = repository.recordSearchQuery(trimmed)
+                                        }
+                                    }
+                                    focusManager.moveFocus(FocusDirection.Down)
+                                },
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(searchInputFocusRequester)
@@ -283,6 +395,7 @@ fun SearchScreen(
                         onClick = { field = TextFieldValue("") },
                         primary = false,
                         contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s12),
+                        modifier = Modifier.height(48.dp),
                     ) { ink ->
                         Icon(
                             imageVector = Icons.Outlined.Close,
@@ -297,6 +410,15 @@ fun SearchScreen(
                         )
                     }
                 }
+            }
+
+            voiceStatusMessage?.let { status ->
+                Text(
+                    text = status,
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkSecondary,
+                    maxLines = 2,
+                )
             }
 
             LazyRow(
@@ -315,12 +437,101 @@ fun SearchScreen(
 
         when {
             query.trim().length < 2 -> {
-                Text(
-                    text = "Type at least 2 characters to search movies, series, and live channels.",
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkMuted,
-                    modifier = Modifier.padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s8),
-                )
+                if (searchHistory.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s12),
+                        verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Recent Searches",
+                                style = SlateTheme.typography.cardTitle,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                            )
+                            SlateActionButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        repository.clearSearchHistory()
+                                        searchHistory = emptyList()
+                                    }
+                                },
+                                primary = false,
+                                contentPadding = PaddingValues(
+                                    horizontal = SlateSpace.s14,
+                                    vertical = SlateSpace.s8,
+                                ),
+                            ) { ink ->
+                                Text(
+                                    text = "Clear",
+                                    style = SlateTheme.typography.metaTabular,
+                                    color = ink,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusGroup(),
+                            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                            verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                        ) {
+                            searchHistory.forEach { item ->
+                                SlateFocusableCard(
+                                    onClick = {
+                                        voiceStatusMessage = null
+                                        field = TextFieldValue(item, TextRange(item.length))
+                                        coroutineScope.launch {
+                                            searchHistory = repository.recordSearchQuery(item)
+                                        }
+                                    },
+                                    shape = SlateShapes.md,
+                                    containerColor = colors.card,
+                                    unfocusedBorderColor = colors.hairlineCard,
+                                    focusScale = 1.03f,
+                                ) { isFocused ->
+                                    Row(
+                                        modifier = Modifier.padding(
+                                            horizontal = SlateSpace.s14,
+                                            vertical = SlateSpace.s10,
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.History,
+                                            contentDescription = null,
+                                            tint = if (isFocused) colors.inkPrimary else colors.inkMuted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = item,
+                                            style = SlateTheme.typography.metaTabular,
+                                            color = if (isFocused) colors.inkPrimary else colors.inkSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Press Voice or type at least 2 characters to search movies, series, and live channels.",
+                        style = SlateTheme.typography.metaTabular,
+                        color = colors.inkMuted,
+                        modifier = Modifier.padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s8),
+                    )
+                }
             }
 
             isSearching -> {
