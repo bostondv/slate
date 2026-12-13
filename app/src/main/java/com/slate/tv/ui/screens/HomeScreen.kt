@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -20,6 +19,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import com.slate.tv.domain.HeroStageModel
+import com.slate.tv.domain.LiveCardModel
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
@@ -28,6 +29,8 @@ import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SlateSyncStatusStrip
+import com.slate.tv.ui.components.rememberCarouselScrollStates
+import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.components.toHeroStageModel
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -62,14 +65,28 @@ fun HomeScreen(
     var rows by remember { mutableStateOf(cached?.second.orEmpty()) }
 
     val columnListState = rememberLazyListState()
-    val rowListStates = remember { mutableMapOf<String, LazyListState>() }
+    val carouselStates = rememberCarouselScrollStates(pageKey = "home")
     val cardFocusRequesters = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
-
-    fun rowStateFor(rowId: String): LazyListState =
-        rowListStates.getOrPut(rowId) { LazyListState() }
 
     fun requesterFor(rowId: String, key: String): FocusRequester =
         cardFocusRequesters.getOrPut(rowId to key) { FocusRequester() }
+
+    val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
+    val onVodFocus = remember(pendingHeroFlow) {
+        { card: MediaCardModel ->
+            if (columnListState.firstVisibleItemIndex == 0) {
+                pendingHeroFlow.value = card.toHeroStageModel()
+            }
+        }
+    }
+    val onLiveFocus = remember(pendingHeroFlow) {
+        { live: LiveCardModel ->
+            if (columnListState.firstVisibleItemIndex == 0) {
+                pendingHeroFlow.value = live.toHeroStageModel()
+            }
+        }
+    }
 
     LaunchedEffect(syncProgress.lastSyncMs, syncProgress.isRunning, refreshNonce) {
         if (rows.isEmpty()) isLoading = true
@@ -134,7 +151,7 @@ fun HomeScreen(
             val hasSyncStrip = syncProgress.isRunning || !syncProgress.error.isNullOrBlank()
             val columnIndex = matchedRowIndex + (if (hasHero) 1 else 0) + (if (hasSyncStrip) 1 else 0)
             runCatching { columnListState.scrollToItem(columnIndex) }
-            runCatching { rowStateFor(matchedRowId).scrollToItem(matchedItemIndex) }
+            runCatching { carouselStates.stateFor(matchedRowId).scrollToItem(matchedItemIndex) }
             for (attempt in 0 until 6) {
                 withFrameNanos { }
                 if (runCatching { requester.requestFocus() }.isSuccess) break
@@ -187,7 +204,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
                     if (activeHero != null) {
-                        item(key = "hero_stage") {
+                        item(key = "hero_stage", contentType = "hero") {
                             val hero = activeHero!!
                             HeroStage(
                                 hero = hero,
@@ -204,20 +221,23 @@ fun HomeScreen(
                     }
 
                     if (syncProgress.isRunning || !syncProgress.error.isNullOrBlank()) {
-                        item(key = "sync_strip") {
+                        item(key = "sync_strip", contentType = "sync_strip") {
                             SlateSyncStatusStrip(syncProgress = syncProgress)
                         }
                     }
 
                     items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                        val rowFocusRequesterLookup = remember(row.id) {
+                            { key: String -> requesterFor(row.id, key) }
+                        }
                         ShelfRowSection(
                             row = row,
-                            onVodClick = { card -> onOpenDetail(card.itemKey) },
-                            onLiveClick = { live -> onPlayLive(live.channelKey) },
-                            onVodFocus = { card -> pendingHeroFlow.value = card.toHeroStageModel() },
-                            onLiveFocus = { live -> pendingHeroFlow.value = live.toHeroStageModel() },
-                            rowListState = rowStateFor(row.id),
-                            cardFocusRequesterForKey = { key -> requesterFor(row.id, key) },
+                            onVodClick = onVodClick,
+                            onLiveClick = onLiveClick,
+                            onVodFocus = onVodFocus,
+                            onLiveFocus = onLiveFocus,
+                            rowListState = carouselStates.stateFor(row.id),
+                            cardFocusRequesterForKey = rowFocusRequesterLookup,
                         )
                     }
                 }

@@ -1,8 +1,6 @@
 package com.slate.tv.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,17 +28,24 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.slate.tv.ui.theme.SlateRadius
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
 /**
@@ -160,7 +164,7 @@ fun SlateActionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) 1.04f else 1f,
         animationSpec = tween(
             durationMillis = if (reducedMotion) 0 else 150,
@@ -176,33 +180,55 @@ fun SlateActionButton(
         else -> colors.card
     }
     val contentColor = if (primary) colors.ctaPrimaryInk else colors.inkPrimary
-
-    val outerModifier = if (primary && isFocused) {
-        modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .border(2.dp, colors.focusBorder, SlateShapes.lg)
-            .padding(SlateSpace.s2)
-            .border(2.dp, colors.canvas, shape)
-    } else {
-        modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .border(
-                width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) colors.focusBorder else colors.hairlineCard,
-                shape = shape,
-            )
-    }
+    val focusBorderColor = colors.focusBorder
+    val canvasColor = colors.canvas
+    val hairlineCardColor = colors.hairlineCard
 
     Row(
-        modifier = outerModifier
+        modifier = modifier
+            .zIndex(if (isFocused) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(shape)
             .background(bgColor)
+            .drawWithContent {
+                drawContent()
+                val radiusPx = SlateRadius.md.toPx()
+                if (primary && isFocused) {
+                    val strokePx = 2.dp.toPx()
+                    val halfStroke = strokePx / 2f
+                    // Outer bone-white focus ring aligned to bounds (0dp layout shift)
+                    drawRoundRect(
+                        color = focusBorderColor,
+                        topLeft = Offset(halfStroke, halfStroke),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius(maxOf(0f, radiusPx - halfStroke)),
+                        style = Stroke(width = strokePx),
+                    )
+                    // Inner canvas separator ring for unmistakable double-ring archival outline
+                    val innerInset = strokePx * 1.5f
+                    drawRoundRect(
+                        color = canvasColor,
+                        topLeft = Offset(innerInset, innerInset),
+                        size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
+                        cornerRadius = CornerRadius(maxOf(0f, radiusPx - innerInset)),
+                        style = Stroke(width = strokePx),
+                    )
+                } else {
+                    val strokePx = if (isFocused) 2.dp.toPx() else 1.dp.toPx()
+                    val halfStroke = strokePx / 2f
+                    drawRoundRect(
+                        color = if (isFocused) focusBorderColor else hairlineCardColor,
+                        topLeft = Offset(halfStroke, halfStroke),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius(maxOf(0f, radiusPx - halfStroke)),
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
             .rememberAsLastFocused()
             .clickable(
                 interactionSource = interactionSource,

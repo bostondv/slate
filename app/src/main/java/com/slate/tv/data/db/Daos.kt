@@ -566,6 +566,15 @@ interface LiveDao {
 
     @Query("SELECT COUNT(*) FROM live_channels WHERE playlistId = :playlistId")
     suspend fun countChannels(playlistId: Long): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM live_channels c
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1
+        """,
+    )
+    suspend fun countAllActiveChannels(): Int
 }
 
 @Dao

@@ -80,39 +80,41 @@ fun HeroStage(
                     model = backdropRequest,
                     contentDescription = hero.title,
                     contentScale = ContentScale.Crop,
-                    alignment = Alignment.CenterEnd,
+                    alignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
 
             // Smooth horizontal multi-stop gradient fading gently to #0C0C0E across left ~35-42%
+            val horizontalScrim = androidx.compose.runtime.remember(colors.canvas) {
+                Brush.horizontalGradient(
+                    0.00f to colors.canvas,
+                    0.28f to colors.canvas.copy(alpha = 0.94f),
+                    0.44f to colors.canvas.copy(alpha = 0.62f),
+                    0.72f to colors.canvas.copy(alpha = 0.16f),
+                    1.00f to Color.Transparent,
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.00f to colors.canvas,
-                            0.28f to colors.canvas.copy(alpha = 0.94f),
-                            0.44f to colors.canvas.copy(alpha = 0.62f),
-                            0.72f to colors.canvas.copy(alpha = 0.16f),
-                            1.00f to Color.Transparent,
-                        ),
-                    ),
+                    .background(horizontalScrim),
             )
 
             // Soft bottom vertical fade into #0C0C0E
+            val bottomScrim = androidx.compose.runtime.remember(colors.canvas) {
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.65f to colors.canvas.copy(alpha = 0.70f),
+                    1.0f to colors.canvas,
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(110.dp)
                     .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.65f to colors.canvas.copy(alpha = 0.70f),
-                            1.0f to colors.canvas,
-                        ),
-                    ),
+                    .background(bottomScrim),
             )
 
             // Left-aligned editorial overlay (max 560dp). ZERO eyebrow kickers above title.

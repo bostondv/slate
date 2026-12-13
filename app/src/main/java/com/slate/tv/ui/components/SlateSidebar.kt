@@ -1,10 +1,9 @@
 package com.slate.tv.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -46,11 +44,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -67,7 +67,9 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.slate.tv.domain.NavDestination
 import com.slate.tv.domain.ProfileModel
+import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
 private val PrimaryDestinations = listOf(
@@ -80,67 +82,10 @@ private val PrimaryDestinations = listOf(
     NavDestination.LIBRARY,
 )
 
-@Composable
-fun SlateBrandMark(
-    expanded: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = SlateTheme.colors
-    val wordmarkStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        letterSpacing = 0.11.em,
-        color = colors.inkPrimary,
-    )
-
-    if (expanded) {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = SlateSpace.s18, vertical = SlateSpace.s18),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-        ) {
-            RgbSquaresRow()
-            Text(
-                text = "SLATE",
-                style = wordmarkStyle,
-                maxLines = 1,
-            )
-        }
-    } else {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(vertical = SlateSpace.s18),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
-        ) {
-            RgbSquaresRow()
-            Text(
-                text = "SLATE",
-                style = wordmarkStyle,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RgbSquaresRow() {
-    val colors = SlateTheme.colors
-    Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4)) {
-        Box(modifier = Modifier.size(11.dp).background(colors.rgbRed))
-        Box(modifier = Modifier.size(11.dp).background(colors.rgbGreen))
-        Box(modifier = Modifier.size(11.dp).background(colors.rgbBlue))
-    }
-}
-
 /**
  * Slim 72dp matte #141417 vertical rail with 1dp #2A2A31 right hairline.
  * Expands smoothly to a 216dp labeled overlay with right-canvas dim when any rail item has D-pad focus.
+ * Zero layout shift on focus, active state, or width expansion.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -158,19 +103,30 @@ fun SlateSidebarOverlay(
     val reducedMotion = SlateTheme.isReducedMotion
     var isRailFocused by remember { mutableStateOf(false) }
 
+    val animDuration = if (reducedMotion) 0 else 160
+
     val railWidth by animateDpAsState(
         targetValue = if (isRailFocused) SlateSize.railExpanded else SlateSize.railCollapsed,
         animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else 160,
+            durationMillis = animDuration,
             easing = FastOutSlowInEasing,
         ),
         label = "SlateRailWidth",
     )
 
-    val scrimAlpha by animateColorAsState(
-        targetValue = if (isRailFocused) colors.canvas.copy(alpha = 0.60f) else Color.Transparent,
+    val labelAlpha by animateFloatAsState(
+        targetValue = if (isRailFocused) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else 160,
+            durationMillis = animDuration,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "SlateRailLabelAlpha",
+    )
+
+    val scrimColor by animateColorAsState(
+        targetValue = if (isRailFocused) colors.canvas.copy(alpha = 0.62f) else Color.Transparent,
+        animationSpec = tween(
+            durationMillis = animDuration,
             easing = FastOutSlowInEasing,
         ),
         label = "SlateRailScrim",
@@ -182,7 +138,7 @@ fun SlateSidebarOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = SlateSize.railCollapsed)
-                    .background(scrimAlpha)
+                    .background(scrimColor)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -217,18 +173,20 @@ fun SlateSidebarOverlay(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .padding(bottom = SlateSpace.s16),
+                    .clipToBounds()
+                    .padding(top = SlateSpace.s10, bottom = SlateSpace.s16),
             ) {
                 SlateBrandMark(expanded = isRailFocused)
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(SlateSpace.s10))
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s4),
                 ) {
                     PrimaryDestinations.forEach { destination ->
-                        val itemModifier = if (destination == activeDestination) {
+                        val isActive = !isProfilesActive && destination == activeDestination
+                        val itemModifier = if (isActive) {
                             Modifier.focusRequester(railFocusRequester)
                         } else {
                             Modifier
@@ -236,8 +194,8 @@ fun SlateSidebarOverlay(
                         SidebarNavItem(
                             destination = destination,
                             icon = destination.iconVector(),
-                            isActive = destination == activeDestination,
-                            expanded = isRailFocused,
+                            isActive = isActive,
+                            labelAlpha = labelAlpha,
                             onClick = { onSelectDestination(destination) },
                             modifier = itemModifier,
                         )
@@ -246,10 +204,20 @@ fun SlateSidebarOverlay(
 
                 Spacer(modifier = Modifier.weight(1f))
 
+                // Subtle archival divider separating primary nav from utility footer
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SlateSpace.s16, vertical = SlateSpace.s10)
+                        .height(SlateSize.hairline)
+                        .background(colors.hairlineSubtle),
+                )
+
                 SidebarProfileItem(
                     profile = activeProfile,
                     isActive = isProfilesActive,
                     expanded = isRailFocused,
+                    labelAlpha = labelAlpha,
                     onClick = onOpenProfiles,
                     modifier = if (isProfilesActive) {
                         Modifier.focusRequester(railFocusRequester)
@@ -264,7 +232,7 @@ fun SlateSidebarOverlay(
                     destination = NavDestination.SETTINGS,
                     icon = Icons.Outlined.Settings,
                     isActive = !isProfilesActive && activeDestination == NavDestination.SETTINGS,
-                    expanded = isRailFocused,
+                    labelAlpha = labelAlpha,
                     onClick = { onSelectDestination(NavDestination.SETTINGS) },
                     modifier = if (!isProfilesActive && activeDestination == NavDestination.SETTINGS) {
                         Modifier.focusRequester(railFocusRequester)
@@ -277,7 +245,7 @@ fun SlateSidebarOverlay(
             // 1dp vertical hairline right divider
             Box(
                 modifier = Modifier
-                    .width(1.dp)
+                    .width(SlateSize.hairline)
                     .fillMaxHeight()
                     .background(colors.hairlineRail),
             )
@@ -290,7 +258,7 @@ private fun SidebarNavItem(
     destination: NavDestination,
     icon: ImageVector,
     isActive: Boolean,
-    expanded: Boolean,
+    labelAlpha: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -306,38 +274,40 @@ private fun SidebarNavItem(
     }
 
     val contentColor = when {
-        isFocused -> colors.inkPrimary
-        isActive -> colors.inkPrimary
+        isFocused || isActive -> colors.inkPrimary
         else -> colors.inkSecondary
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = SlateSpace.s10),
+            .height(SlateSize.navItemHeight),
         contentAlignment = Alignment.CenterStart,
     ) {
-        // Active 3dp bone-white left indicator bar
+        // Active 3dp bone-white left indicator bar positioned independently so icons never shift
         if (isActive) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .width(3.dp)
-                    .height(22.dp)
+                    .padding(start = SlateSpace.s3)
+                    .width(SlateSize.activeIndicatorWidth)
+                    .height(SlateSize.activeIndicatorHeight)
                     .background(colors.inkPrimary, SlateShapes.hairline),
             )
         }
 
+        // Fixed outer/inner horizontal padding ensures zero icon jump on focus, active, or rail expand
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = if (isActive) 4.dp else 0.dp)
+                .padding(horizontal = SlateSpace.s10)
                 .clip(shape)
                 .background(tileColor)
                 .then(
                     if (isFocused) {
-                        Modifier.border(2.dp, colors.focusBorder, shape)
+                        Modifier.border(SlateSize.focusBorder, colors.focusBorder, shape)
+                    } else if (isActive) {
+                        Modifier.border(SlateSize.hairline, colors.hairlineCard, shape)
                     } else {
                         Modifier
                     },
@@ -347,9 +317,9 @@ private fun SidebarNavItem(
                     indication = null,
                     onClick = onClick,
                 )
-                .padding(horizontal = SlateSpace.s12),
+                .padding(start = SlateSpace.s14, end = SlateSpace.s12),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (expanded) Arrangement.spacedBy(SlateSpace.s14) else Arrangement.Center,
+            horizontalArrangement = Arrangement.Start,
         ) {
             Icon(
                 imageVector = icon,
@@ -357,13 +327,17 @@ private fun SidebarNavItem(
                 tint = contentColor,
                 modifier = Modifier.size(22.dp),
             )
-            if (expanded) {
+
+            if (labelAlpha > 0.01f) {
+                Spacer(modifier = Modifier.width(SlateSpace.s14))
                 Text(
                     text = destination.label,
                     style = SlateTheme.typography.cardTitle,
                     color = contentColor,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = labelAlpha },
                 )
             }
         }
@@ -375,6 +349,7 @@ private fun SidebarProfileItem(
     profile: ProfileModel?,
     isActive: Boolean,
     expanded: Boolean,
+    labelAlpha: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -383,7 +358,7 @@ private fun SidebarProfileItem(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = SlateShapes.md
 
-    val accentColor = Color(profile?.accentHex ?: 0xFF3B82F6L)
+    val accentColor = profile?.accentHex?.let { Color(it) } ?: colors.accentMovie
     val initialColor = if (accentColor.luminance() > 0.45f) colors.ctaPrimaryInk else colors.inkPrimary
     val initialChar = profile?.name?.trim()?.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
     val displayName = profile?.name?.ifBlank { "Profiles" } ?: "Profiles"
@@ -401,29 +376,32 @@ private fun SidebarProfileItem(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = SlateSpace.s10),
+            .height(SlateSize.navItemHeight),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (isActive) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .width(3.dp)
-                    .height(22.dp)
+                    .padding(start = SlateSpace.s3)
+                    .width(SlateSize.activeIndicatorWidth)
+                    .height(SlateSize.activeIndicatorHeight)
                     .background(colors.inkPrimary, SlateShapes.hairline),
             )
         }
 
+        // Fixed outer/inner horizontal padding locks the 30dp avatar slot at x = 20dp..50dp (center 35dp)
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = if (isActive) 4.dp else 0.dp)
+                .padding(horizontal = SlateSpace.s10)
                 .clip(shape)
                 .background(tileColor)
                 .then(
                     if (isFocused) {
-                        Modifier.border(2.dp, colors.focusBorder, shape)
+                        Modifier.border(SlateSize.focusBorder, colors.focusBorder, shape)
+                    } else if (isActive) {
+                        Modifier.border(SlateSize.hairline, colors.hairlineCard, shape)
                     } else {
                         Modifier
                     },
@@ -433,9 +411,9 @@ private fun SidebarProfileItem(
                     indication = null,
                     onClick = onClick,
                 )
-                .padding(horizontal = SlateSpace.s10),
+                .padding(start = SlateSpace.s10, end = SlateSpace.s10),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (expanded) Arrangement.spacedBy(SlateSpace.s12) else Arrangement.Center,
+            horizontalArrangement = Arrangement.Start,
         ) {
             Box(
                 modifier = Modifier.size(width = 30.dp, height = 30.dp),
@@ -446,7 +424,7 @@ private fun SidebarProfileItem(
                         .size(24.dp)
                         .clip(CircleShape)
                         .background(accentColor)
-                        .border(1.dp, colors.inkPrimary.copy(alpha = 0.25f), CircleShape),
+                        .border(SlateSize.hairline, colors.inkPrimary.copy(alpha = 0.25f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -467,8 +445,8 @@ private fun SidebarProfileItem(
                             .align(Alignment.BottomCenter)
                             .clip(SlateShapes.xs)
                             .background(colors.cardElevated)
-                            .border(1.dp, colors.hairlineCard, SlateShapes.xs)
-                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                            .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.xs)
+                            .padding(horizontal = SlateSpace.s3, vertical = SlateSpace.s1),
                     ) {
                         Text(
                             text = "KIDS",
@@ -485,29 +463,39 @@ private fun SidebarProfileItem(
                 }
             }
 
-            if (expanded) {
-                Text(
-                    text = displayName,
-                    style = SlateTheme.typography.cardTitle,
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isKids) {
-                    Box(
-                        modifier = Modifier
-                            .clip(SlateShapes.sm)
-                            .background(colors.card)
-                            .border(1.dp, colors.hairlineCard, SlateShapes.sm)
-                            .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
-                    ) {
-                        Text(
-                            text = "KIDS",
-                            style = SlateTheme.typography.techReadout,
-                            color = colors.inkPrimary,
-                            maxLines = 1,
-                        )
+            if (labelAlpha > 0.01f) {
+                Spacer(modifier = Modifier.width(SlateSpace.s10))
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer { alpha = labelAlpha },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                ) {
+                    Text(
+                        text = displayName,
+                        style = SlateTheme.typography.cardTitle,
+                        color = contentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isKids) {
+                        Box(
+                            modifier = Modifier
+                                .clip(SlateShapes.sm)
+                                .background(colors.card)
+                                .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
+                                .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
+                        ) {
+                            Text(
+                                text = "KIDS",
+                                style = SlateTheme.typography.techReadout,
+                                color = colors.inkPrimary,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

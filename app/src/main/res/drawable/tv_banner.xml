@@ -10,44 +10,74 @@
         android:fillColor="#0C0C0E"
         android:pathData="M0,0h320v180h-320z" />
 
-    <!-- Subtle top/bottom archival hairline framing -->
+    <!-- Subtle archival hairline grid framing -->
     <path
-        android:fillColor="#1C1C21"
-        android:pathData="M24,20h272v1h-272z" />
+        android:fillColor="#222228"
+        android:pathData="M24,20h272v1h-272zM24,159h272v1h-272z" />
     <path
-        android:fillColor="#1C1C21"
-        android:pathData="M24,159h272v1h-272z" />
+        android:fillColor="#2A2A31"
+        android:pathData="M24,20h1v8h-1zM295,20h1v8h-1zM24,152h1v8h-1zM295,152h1v8h-1z" />
 
-    <!-- 3 crisp RGB broadcast squares centered at y=58 (16x16 with 6dp gaps: total 60dp wide, x=130..190) -->
+    <!-- Stepped 3-square RGB broadcast registration mark (left of wordmark) -->
+    <!-- Red (stepped low) -->
     <path
         android:fillColor="#E5483B"
-        android:pathData="M130,54h16v16h-16z" />
+        android:pathData="M48,84h20v20h-20z" />
+    <path
+        android:fillColor="#3DFFFFFF"
+        android:pathData="M48,84h20v2h-20z" />
+    <path
+        android:fillColor="#660C0C0E"
+        android:pathData="M48,102.5h20v1.5h-20z" />
+
+    <!-- Green (stepped mid) -->
     <path
         android:fillColor="#22C55E"
-        android:pathData="M152,54h16v16h-16z" />
+        android:pathData="M74,80h20v20h-20z" />
+    <path
+        android:fillColor="#3DFFFFFF"
+        android:pathData="M74,80h20v2h-20z" />
+    <path
+        android:fillColor="#660C0C0E"
+        android:pathData="M74,98.5h20v1.5h-20z" />
+
+    <!-- Blue (stepped high) -->
     <path
         android:fillColor="#3B82F6"
-        android:pathData="M174,54h16v16h-16z" />
+        android:pathData="M100,76h20v20h-20z" />
+    <path
+        android:fillColor="#3DFFFFFF"
+        android:pathData="M100,76h20v2h-20z" />
+    <path
+        android:fillColor="#660C0C0E"
+        android:pathData="M100,94.5h20v1.5h-20z" />
 
-    <!-- Crisp geometric condensed uppercase SLATE wordmark centered at y=92..124 -->
-    <!-- S (x=88..106) -->
-    <path
-        android:fillColor="#F4F2EC"
-        android:pathData="M90,92h14v5h-11v8h11c1.6,0 2,0.4 2,2v13c0,1.6 -0.4,2 -2,2h-14v-5h11v-7h-11c-1.6,0 -2,-0.4 -2,-2v-14c0,-1.6 0.4,-2 2,-2z" />
-    <!-- L (x=116..134) -->
-    <path
-        android:fillColor="#F4F2EC"
-        android:pathData="M116,92h5v25h13v5h-18z" />
-    <!-- A (x=144..166) -->
-    <path
-        android:fillColor="#F4F2EC"
-        android:pathData="M152,92h6l8,30h-5.5l-1.5,-6h-8l-1.5,6h-5.5zM152.3,111h5.4l-2.7,-11z" />
-    <!-- T (x=174..194) -->
-    <path
-        android:fillColor="#F4F2EC"
-        android:pathData="M174,92h20v5h-7.5v25h-5v-25h-7.5z" />
-    <!-- E (x=204..222) -->
-    <path
-        android:fillColor="#F4F2EC"
-        android:pathData="M204,92h18v5h-13v7h11v5h-11v8h13v5h-18z" />
+    <!-- Custom vectorized narrow condensed grotesque SLATE wordmark (72x24 grid scaled 1.85x) -->
+    <group
+        android:translateX="138"
+        android:translateY="68"
+        android:scaleX="1.85"
+        android:scaleY="1.85">
+        <!-- S -->
+        <path
+            android:fillColor="#F4F2EC"
+            android:pathData="M1.4,0 L10.6,0 L12,1.4 L12,6.2 L8.6,6.2 L8.6,3.4 L3.4,3.4 L3.4,9.8 L10.6,9.8 L12,11.2 L12,22.6 L10.6,24 L1.4,24 L0,22.6 L0,17.8 L3.4,17.8 L3.4,20.6 L8.6,20.6 L8.6,13.2 L1.4,13.2 L0,11.8 L0,1.4 Z" />
+        <!-- L -->
+        <path
+            android:fillColor="#F4F2EC"
+            android:pathData="M15.5,0 L18.9,0 L18.9,20.6 L26.5,20.6 L26.5,24 L15.5,24 Z" />
+        <!-- A -->
+        <path
+            android:fillColor="#F4F2EC"
+            android:fillType="evenOdd"
+            android:pathData="M33.8,0 L37.8,0 L42.6,24 L39.1,24 L38.0,18.2 L33.6,18.2 L32.5,24 L29.0,24 Z M35.8,4.6 L37.5,14.8 L34.1,14.8 Z" />
+        <!-- T -->
+        <path
+            android:fillColor="#F4F2EC"
+            android:pathData="M44.6,0 L57.0,0 L57.0,3.4 L52.5,3.4 L52.5,24 L49.1,24 L49.1,3.4 L44.6,3.4 Z" />
+        <!-- E -->
+        <path
+            android:fillColor="#F4F2EC"
+            android:pathData="M60.5,0 L72.0,0 L72.0,3.4 L63.9,3.4 L63.9,10.1 L70.4,10.1 L70.4,13.5 L63.9,13.5 L63.9,20.6 L72.0,20.6 L72.0,24 L60.5,24 Z" />
+    </group>
 </vector>

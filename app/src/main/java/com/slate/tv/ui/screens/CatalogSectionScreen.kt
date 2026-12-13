@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -23,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.HeroStageModel
+import com.slate.tv.domain.LiveCardModel
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ShelfRowModel
@@ -35,9 +38,13 @@ import com.slate.tv.ui.components.SlateFilterChip
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
+import com.slate.tv.ui.components.rememberCarouselScrollStates
+import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.components.toHeroStageModel
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 
 private data class TmdbGenreOption(val id: Int?, val label: String)
 
@@ -104,8 +111,29 @@ fun CatalogSectionScreen(
 
     var isLoading by remember { mutableStateOf(true) }
     var activeHero by remember { mutableStateOf<HeroStageModel?>(null) }
-    var pendingHero by remember { mutableStateOf<HeroStageModel?>(null) }
+    val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
+
+    val pageKey = mediaType to selectedSubTab
+    val columnListState = remember(pageKey) { LazyListState() }
+    val carouselStates = rememberCarouselScrollStates(pageKey = pageKey)
+
+    val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
+    val onVodFocus = remember(pendingHeroFlow, columnListState) {
+        { card: MediaCardModel ->
+            if (columnListState.firstVisibleItemIndex == 0) {
+                pendingHeroFlow.value = card.toHeroStageModel()
+            }
+        }
+    }
+    val onLiveFocus = remember(pendingHeroFlow, columnListState) {
+        { live: LiveCardModel ->
+            if (columnListState.firstVisibleItemIndex == 0) {
+                pendingHeroFlow.value = live.toHeroStageModel()
+            }
+        }
+    }
 
     val tabs = remember {
         CatalogSubTab.entries.map { SubNavTabItem(it, it.label) }
@@ -138,14 +166,18 @@ fun CatalogSectionScreen(
         )
         rows = feedRows
         activeHero = hero
-        pendingHero = null
+        pendingHeroFlow.value = null
         isLoading = false
     }
 
-    LaunchedEffect(pendingHero) {
-        val target = pendingHero ?: return@LaunchedEffect
-        delay(180)
-        activeHero = target
+    LaunchedEffect(pendingHeroFlow, columnListState) {
+        pendingHeroFlow.collectLatest { target ->
+            if (target == null) return@collectLatest
+            delay(180)
+            if (columnListState.firstVisibleItemIndex == 0) {
+                activeHero = target
+            }
+        }
     }
 
     val statusCue = when (selectedSubTab) {
@@ -182,7 +214,7 @@ fun CatalogSectionScreen(
                     contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s12),
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                 ) {
-                    items(genreOptions, key = { it.label }) { genre ->
+                    items(genreOptions, key = { it.label }, contentType = { "chip" }) { genre ->
                         SlateFilterChip(
                             label = genre.label,
                             selected = selectedGenreId == genre.id,
@@ -200,7 +232,7 @@ fun CatalogSectionScreen(
                     contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s12),
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                 ) {
-                    items(ProviderBits.MAJOR_PROVIDERS, key = { it.id }) { provider ->
+                    items(ProviderBits.MAJOR_PROVIDERS, key = { it.id }, contentType = { "chip" }) { provider ->
                         SlateFilterChip(
                             label = provider.label,
                             selected = selectedProviderBit == provider.bit,
@@ -220,7 +252,7 @@ fun CatalogSectionScreen(
                         contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s12),
                         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                     ) {
-                        items(categories, key = { it.categoryId }) { cat ->
+                        items(categories, key = { it.categoryId }, contentType = { "chip" }) { cat ->
                             SlateFilterChip(
                                 label = cat.name,
                                 selected = selectedCategoryId == cat.categoryId,
@@ -251,6 +283,7 @@ fun CatalogSectionScreen(
 
             else -> {
                 LazyColumn(
+                    state = columnListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = if (selectedSubTab == CatalogSubTab.DISCOVER) 0.dp else 8.dp,
@@ -259,7 +292,7 @@ fun CatalogSectionScreen(
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
                     if (activeHero != null && selectedSubTab == CatalogSubTab.DISCOVER) {
-                        item(key = "catalog_hero") {
+                        item(key = "catalog_hero", contentType = "hero") {
                             val hero = activeHero!!
                             HeroStage(
                                 hero = hero,
@@ -269,13 +302,14 @@ fun CatalogSectionScreen(
                         }
                     }
 
-                    items(rows, key = { it.id }) { row ->
+                    items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
                         ShelfRowSection(
                             row = row,
-                            onVodClick = { card -> onOpenDetail(card.itemKey) },
-                            onLiveClick = { live -> onPlayLive(live.channelKey) },
-                            onVodFocus = { card -> pendingHero = card.toHeroStageModel() },
-                            onLiveFocus = { live -> pendingHero = live.toHeroStageModel() },
+                            onVodClick = onVodClick,
+                            onLiveClick = onLiveClick,
+                            onVodFocus = onVodFocus,
+                            onLiveFocus = onLiveFocus,
+                            rowListState = carouselStates.stateFor(row.id),
                         )
                     }
                 }

@@ -2,6 +2,7 @@ package com.slate.tv.player
 
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -24,6 +25,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.slate.tv.data.remote.ExternalSubtitleResult
+import com.slate.tv.data.remote.OpenSubtitlesClient
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.PlaybackSettings
@@ -42,6 +45,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.EOFException
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -85,6 +89,10 @@ data class PlayerUiState(
     val episodeEnded: Boolean = false,
     val liveChannelUnreachable: Boolean = false,
     val usingVlcFallback: Boolean = false,
+    val externalSubtitles: List<ExternalSubtitleResult> = emptyList(),
+    val isSearchingSubtitles: Boolean = false,
+    val subtitleSearchError: String? = null,
+    val activeExternalSubtitleLabel: String? = null,
 )
 
 /**
@@ -124,10 +132,13 @@ class SlatePlayerManager(
     private var currentRequest: PlaybackRequest? = null
     private var currentPassthroughMode: Boolean = initialSettings.preferAudioPassthrough
 
+    private val openSubtitlesClient: OpenSubtitlesClient = OpenSubtitlesClient(okHttpClient = okHttpClient)
+
     private var zapJob: Job? = null
     private var reconnectJob: Job? = null
     private var tickerJob: Job? = null
     private var statusBannerJob: Job? = null
+    private var subtitleJob: Job? = null
 
     private var reconnectAttempts: Int = 0
     private var lastKnownPositionMs: Long = 0L
@@ -373,6 +384,8 @@ class SlatePlayerManager(
             reconnectJob = null
             statusBannerJob?.cancel()
             statusBannerJob = null
+            subtitleJob?.cancel()
+            subtitleJob = null
             stopPositionTicker()
 
             val player = ensurePlayer()
@@ -527,6 +540,8 @@ class SlatePlayerManager(
             zapJob = null
             reconnectJob?.cancel()
             reconnectJob = null
+            subtitleJob?.cancel()
+            subtitleJob = null
             reconnectAttempts = 0
 
             val player = ensurePlayer()
@@ -567,6 +582,8 @@ class SlatePlayerManager(
             val source = request.sources.getOrNull(activeIdx) ?: return@runOnMain
             reconnectJob?.cancel()
             reconnectJob = null
+            subtitleJob?.cancel()
+            subtitleJob = null
             reconnectAttempts = 0
 
             val resumePos = if (request.mediaType == MediaType.LIVE_TV) 0L else lastKnownPositionMs
@@ -717,6 +734,7 @@ class SlatePlayerManager(
         runOnMain {
             if (_uiState.value.usingVlcFallback) {
                 vlcEngine.disableSubtitles()
+                _uiState.update { it.copy(activeExternalSubtitleLabel = null, subtitlesEnabled = false) }
                 return@runOnMain
             }
             val player = exoPlayer ?: return@runOnMain
@@ -729,10 +747,169 @@ class SlatePlayerManager(
             _uiState.update { state ->
                 state.copy(
                     subtitlesEnabled = false,
+                    activeExternalSubtitleLabel = null,
                     subtitleTracks = state.subtitleTracks.map { it.copy(isSelected = false) },
                 )
             }
         }
+    }
+
+    /** Searches OpenSubtitles for external subtitle tracks matching the current title. */
+    fun searchOpenSubtitles() {
+        runOnMain {
+            val request = currentRequest ?: return@runOnMain
+            if (request.mediaType == MediaType.LIVE_TV) {
+                _uiState.update {
+                    it.copy(
+                        isSearchingSubtitles = false,
+                        subtitleSearchError = "Online subtitles are available for Movies & Series.",
+                    )
+                }
+                return@runOnMain
+            }
+            subtitleJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isSearchingSubtitles = true,
+                    subtitleSearchError = null,
+                )
+            }
+            val lang = settings.preferredSubtitleLanguage.ifBlank {
+                settings.preferredAudioLanguage.ifBlank { "en" }
+            }.lowercase(Locale.US)
+            subtitleJob = scope.launch {
+                val searchResult = runCatching {
+                    openSubtitlesClient.search(
+                        tmdbId = request.tmdbId,
+                        query = request.title,
+                        mediaType = request.mediaType,
+                        seasonNumber = request.seasonNumber,
+                        episodeNumber = request.episodeNumber,
+                        language = lang,
+                    )
+                }
+                searchResult.onSuccess { results ->
+                    _uiState.update {
+                        it.copy(
+                            externalSubtitles = results,
+                            isSearchingSubtitles = false,
+                            subtitleSearchError = if (results.isEmpty()) "No subtitles found." else null,
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingSubtitles = false,
+                            subtitleSearchError = err.message ?: "Subtitle search failed.",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Downloads and attaches an external OpenSubtitles track to the active playback engine. */
+    fun selectExternalSubtitle(result: ExternalSubtitleResult) {
+        runOnMain {
+            val request = currentRequest ?: return@runOnMain
+            val source = request.sources.getOrNull(_uiState.value.activeSourceIndex) ?: return@runOnMain
+            subtitleJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isSearchingSubtitles = true,
+                    subtitleSearchError = null,
+                )
+            }
+            subtitleJob = scope.launch {
+                val downloadResult = runCatching {
+                    openSubtitlesClient.downloadToCache(
+                        fileId = result.fileId,
+                        fileName = result.fileName,
+                        cacheDir = appContext.cacheDir,
+                    )
+                }
+                downloadResult.onSuccess { file ->
+                    applyExternalSubtitleFile(source, result, file)
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingSubtitles = false,
+                            subtitleSearchError = err.message ?: "Failed to download subtitle.",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyExternalSubtitleFile(
+        source: SourceOption,
+        result: ExternalSubtitleResult,
+        file: File,
+    ) {
+        val langName = resolveLanguageName(result.language).ifBlank { result.language.uppercase(Locale.US) }
+        val label = listOf(langName, result.releaseName.ifBlank { result.fileName })
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .take(48)
+        val uri = Uri.fromFile(file)
+
+        if (_uiState.value.usingVlcFallback) {
+            vlcEngine.addSubtitleTrack(uri)
+            _uiState.update {
+                it.copy(
+                    isSearchingSubtitles = false,
+                    subtitlesEnabled = true,
+                    activeExternalSubtitleLabel = label,
+                    subtitleSearchError = null,
+                )
+            }
+            showTransientStatus("Loaded subtitle: ${result.language.uppercase(Locale.US)}")
+            return
+        }
+
+        val player = ensurePlayer()
+        val resumePos = maxOf(player.currentPosition.coerceAtLeast(0L), lastKnownPositionMs)
+        val wasPlaying = player.playWhenReady
+        val mimeType = if (file.name.endsWith(".vtt", ignoreCase = true)) {
+            MimeTypes.TEXT_VTT
+        } else {
+            MimeTypes.APPLICATION_SUBRIP
+        }
+        val langTag = result.language.ifBlank { "en" }
+        val subtitleConfig = MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(mimeType)
+            .setLanguage(langTag)
+            .setLabel(label)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(source.streamUrl)
+            .setMediaId(source.sourceId)
+            .setSubtitleConfigurations(listOf(subtitleConfig))
+            .build()
+
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setPreferredTextLanguage(langTag)
+            .build()
+
+        player.setMediaItem(mediaItem, resumePos)
+        player.playWhenReady = wasPlaying
+        player.prepare()
+
+        _uiState.update {
+            it.copy(
+                isSearchingSubtitles = false,
+                subtitlesEnabled = true,
+                activeExternalSubtitleLabel = label,
+                subtitleSearchError = null,
+            )
+        }
+        showTransientStatus("Loaded subtitle: ${langTag.uppercase(Locale.US)}")
     }
 
     /** Synchronously stops playback, clears media items, and releases the player and internal jobs. */
@@ -744,6 +921,8 @@ class SlatePlayerManager(
             reconnectJob = null
             statusBannerJob?.cancel()
             statusBannerJob = null
+            subtitleJob?.cancel()
+            subtitleJob = null
             stopPositionTicker()
 
             vlcEngine.stopAndRelease()

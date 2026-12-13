@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.HeroStageModel
+import com.slate.tv.domain.LiveCardModel
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
@@ -27,9 +30,13 @@ import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
+import com.slate.tv.ui.components.rememberCarouselScrollStates
+import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.components.toHeroStageModel
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Dedicated Providers hub displaying Netflix, Apple TV+, HBO & Max, Disney+, Prime Video,
@@ -52,8 +59,28 @@ fun ProvidersScreen(
 
     var isLoading by remember { mutableStateOf(true) }
     var activeHero by remember { mutableStateOf<HeroStageModel?>(null) }
-    var pendingHero by remember { mutableStateOf<HeroStageModel?>(null) }
+    val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
+
+    val columnListState = remember(selectedProvider) { LazyListState() }
+    val carouselStates = rememberCarouselScrollStates(pageKey = selectedProvider)
+
+    val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
+    val onVodFocus = remember(pendingHeroFlow, columnListState) {
+        { card: MediaCardModel ->
+            if (columnListState.firstVisibleItemIndex == 0) {
+                pendingHeroFlow.value = card.toHeroStageModel()
+            }
+        }
+    }
+    val onLiveFocus = remember(pendingHeroFlow, columnListState) {
+        { live: LiveCardModel ->
+            if (columnListState.firstVisibleItemIndex == 0) {
+                pendingHeroFlow.value = live.toHeroStageModel()
+            }
+        }
+    }
 
     val tabs = remember {
         providers.map { p ->
@@ -70,14 +97,18 @@ fun ProvidersScreen(
         val (hero, feedRows) = repository.buildProviderFeed(selectedProvider)
         rows = feedRows
         activeHero = hero
-        pendingHero = null
+        pendingHeroFlow.value = null
         isLoading = false
     }
 
-    LaunchedEffect(pendingHero) {
-        val target = pendingHero ?: return@LaunchedEffect
-        delay(180)
-        activeHero = target
+    LaunchedEffect(pendingHeroFlow, columnListState) {
+        pendingHeroFlow.collectLatest { target ->
+            if (target == null) return@collectLatest
+            delay(180)
+            if (columnListState.firstVisibleItemIndex == 0) {
+                activeHero = target
+            }
+        }
     }
 
     Column(
@@ -108,12 +139,13 @@ fun ProvidersScreen(
 
             else -> {
                 LazyColumn(
+                    state = columnListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = SlateSpace.s44),
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
                     if (activeHero != null) {
-                        item(key = "provider_hero") {
+                        item(key = "provider_hero", contentType = "hero") {
                             val hero = activeHero!!
                             HeroStage(
                                 hero = hero,
@@ -123,13 +155,14 @@ fun ProvidersScreen(
                         }
                     }
 
-                    items(rows, key = { it.id }) { row ->
+                    items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
                         ShelfRowSection(
                             row = row,
-                            onVodClick = { card -> onOpenDetail(card.itemKey) },
-                            onLiveClick = { live -> onPlayLive(live.channelKey) },
-                            onVodFocus = { card -> pendingHero = card.toHeroStageModel() },
-                            onLiveFocus = { live -> pendingHero = live.toHeroStageModel() },
+                            onVodClick = onVodClick,
+                            onLiveClick = onLiveClick,
+                            onVodFocus = onVodFocus,
+                            onLiveFocus = onLiveFocus,
+                            rowListState = carouselStates.stateFor(row.id),
                         )
                     }
                 }

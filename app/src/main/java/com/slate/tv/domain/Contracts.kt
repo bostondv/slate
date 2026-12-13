@@ -34,6 +34,7 @@ interface SlateRepositoryContract {
     ): PlaylistConfigEntity
 
     suspend fun syncAll(forceSnapshotRefresh: Boolean = false)
+    suspend fun syncPlaylist(playlistId: Long) {}
 
     // Discovery & Row Engine
     suspend fun buildHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>>

@@ -197,6 +197,7 @@ data class PlaybackRequest(
     val liveChannel: LiveCardModel? = null,
     /** Replay of a past programme from the provider archive: seekable, but never saved as history. */
     val isCatchUp: Boolean = false,
+    val tmdbId: Int? = null,
 )
 
 data class SyncProgress(

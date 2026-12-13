@@ -1,49 +1,20 @@
 package com.slate.tv.player
 
 import android.view.KeyEvent as AndroidKeyEvent
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ClosedCaption
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,43 +29,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import org.videolan.libvlc.util.VLCVideoLayout
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.ui.theme.SlateSpace
+import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import java.util.Locale
+import org.videolan.libvlc.util.VLCVideoLayout
 
 internal object SlatePlayerColors {
     val Canvas = Color(0xFF0C0C0E)
     val SurfaceRail = Color(0xFF141417)
     val SurfaceCard = Color(0xFF111114)
-    val SurfaceElevated = Color(0xFF1A1A1F)
+    val SurfaceElevated = Color(0xFF1C1C21)
     val HairlineSubtle = Color(0xFF222228)
     val HairlineCard = Color(0xFF26262C)
+    val HairlineRail = Color(0xFF2A2A30)
     val InkPrimary = Color(0xFFF4F2EC)
-    val InkSecondary = Color(0xFF9A9AA2)
+    val InkSecondary = Color(0xFFA1A1AA)
     val InkMuted = Color(0xFF868692)
     val CtaPrimaryBg = Color(0xFFF4F2EC)
     val CtaPrimaryInk = Color(0xFF0C0C0E)
@@ -119,7 +85,8 @@ internal const val SEEK_LONG_MS = 30_000L
  * Full-screen 10-foot Compose TV player backed by [SlatePlayerManager] and Media3 [PlayerView].
  *
  * Implements SLATE's archival matte OSD (`#0C0C0E` scrims, `#F4F2EC` 2dp solid focus borders,
- * `#E5483B` live indicator), D-pad navigation, quick Source/Audio/Subtitle drawers, Next Episode
+ * `#E5483B` live indicator), TiviMate-grade living-room transport controls, D-pad focus routing
+ * with zero layout shift, quick Source/Audio/Subtitle + OpenSubtitles drawers, Next Episode
  * prompt, periodic VOD progress saving, and synchronous teardown on exit.
  */
 @OptIn(UnstableApi::class)
@@ -138,6 +105,7 @@ fun PlayerScreen(
 ) {
     val uiState by playerManager.uiState.collectAsState()
     val exoPlayer by playerManager.playerFlow.collectAsState()
+    val reducedMotion = SlateTheme.isReducedMotion
 
     val latestState by rememberUpdatedState(uiState)
     val latestRequest by rememberUpdatedState(request)
@@ -178,6 +146,8 @@ fun PlayerScreen(
         latestOnExit()
     }
 
+    val isSeekableStream = request.mediaType != MediaType.LIVE_TV || request.isCatchUp
+
     // Start playback whenever the target item / episode / channel / initial source changes
     val streamTriggerKey = remember(request) {
         "${request.mediaType}:${request.itemKey}:${request.episodeId}:${request.initialSourceIndex}:${request.liveChannel?.channelKey.orEmpty()}:${request.sources.firstOrNull()?.streamUrl.orEmpty()}"
@@ -186,7 +156,7 @@ fun PlayerScreen(
     val matchedVodItemKey = remember(request) {
         request.liveChannel?.matchedVodItemKey?.takeIf { it.isNotBlank() }
     }
-    val canHandoffToVod = request.mediaType == MediaType.LIVE_TV && matchedVodItemKey != null
+    val canHandoffToVod = request.mediaType == MediaType.LIVE_TV && !request.isCatchUp && matchedVodItemKey != null
 
     var showVodHandoffPill by remember(streamTriggerKey) { mutableStateOf(canHandoffToVod) }
     var vodToastExpired by remember(streamTriggerKey) { mutableStateOf(false) }
@@ -216,6 +186,7 @@ fun PlayerScreen(
     LaunchedEffect(streamTriggerKey) {
         activeDrawer = null
         osdVisible = true
+        seekBarFocused = false
         nextEpisodeCardFocused = false
         vodHandoffPillFocused = false
         bumpInteraction()
@@ -274,7 +245,7 @@ fun PlayerScreen(
     }
 
     // Periodic VOD progress saver every 15s
-    LaunchedEffect(request.itemKey, request.episodeId, request.mediaType) {
+    LaunchedEffect(request.itemKey, request.episodeId, request.mediaType, request.isCatchUp) {
         if (request.mediaType == MediaType.LIVE_TV || request.isCatchUp) return@LaunchedEffect
         while (isActive) {
             delay(PROGRESS_SAVE_INTERVAL_MS)
@@ -288,7 +259,7 @@ fun PlayerScreen(
     // Record observed Live TV watch quality once playback settles (clears isDead)
     LaunchedEffect(request.liveChannel?.channelKey, uiState.isPlaying, uiState.videoQualityLabel) {
         val channelKey = request.liveChannel?.channelKey
-        if (request.mediaType == MediaType.LIVE_TV && channelKey != null && uiState.isPlaying) {
+        if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp && channelKey != null && uiState.isPlaying) {
             if (uiState.videoQualityLabel.isNotBlank()) {
                 onLiveWatchObserved?.invoke(channelKey, uiState.videoQualityLabel)
             } else {
@@ -303,6 +274,7 @@ fun PlayerScreen(
         val channelKey = request.liveChannel?.channelKey
         if (
             request.mediaType == MediaType.LIVE_TV &&
+            !request.isCatchUp &&
             !channelKey.isNullOrBlank() &&
             uiState.liveChannelUnreachable &&
             reportedDeadChannelKey != channelKey
@@ -351,21 +323,27 @@ fun PlayerScreen(
         uiState.episodeEnded && postEndCountdownSec > 0 -> postEndCountdownSec
         else -> 0
     }
-    val showNextEpisodeCard = request.nextEpisode != null &&
+    val activeNextEpisode: EpisodeModel? = request.nextEpisode?.takeIf {
         !nextEpisodeCancelled &&
-        (uiState.showNextEpisodePrompt || (uiState.episodeEnded && postEndCountdownSec > 0)) &&
-        activeDrawer == null &&
-        uiState.errorMessage == null
+            (uiState.showNextEpisodePrompt || (uiState.episodeEnded && postEndCountdownSec > 0)) &&
+            activeDrawer == null &&
+            uiState.errorMessage == null
+    }
+    val showNextEpisodeCard = activeNextEpisode != null
 
-    // Route focus predictably across Drawer / Error / OSD / Up Next / Root canvas
-    LaunchedEffect(osdVisible, activeDrawer, uiState.errorMessage, showNextEpisodeCard) {
-        withFrameNanos { }
-        when {
-            activeDrawer != null -> runCatching { drawerFocusRequester.requestFocus() }
-            uiState.errorMessage != null -> runCatching { retryFocusRequester.requestFocus() }
-            osdVisible -> runCatching { playPauseFocusRequester.requestFocus() }
-            showNextEpisodeCard -> runCatching { nextEpisodePlayFocusRequester.requestFocus() }
-            else -> runCatching { canvasFocusRequester.requestFocus() }
+    // Route focus predictably across Drawer / Error / OSD / Up Next / Root canvas.
+    // Retries across frames so focus reliably attaches when transitioning from DetailScreen.
+    LaunchedEffect(osdVisible, activeDrawer, uiState.errorMessage, showNextEpisodeCard, streamTriggerKey) {
+        val target = when {
+            activeDrawer != null -> drawerFocusRequester
+            uiState.errorMessage != null -> retryFocusRequester
+            osdVisible -> playPauseFocusRequester
+            showNextEpisodeCard -> nextEpisodePlayFocusRequester
+            else -> canvasFocusRequester
+        }
+        repeat(8) {
+            withFrameNanos { }
+            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
         }
     }
 
@@ -390,7 +368,7 @@ fun PlayerScreen(
     }
 
     fun triggerSeek(deltaMs: Long) {
-        if (request.mediaType == MediaType.LIVE_TV) return
+        if (!isSeekableStream) return
         playerManager.seekBy(deltaMs)
         val sec = (deltaMs / 1_000L).toInt()
         seekHudLabel = if (sec >= 0) "+${sec}s" else "${sec}s"
@@ -398,12 +376,16 @@ fun PlayerScreen(
         bumpInteraction()
     }
 
+    val fadeEnter = if (reducedMotion) fadeIn(snap()) else fadeIn(tween(150))
+    val fadeExit = if (reducedMotion) fadeOut(snap()) else fadeOut(tween(150))
+    val canvasFocusable = !osdVisible && activeDrawer == null && uiState.errorMessage == null && !showNextEpisodeCard
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(SlatePlayerColors.Canvas)
             .focusRequester(canvasFocusRequester)
-            .focusable()
+            .focusable(enabled = canvasFocusable)
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val native = keyEvent.nativeKeyEvent
@@ -412,16 +394,20 @@ fun PlayerScreen(
 
                 when (keyCode) {
                     AndroidKeyEvent.KEYCODE_CHANNEL_UP -> {
-                        if (request.mediaType == MediaType.LIVE_TV && onZapChannel != null) {
+                        if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp && onZapChannel != null) {
                             onZapChannel(+1)
                             true
-                        } else false
+                        } else {
+                            false
+                        }
                     }
                     AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                        if (request.mediaType == MediaType.LIVE_TV && onZapChannel != null) {
+                        if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp && onZapChannel != null) {
                             onZapChannel(-1)
                             true
-                        } else false
+                        } else {
+                            false
+                        }
                     }
                     AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
                     AndroidKeyEvent.KEYCODE_SPACE -> {
@@ -452,7 +438,7 @@ fun PlayerScreen(
                         }
                         if (osdVisible) {
                             bumpInteraction()
-                            if (seekBarFocused && request.mediaType != MediaType.LIVE_TV) {
+                            if (seekBarFocused && isSeekableStream) {
                                 when (keyCode) {
                                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                                         if (repeat == 0) triggerSeek(-SEEK_SHORT_MS)
@@ -495,7 +481,7 @@ fun PlayerScreen(
                                 true
                             }
                             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                                if (request.mediaType != MediaType.LIVE_TV) {
+                                if (isSeekableStream) {
                                     if (repeat == 0) triggerSeek(-SEEK_SHORT_MS)
                                     else if (repeat % 4 == 1) triggerSeek(-SEEK_LONG_MS)
                                 } else {
@@ -505,7 +491,7 @@ fun PlayerScreen(
                                 true
                             }
                             AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                if (request.mediaType != MediaType.LIVE_TV) {
+                                if (isSeekableStream) {
                                     if (repeat == 0) triggerSeek(+SEEK_SHORT_MS)
                                     else if (repeat % 4 == 1) triggerSeek(+SEEK_LONG_MS)
                                 } else {
@@ -515,7 +501,7 @@ fun PlayerScreen(
                                 true
                             }
                             AndroidKeyEvent.KEYCODE_DPAD_UP -> {
-                                if (request.mediaType == MediaType.LIVE_TV && onZapChannel != null) {
+                                if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp && onZapChannel != null) {
                                     onZapChannel(+1)
                                 } else {
                                     osdVisible = true
@@ -524,7 +510,7 @@ fun PlayerScreen(
                                 true
                             }
                             AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                                if (request.mediaType == MediaType.LIVE_TV && onZapChannel != null) {
+                                if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp && onZapChannel != null) {
                                     onZapChannel(-1)
                                 } else {
                                     osdVisible = true
@@ -586,8 +572,8 @@ fun PlayerScreen(
         // OSD Scrims + Top/Bottom Bars
         AnimatedVisibility(
             visible = osdVisible && uiState.errorMessage == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeEnter,
+            exit = fadeExit,
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -595,13 +581,13 @@ fun PlayerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(176.dp)
+                        .height(180.dp)
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    SlatePlayerColors.Canvas.copy(alpha = 0.90f),
-                                    SlatePlayerColors.Canvas.copy(alpha = 0.45f),
+                                    SlatePlayerColors.Canvas.copy(alpha = 0.92f),
+                                    SlatePlayerColors.Canvas.copy(alpha = 0.50f),
                                     Color.Transparent,
                                 ),
                             ),
@@ -612,14 +598,14 @@ fun PlayerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(248.dp)
+                        .height(264.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    SlatePlayerColors.Canvas.copy(alpha = 0.55f),
-                                    SlatePlayerColors.Canvas.copy(alpha = 0.94f),
+                                    SlatePlayerColors.Canvas.copy(alpha = 0.60f),
+                                    SlatePlayerColors.Canvas.copy(alpha = 0.96f),
                                 ),
                             ),
                         ),
@@ -631,7 +617,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
-                        .padding(horizontal = SlateSpace.s44, vertical = 30.dp),
+                        .padding(horizontal = SlateSpace.s44, vertical = 28.dp),
                 )
 
                 PlayerBottomBar(
@@ -665,7 +651,7 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = SlateSpace.s44, vertical = 30.dp),
+                        .padding(horizontal = SlateSpace.s44, vertical = 28.dp),
                 )
             }
         }
@@ -704,8 +690,8 @@ fun PlayerScreen(
         // Tune-in 8s Live-to-VOD handoff pill
         AnimatedVisibility(
             visible = canHandoffToVod && showVodHandoffPill && activeDrawer == null && uiState.errorMessage == null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeEnter,
+            exit = fadeExit,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(
@@ -720,14 +706,13 @@ fun PlayerScreen(
         }
 
         // Next Episode Floating Card (final 15s or post-end countdown)
-        val nextEp = request.nextEpisode
-        if (showNextEpisodeCard && nextEp != null) {
+        if (activeNextEpisode != null) {
             NextEpisodeCard(
-                nextEpisode = nextEp,
+                nextEpisode = activeNextEpisode,
                 countdownSec = nextEpisodeCountdownSec,
                 playNextFocusRequester = nextEpisodePlayFocusRequester,
                 onFocusChanged = { nextEpisodeCardFocused = it },
-                onPlayNext = { triggerPlayNextEpisode(nextEp) },
+                onPlayNext = { triggerPlayNextEpisode(activeNextEpisode) },
                 onCancel = {
                     nextEpisodeCancelled = true
                     nextEpisodeCardFocused = false
@@ -741,13 +726,13 @@ fun PlayerScreen(
             )
         }
 
-        // Quick Track / Source Selection Drawer
+        // Quick Track / Source / OpenSubtitles Selection Drawer
         val drawer = activeDrawer
         if (drawer != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(SlatePlayerColors.Canvas.copy(alpha = 0.55f)),
+                    .background(SlatePlayerColors.Canvas.copy(alpha = 0.58f)),
             ) {
                 PlayerSideDrawer(
                     drawer = drawer,
@@ -771,6 +756,15 @@ fun PlayerScreen(
                     },
                     onDisableSubtitles = {
                         playerManager.disableSubtitles()
+                        activeDrawer = null
+                        bumpInteraction()
+                    },
+                    onSearchOpenSubtitles = {
+                        playerManager.searchOpenSubtitles()
+                        bumpInteraction()
+                    },
+                    onSelectExternalSubtitle = { result ->
+                        playerManager.selectExternalSubtitle(result)
                         activeDrawer = null
                         bumpInteraction()
                     },

@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.slate.tv.domain.LiveCardModel
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.SearchResultsModel
 import com.slate.tv.domain.ShelfCardStyle
@@ -63,6 +65,8 @@ import com.slate.tv.ui.components.SlateFilterChip
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
+import com.slate.tv.ui.components.rememberCarouselScrollStates
+import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 
@@ -160,6 +164,9 @@ fun SearchScreen(
     }
 
     val totalHits = results.movies.size + results.series.size + results.liveChannels.size
+    val carouselStates = rememberCarouselScrollStates(pageKey = query.trim() to filter)
+    val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
 
     Column(
         modifier = modifier
@@ -269,7 +276,7 @@ fun SearchScreen(
                 modifier = Modifier.focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
             ) {
-                items(SearchFilter.entries, key = { it.name }) { option ->
+                items(SearchFilter.entries, key = { it.name }, contentType = { "chip" }) { option ->
                     SlateFilterChip(
                         label = option.label,
                         selected = filter == option,
@@ -306,11 +313,12 @@ fun SearchScreen(
                     contentPadding = PaddingValues(top = SlateSpace.s8, bottom = SlateSpace.s44),
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
-                    items(resultRows, key = { it.id }) { row ->
+                    items(resultRows, key = { it.id }, contentType = { it.cardStyle }) { row ->
                         ShelfRowSection(
                             row = row,
-                            onVodClick = { card -> onOpenDetail(card.itemKey) },
-                            onLiveClick = { live -> onPlayLive(live.channelKey) },
+                            onVodClick = onVodClick,
+                            onLiveClick = onLiveClick,
+                            rowListState = carouselStates.stateFor(row.id),
                         )
                     }
                 }

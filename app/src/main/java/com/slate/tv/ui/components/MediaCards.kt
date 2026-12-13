@@ -1,8 +1,6 @@
 package com.slate.tv.ui.components
 
 import androidx.compose.foundation.background
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +40,9 @@ import coil.request.ImageRequest
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import java.util.Locale
 
@@ -73,10 +73,10 @@ fun ShelfHeader(
     ) {
         Box(
             modifier = Modifier
-                .size(width = 14.dp, height = 6.dp)
+                .size(width = SlateSize.savilleBlockWidth, height = SlateSize.savilleBlockHeight)
                 .background(Color(accentHex)),
         )
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(SlateSpace.s10))
         Text(
             text = title,
             style = SlateTheme.typography.rowHeading,
@@ -84,7 +84,7 @@ fun ShelfHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(SlateSpace.s10))
         Text(
             text = typeLabel,
             style = SlateTheme.typography.techReadout,
@@ -124,7 +124,7 @@ fun PosterCard2x3(
         onClick = onClick,
         onFocusChanged = onFocusChanged,
         modifier = modifier
-            .width(136.dp)
+            .width(SlateSize.posterWidth)
             .aspectRatio(2f / 3f),
     ) {
         if (card.posterUrl.isNotBlank() && !imageFailed) {
@@ -147,11 +147,19 @@ fun PosterCard2x3(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.card)
-                    .padding(SlateSpace.s12),
-                contentAlignment = Alignment.Center,
+                    .background(colors.card),
             ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(SlateSize.hairline)
+                        .background(colors.subtleHighlight),
+                )
                 Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(SlateSpace.s12),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
                 ) {
@@ -179,14 +187,31 @@ fun PosterCard2x3(
             }
         }
 
-        // Subtle top-left rating pill (gold reserved exclusively for star ratings)
+        // Subtle bottom legibility scrim only when bottom badge or resume progress bar is present
+        if (card.hasNewEpisode || card.progressFraction > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            1.0f to colors.canvas.copy(alpha = 0.82f),
+                        ),
+                    ),
+            )
+        }
+
+        // Top-left archival rating badge (gold reserved exclusively for star ratings)
         if (card.rating > 0f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(SlateSpace.s6)
                     .clip(SlateShapes.sm)
-                    .background(colors.canvas.copy(alpha = 0.84f))
+                    .background(colors.surfaceOverlay)
+                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
                     .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
             ) {
                 Text(
@@ -198,14 +223,15 @@ fun PosterCard2x3(
             }
         }
 
-        // Subtle top-right quality badge
+        // Top-right archival quality badge (e.g., 4K / HDR)
         if (card.qualityBadge.isNotBlank()) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(SlateSpace.s6)
                     .clip(SlateShapes.sm)
-                    .background(colors.canvas.copy(alpha = 0.84f))
+                    .background(colors.surfaceOverlay)
+                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
                     .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
             ) {
                 Text(
@@ -217,7 +243,7 @@ fun PosterCard2x3(
             }
         }
 
-        // Phase 2: crisp compact NEW EP pill at bottom-left
+        // Crisp bone-white archival NEW EP stamp at bottom-left
         if (card.hasNewEpisode) {
             Box(
                 modifier = Modifier
@@ -244,7 +270,7 @@ fun PosterCard2x3(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(2.dp)
+                    .height(SlateSize.progressBarHeight)
                     .background(colors.hairlineCard),
             ) {
                 Box(
@@ -259,8 +285,9 @@ fun PosterCard2x3(
 }
 
 /**
- * Honest 16:9 matte #111114 logo-forward Live TV card.
- * Only renders a 32% dark-scrimmed TMDB backdrop when backdropUrl is non-empty.
+ * Honest 16:9 matte #111114 logo-forward Live TV broadcast card.
+ * Features a subtle top-edge inner hairline, optional 32% dark-scrimmed TMDB backdrop ONLY when
+ * matched backdropUrl is non-empty, crisp LIVE dot + tabular time readout, and 2dp flush live bar.
  */
 @Composable
 fun LiveTvCard16x9(
@@ -278,7 +305,7 @@ fun LiveTvCard16x9(
         onFocusChanged = onFocusChanged,
         containerColor = colors.card,
         modifier = modifier
-            .width(256.dp)
+            .width(SlateSize.liveCardWidth)
             .aspectRatio(16f / 9f),
     ) {
         Box(
@@ -308,20 +335,34 @@ fun LiveTvCard16x9(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.0f to colors.card.copy(alpha = 0.50f),
-                                1.0f to colors.card.copy(alpha = 0.92f),
+                                0.0f to colors.card.copy(alpha = 0.52f),
+                                1.0f to colors.card.copy(alpha = 0.94f),
                             ),
                         ),
                 )
             }
 
+            // Subtle top-edge inner hairline for architectural broadcast card craft
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(SlateSize.hairline)
+                    .background(colors.subtleHighlight),
+            )
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = SlateSpace.s12, end = SlateSpace.s12, top = SlateSpace.s10, bottom = SlateSpace.s10),
+                    .padding(
+                        start = SlateSpace.s12,
+                        end = SlateSpace.s12,
+                        top = SlateSpace.s10,
+                        bottom = SlateSpace.s10,
+                    ),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Top row: auto-padded channel logo + quality badge + ● LIVE / OFFLINE tag
+                // Top row: auto-padded channel logo + archival quality badge + ● LIVE / OFFLINE pill
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -346,8 +387,8 @@ fun LiveTvCard16x9(
                             Box(
                                 modifier = Modifier
                                     .clip(SlateShapes.sm)
-                                    .background(colors.canvas.copy(alpha = 0.84f))
-                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                                    .background(colors.surfaceOverlay)
+                                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
                                     .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
                             ) {
                                 Text(
@@ -364,7 +405,7 @@ fun LiveTvCard16x9(
                                 modifier = Modifier
                                     .clip(SlateShapes.sm)
                                     .background(colors.cardElevated)
-                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
                                     .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
                             ) {
                                 Text(
@@ -379,14 +420,14 @@ fun LiveTvCard16x9(
                                 modifier = Modifier
                                     .clip(SlateShapes.sm)
                                     .background(colors.stateLive.copy(alpha = 0.16f))
-                                    .border(1.dp, colors.stateLive.copy(alpha = 0.45f), SlateShapes.sm)
+                                    .border(SlateSize.hairline, colors.stateLive.copy(alpha = 0.48f), SlateShapes.sm)
                                     .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(5.dp)
+                                        .size(SlateSpace.s5)
                                         .clip(CircleShape)
                                         .background(colors.stateLive),
                                 )
@@ -394,13 +435,14 @@ fun LiveTvCard16x9(
                                     text = "LIVE",
                                     style = SlateTheme.typography.techReadout,
                                     color = colors.stateLive,
+                                    maxLines = 1,
                                 )
                             }
                         }
                     }
                 }
 
-                // Bottom content: Bold current show title + tabular metadata
+                // Bottom content: Bold current show title + tabular time & Up Next readout
                 Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s3)) {
                     Text(
                         text = liveCard.nowTitle.ifBlank { liveCard.channelName },
@@ -413,7 +455,6 @@ fun LiveTvCard16x9(
                     val subParts = buildList {
                         if (liveCard.remainingLabel.isNotBlank()) add(liveCard.remainingLabel)
                         if (liveCard.nextTitle.isNotBlank()) add("Next: ${liveCard.nextTitle}")
-                        if (!liveCard.isDead && liveCard.qualityLabel.isNotBlank()) add(liveCard.qualityLabel)
                     }.joinToString(" · ")
 
                     Text(
@@ -436,7 +477,7 @@ fun LiveTvCard16x9(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(2.dp)
+                    .height(SlateSize.progressBarHeight)
                     .background(colors.hairlineCard),
             ) {
                 val fill = if (liveCard.isDead) 0f else liveCard.progressFraction.coerceIn(0f, 1f)
@@ -471,7 +512,8 @@ fun ChannelLogoBadge(
                 .height(28.dp)
                 .widthIn(min = 36.dp, max = 92.dp)
                 .clip(SlateShapes.sm)
-                .background(colors.cardElevated.copy(alpha = 0.85f))
+                .background(colors.cardElevated.copy(alpha = 0.88f))
+                .border(SlateSize.hairline, colors.hairlineSubtle, SlateShapes.sm)
                 .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s3),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -494,7 +536,7 @@ fun ChannelLogoBadge(
                 .widthIn(max = 140.dp)
                 .clip(SlateShapes.sm)
                 .background(colors.cardElevated)
-                .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
                 .padding(horizontal = 7.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -530,7 +572,7 @@ fun ContinueWatchingCard16x9(
         onFocusChanged = onFocusChanged,
         containerColor = colors.card,
         modifier = modifier
-            .width(256.dp)
+            .width(SlateSize.liveCardWidth)
             .aspectRatio(16f / 9f),
     ) {
         if (imageUrl.isNotBlank() && !imageFailed) {
@@ -553,10 +595,19 @@ fun ContinueWatchingCard16x9(
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.45f to colors.canvas.copy(alpha = 0.35f),
-                        1.0f to colors.canvas.copy(alpha = 0.92f),
+                        0.42f to colors.canvas.copy(alpha = 0.36f),
+                        1.0f to colors.canvas.copy(alpha = 0.94f),
                     ),
                 ),
+        )
+
+        // Subtle top-edge inner hairline
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(SlateSize.hairline)
+                .background(colors.subtleHighlight),
         )
 
         if (card.qualityBadge.isNotBlank()) {
@@ -565,7 +616,8 @@ fun ContinueWatchingCard16x9(
                     .align(Alignment.TopEnd)
                     .padding(SlateSpace.s8)
                     .clip(SlateShapes.sm)
-                    .background(colors.canvas.copy(alpha = 0.84f))
+                    .background(colors.surfaceOverlay)
+                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
                     .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
             ) {
                 Text(
@@ -607,7 +659,7 @@ fun ContinueWatchingCard16x9(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(2.dp)
+                .height(SlateSize.progressBarHeight)
                 .background(colors.hairlineCard),
         ) {
             val fill = card.progressFraction.coerceIn(0.02f, 1f)

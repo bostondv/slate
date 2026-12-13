@@ -153,9 +153,12 @@ fun SlateRootApp(
         viewModel.selectDestination(NavDestination.HOME)
     }
 
-    val moveFocusToContent: () -> Unit = {
-        if (!shellFocus.restore()) runCatching { contentFocusRequester.requestFocus() }
+    val moveFocusToContent: () -> Unit = remember(shellFocus, contentFocusRequester) {
+        {
+            if (!shellFocus.restore()) runCatching { contentFocusRequester.requestFocus() }
+        }
     }
+    val onPlayVod: (String) -> Unit = remember(viewModel) { { key -> viewModel.playVod(key) } }
 
     Box(
         modifier = modifier
@@ -193,7 +196,7 @@ fun SlateRootApp(
                             syncProgress = syncProgress,
                             refreshNonce = uiState.refreshNonce,
                             onOpenDetail = viewModel::openDetail,
-                            onPlayVod = { key -> viewModel.playVod(key) },
+                            onPlayVod = onPlayVod,
                             onPlayLive = viewModel::playLive,
                             onOpenQrSetup = viewModel::openQrSetup,
                             lastPlayedKey = uiState.lastPlayedKey,
@@ -218,7 +221,7 @@ fun SlateRootApp(
                         syncProgress = syncProgress,
                         refreshNonce = uiState.refreshNonce,
                         onOpenDetail = viewModel::openDetail,
-                        onPlayVod = { key -> viewModel.playVod(key) },
+                        onPlayVod = onPlayVod,
                         onPlayLive = viewModel::playLive,
                     )
 
@@ -228,7 +231,7 @@ fun SlateRootApp(
                         syncProgress = syncProgress,
                         refreshNonce = uiState.refreshNonce,
                         onOpenDetail = viewModel::openDetail,
-                        onPlayVod = { key -> viewModel.playVod(key) },
+                        onPlayVod = onPlayVod,
                         onPlayLive = viewModel::playLive,
                     )
 
@@ -237,7 +240,7 @@ fun SlateRootApp(
                         syncProgress = syncProgress,
                         refreshNonce = uiState.refreshNonce,
                         onOpenDetail = viewModel::openDetail,
-                        onPlayVod = { key -> viewModel.playVod(key) },
+                        onPlayVod = onPlayVod,
                         onPlayLive = viewModel::playLive,
                     )
 
@@ -295,7 +298,16 @@ fun SlateRootApp(
                             viewModel.playVod(key, sourceIndex, episode)
                         },
                         onOpenRelated = viewModel::openDetail,
-                        modifier = Modifier.trapFocus(),
+                        modifier = if (
+                            activePlayback == null &&
+                            !uiState.showProfiles &&
+                            !uiState.showQrSetup &&
+                            uiState.pinPrompt == null
+                        ) {
+                            Modifier.trapFocus()
+                        } else {
+                            Modifier
+                        },
                     )
                 }
             }
@@ -309,6 +321,15 @@ fun SlateRootApp(
                     onCreateProfile = viewModel::createProfile,
                     onDeleteProfile = viewModel::deleteProfile,
                     onBack = viewModel::closeProfiles,
+                    modifier = if (
+                        activePlayback == null &&
+                        !uiState.showQrSetup &&
+                        uiState.pinPrompt == null
+                    ) {
+                        Modifier.trapFocus()
+                    } else {
+                        Modifier
+                    },
                 )
             }
 

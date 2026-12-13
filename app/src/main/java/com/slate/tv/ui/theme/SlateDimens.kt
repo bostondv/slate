@@ -57,4 +57,13 @@ object SlateSize {
     val railExpanded = 216.dp
     val focusBorder = 2.dp
     val hairline = 1.dp
+    val subNavHeight = 54.dp
+    val navItemHeight = 48.dp
+    val activeIndicatorWidth = 3.dp
+    val activeIndicatorHeight = 22.dp
+    val savilleBlockWidth = 14.dp
+    val savilleBlockHeight = 6.dp
+    val posterWidth = 136.dp
+    val liveCardWidth = 256.dp
+    val progressBarHeight = 2.dp
 }

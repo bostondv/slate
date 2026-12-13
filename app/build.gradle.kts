@@ -7,17 +7,18 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-// Load optional local .env for internal dogfooding builds (never committed to git)
+// Load optional parent and local .env for builds (local overrides parent; never committed to git)
 val dotEnv = Properties().apply {
-    val envFile = rootProject.file(".env")
-    if (envFile.exists()) {
-        envFile.readLines().forEach { raw ->
-            val line = raw.trim()
-            if (line.isNotEmpty() && !line.startsWith("#") && line.contains("=")) {
-                val idx = line.indexOf("=")
-                val k = line.substring(0, idx).trim()
-                val v = line.substring(idx + 1).trim().trim('"', '\'')
-                setProperty(k, v)
+    listOf(rootProject.file("../.env"), rootProject.file(".env")).forEach { envFile ->
+        if (envFile.exists()) {
+            envFile.readLines().forEach { raw ->
+                val line = raw.trim()
+                if (line.isNotEmpty() && !line.startsWith("#") && line.contains("=")) {
+                    val idx = line.indexOf("=")
+                    val k = line.substring(0, idx).trim()
+                    val v = line.substring(idx + 1).trim().trim('"', '\'')
+                    setProperty(k, v)
+                }
             }
         }
     }
@@ -43,6 +44,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "TMDB_API_KEY", envQuoted("TMDB_API_KEY"))
+        buildConfigField("String", "OPENSUBTITLES_API_KEY", envQuoted("OPENSUBTITLES_API_KEY"))
         buildConfigField("String", "SNAPSHOT_URL", envQuoted("SNAPSHOT_URL", "https://github.com/bostondv/slate/releases/download/catalog-latest/catalog.json.gz"))
         // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
         buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))

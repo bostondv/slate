@@ -7,6 +7,7 @@ import android.os.Looper
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 
 /**
@@ -116,6 +117,17 @@ class VlcFallbackEngine(
         val mp = mediaPlayer ?: return
         runCatching { mp.spuTrack = -1 }
         emitTracks(mp)
+    }
+
+    fun addSubtitleTrack(uri: Uri): Boolean {
+        val mp = mediaPlayer ?: return false
+        val added = runCatching {
+            mp.addSlave(IMedia.Slave.Type.Subtitle, uri, true)
+        }.getOrDefault(false)
+        if (added) {
+            emitTracks(mp)
+        }
+        return added
     }
 
     fun stopAndRelease() {

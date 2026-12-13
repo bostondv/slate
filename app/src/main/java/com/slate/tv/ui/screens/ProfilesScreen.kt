@@ -28,7 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -45,17 +47,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.slate.tv.domain.ProfileModel
+import com.slate.tv.ui.components.KidsAvatarArt
+import com.slate.tv.ui.components.KidsAvatarCharacter
 import com.slate.tv.ui.components.SlateActionButton
+import com.slate.tv.ui.components.SlateBrandMark
 import com.slate.tv.ui.components.SlateFilterChip
 import com.slate.tv.ui.components.SlateFocusableCard
+import com.slate.tv.ui.components.kidsCharacterForAccent
 import com.slate.tv.ui.components.trapFocus
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
@@ -75,9 +84,10 @@ private val ProfileAccentPresets = listOf(
 private val QuickProfileNames = listOf("Family", "Kids", "Alex", "Guest")
 
 /**
- * Household Profile Switcher & Manager overlay.
+ * Full-screen Netflix-like Household Profile Switcher & Manager overlay (BOZ-14).
  * Supports switching profiles (with PIN protection for Kids exit / locked profiles),
- * creating Adult or Kids (Strict G/PG/TV-Y Allowlist) profiles, and deleting non-default profiles.
+ * creating Adult (curated accent + auto-initials) or Kids (geometric vector characters + Strict G/PG/TV-Y Allowlist)
+ * profiles, and toggling Manage mode for deleting non-default profiles.
  */
 @Composable
 fun ProfilesScreen(
@@ -91,8 +101,12 @@ fun ProfilesScreen(
 ) {
     val colors = SlateTheme.colors
     val isInKidsMode = activeProfile?.isKids == true
+    val hasDeletableProfiles = remember(profiles) {
+        profiles.any { it.id != DEFAULT_PROFILE_ID }
+    }
 
     var showCreateForm by remember { mutableStateOf(false) }
+    var isManaging by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var newIsKids by remember { mutableStateOf(false) }
     var newAccentHex by remember { mutableLongStateOf(ProfileAccentPresets.first().first) }
@@ -101,11 +115,15 @@ fun ProfilesScreen(
 
     val firstProfileRequester = remember { FocusRequester() }
 
+    LaunchedEffect(hasDeletableProfiles) {
+        if (!hasDeletableProfiles) isManaging = false
+    }
+
     BackHandler(enabled = !showCreatePinDialog) {
-        if (showCreateForm) {
-            showCreateForm = false
-        } else {
-            onBack()
+        when {
+            showCreateForm -> showCreateForm = false
+            isManaging -> isManaging = false
+            else -> onBack()
         }
     }
 
@@ -119,149 +137,49 @@ fun ProfilesScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.canvas.copy(alpha = 0.97f))
+            .background(colors.canvas)
+            .background(
+                Brush.radialGradient(
+                    0.0f to colors.cardElevated.copy(alpha = 0.42f),
+                    0.58f to colors.canvas.copy(alpha = 0.88f),
+                    1.0f to colors.canvas,
+                ),
+            )
             .trapFocus(),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = SlateSpace.s48, vertical = SlateSpace.s32),
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
-        ) {
-            // Header row (zero eyebrow kickers above heading)
-            item(key = "profiles_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 14.dp, height = 6.dp)
-                                .background(Color(activeProfile?.accentHex ?: 0xFF3B82F6L)),
-                        )
-                        Text(
-                            text = "Household Profiles",
-                            style = SlateTheme.typography.displayHero,
-                            color = colors.inkPrimary,
-                        )
-                    }
+        // Quiet brand lockup pinned top-left
+        SlateBrandMark(
+            expanded = true,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(SlateSpace.s36)
+                .width(160.dp),
+        )
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (!isInKidsMode && !showCreateForm) {
-                            SlateActionButton(
-                                onClick = {
-                                    newName = ""
-                                    newIsKids = false
-                                    newAccentHex = ProfileAccentPresets.first().first
-                                    newPin = null
-                                    showCreateForm = true
-                                },
-                                primary = true,
-                            ) { ink ->
-                                Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = null,
-                                    tint = ink,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = "New Profile",
-                                    style = SlateTheme.typography.cardTitle,
-                                    color = ink,
-                                )
-                            }
-                        }
-
-                        SlateActionButton(onClick = onBack, primary = false) { ink ->
-                            Text(
-                                text = "Close",
-                                style = SlateTheme.typography.cardTitle,
-                                color = ink,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Profile switcher cards
-            item(key = "profiles_list") {
-                Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s12)) {
-                    Text(
-                        text = if (isInKidsMode) {
-                            "Select a profile (switching to an Adult profile requires the PIN)"
-                        } else {
-                            "Select who is watching"
-                        },
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.inkSecondary,
-                    )
-
-                    LazyRow(
-                        modifier = Modifier.focusGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s16),
-                        contentPadding = PaddingValues(vertical = SlateSpace.s4),
-                    ) {
-                        itemsIndexed(profiles, key = { _, p -> p.id }) { index, profile ->
-                            val isCurrent = profile.id == activeProfile?.id
-                            val canDelete = !isInKidsMode && profile.id != DEFAULT_PROFILE_ID
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-                            ) {
-                                ProfileCard(
-                                    profile = profile,
-                                    isCurrent = isCurrent,
-                                    onClick = { onSelectProfile(profile) },
-                                    modifier = if (index == 0) {
-                                        Modifier.focusRequester(firstProfileRequester)
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-
-                                if (canDelete) {
-                                    SlateActionButton(
-                                        onClick = { onDeleteProfile(profile) },
-                                        primary = false,
-                                        contentPadding = PaddingValues(
-                                            horizontal = SlateSpace.s12,
-                                            vertical = SlateSpace.s6,
-                                        ),
-                                    ) { ink ->
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = ink,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = "Delete",
-                                            style = SlateTheme.typography.metaTabular,
-                                            color = ink,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Create Profile panel (Adult or Kids Strict G/PG/TV-Y Allowlist)
-            if (showCreateForm && !isInKidsMode) {
+        if (showCreateForm && !isInKidsMode) {
+            // Centered scrollable Create Profile panel
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = SlateSpace.s48,
+                    end = SlateSpace.s48,
+                    top = 96.dp,
+                    bottom = SlateSpace.s36,
+                ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
                 item(key = "create_profile_panel") {
                     CreateProfilePanel(
                         name = newName,
                         onNameChange = { newName = it },
                         isKids = newIsKids,
-                        onIsKidsChange = { newIsKids = it },
+                        onIsKidsChange = { nextKids ->
+                            newIsKids = nextKids
+                            if (nextKids && KidsAvatarCharacter.entries.none { it.defaultAccentHex == newAccentHex }) {
+                                newAccentHex = KidsAvatarCharacter.ROCKET.defaultAccentHex
+                            }
+                        },
                         accentHex = newAccentHex,
                         onAccentChange = { newAccentHex = it },
                         pin = newPin,
@@ -276,6 +194,141 @@ fun ProfilesScreen(
                             showCreateForm = false
                         },
                     )
+                }
+            }
+        } else {
+            // Full-screen centered Netflix-like "Who's watching?" stage
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(bottom = SlateSpace.s36),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                ) {
+                    Text(
+                        text = if (isManaging) "Manage Profiles" else "Who's watching?",
+                        style = SlateTheme.typography.displayHero,
+                        color = colors.inkPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (isInKidsMode) {
+                        Text(
+                            text = "Switching to an Adult profile requires the PIN",
+                            style = SlateTheme.typography.metaTabular,
+                            color = colors.inkSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    } else if (isManaging) {
+                        Text(
+                            text = "Select Delete beneath a profile to remove it from this device",
+                            style = SlateTheme.typography.metaTabular,
+                            color = colors.inkSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s24, Alignment.CenterHorizontally),
+                    contentPadding = PaddingValues(horizontal = SlateSpace.s48, vertical = SlateSpace.s12),
+                ) {
+                    itemsIndexed(
+                        items = profiles,
+                        key = { _, p -> p.id },
+                        contentType = { _, _ -> "profile_tile" },
+                    ) { index, profile ->
+                        val isCurrent = profile.id == activeProfile?.id
+                        val canDelete = !isInKidsMode && profile.id != DEFAULT_PROFILE_ID
+                        ProfileTileColumn(
+                            profile = profile,
+                            isCurrent = isCurrent,
+                            showDeleteAction = isManaging && canDelete,
+                            onSelect = { onSelectProfile(profile) },
+                            onDelete = { onDeleteProfile(profile) },
+                            tileModifier = if (index == 0) {
+                                Modifier.focusRequester(firstProfileRequester)
+                            } else {
+                                Modifier
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Clean centered footer controls
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = SlateSpace.s36)
+                    .focusGroup(),
+                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!isInKidsMode) {
+                    SlateActionButton(
+                        onClick = {
+                            isManaging = false
+                            newName = ""
+                            newIsKids = false
+                            newAccentHex = ProfileAccentPresets.first().first
+                            newPin = null
+                            showCreateForm = true
+                        },
+                        primary = false,
+                    ) { ink ->
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            tint = ink,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Add Profile",
+                            style = SlateTheme.typography.cardTitle,
+                            color = ink,
+                        )
+                    }
+
+                    if (hasDeletableProfiles) {
+                        SlateActionButton(
+                            onClick = { isManaging = !isManaging },
+                            primary = isManaging,
+                            selected = isManaging,
+                        ) { ink ->
+                            Icon(
+                                imageVector = if (isManaging) Icons.Outlined.Check else Icons.Outlined.Edit,
+                                contentDescription = null,
+                                tint = ink,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (isManaging) "Done" else "Manage Profiles",
+                                style = SlateTheme.typography.cardTitle,
+                                color = ink,
+                            )
+                        }
+                    }
+                }
+
+                if (activeProfile != null) {
+                    SlateActionButton(
+                        onClick = onBack,
+                        primary = false,
+                    ) { ink ->
+                        Text(
+                            text = "Close",
+                            style = SlateTheme.typography.cardTitle,
+                            color = ink,
+                        )
+                    }
                 }
             }
         }
@@ -295,54 +348,50 @@ fun ProfilesScreen(
 }
 
 @Composable
-private fun ProfileCard(
+private fun ProfileTileColumn(
     profile: ProfileModel,
     isCurrent: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+    showDeleteAction: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+    tileModifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val accentColor = Color(profile.accentHex)
-    val initialColor = if (accentColor.luminance() > 0.45f) colors.ctaPrimaryInk else colors.inkPrimary
-    val initialChar = profile.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+    var isFocused by remember { mutableStateOf(false) }
 
-    SlateFocusableCard(
-        onClick = onClick,
-        containerColor = if (isCurrent) colors.cardElevated else colors.card,
-        unfocusedBorderColor = if (isCurrent) colors.inkSecondary else colors.hairlineCard,
-        modifier = modifier.width(196.dp),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(SlateSpace.s20),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+        SlateFocusableCard(
+            onClick = onSelect,
+            shape = SlateShapes.lg,
+            containerColor = colors.card,
+            unfocusedBorderColor = if (isCurrent) colors.inkSecondary else colors.hairlineCard,
+            focusScale = 1.06f,
+            onFocusChanged = { isFocused = it },
+            modifier = tileModifier.size(148.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
-                    .border(1.dp, colors.inkPrimary.copy(alpha = 0.25f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = initialChar,
-                    style = SlateTheme.typography.rowHeading.copy(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = initialColor,
-                )
-            }
+            ProfileAvatarArtwork(
+                name = profile.name,
+                isKids = profile.isKids,
+                accentHex = profile.accentHex,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
+        ) {
             Text(
                 text = profile.name,
-                style = SlateTheme.typography.cardTitle,
-                color = colors.inkPrimary,
+                style = SlateTheme.typography.rowHeading,
+                color = if (isFocused || isCurrent) colors.inkPrimary else colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 156.dp),
             )
 
             Row(
@@ -364,25 +413,27 @@ private fun ProfileCard(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(SlateShapes.sm)
-                        .background(colors.rail)
-                        .border(1.dp, colors.hairlineCard, SlateShapes.sm)
-                        .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                ) {
-                    Text(
-                        text = if (profile.isKids) "KIDS" else "ADULT",
-                        style = SlateTheme.typography.techReadout,
-                        color = colors.inkSecondary,
-                    )
+                if (profile.isKids) {
+                    Box(
+                        modifier = Modifier
+                            .clip(SlateShapes.sm)
+                            .background(colors.cardElevated)
+                            .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                            .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                    ) {
+                        Text(
+                            text = "KIDS",
+                            style = SlateTheme.typography.techReadout,
+                            color = colors.inkSecondary,
+                        )
+                    }
                 }
 
                 if (profile.hasPin) {
                     Box(
                         modifier = Modifier
                             .clip(SlateShapes.sm)
-                            .background(colors.rail)
+                            .background(colors.cardElevated)
                             .border(1.dp, colors.hairlineCard, SlateShapes.sm)
                             .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
                     ) {
@@ -396,6 +447,104 @@ private fun ProfileCard(
                 }
             }
         }
+
+        if (showDeleteAction) {
+            SlateActionButton(
+                onClick = onDelete,
+                primary = false,
+                contentPadding = PaddingValues(
+                    horizontal = SlateSpace.s12,
+                    vertical = SlateSpace.s6,
+                ),
+            ) { ink ->
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = colors.stateLive,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = "Delete",
+                    style = SlateTheme.typography.metaTabular,
+                    color = ink,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileAvatarArtwork(
+    name: String,
+    isKids: Boolean,
+    accentHex: Long,
+    modifier: Modifier = Modifier,
+    initialsFontSizeSp: Int = 44,
+) {
+    val colors = SlateTheme.colors
+    val accentColor = Color(accentHex)
+
+    if (isKids) {
+        KidsAvatarArt(
+            character = kidsCharacterForAccent(accentHex),
+            backgroundColor = accentColor,
+            modifier = modifier,
+        )
+    } else {
+        val initialColor = if (accentColor.luminance() > 0.45f) colors.ctaPrimaryInk else colors.inkPrimary
+        val initials = remember(name) { computeProfileInitials(name) }
+
+        Box(
+            modifier = modifier
+                .background(accentColor)
+                .background(
+                    Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = 0.14f),
+                        0.55f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.22f),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            // Subtle archival inner hairline frame
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(SlateSpace.s10)
+                    .border(1.dp, initialColor.copy(alpha = 0.18f), SlateShapes.md),
+            )
+            Text(
+                text = initials,
+                style = SlateTheme.typography.displayHero.copy(
+                    fontSize = initialsFontSizeSp.sp,
+                    lineHeight = (initialsFontSizeSp + 4).sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.02).em,
+                ),
+                color = initialColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+internal fun computeProfileInitials(rawName: String): String {
+    val words = rawName
+        .trim()
+        .split(Regex("\\s+"))
+        .filter { it.isNotEmpty() }
+
+    if (words.isEmpty()) return "S"
+    if (words.size >= 2) {
+        val first = words[0].first().uppercaseChar()
+        val second = words[1].first().uppercaseChar()
+        return "$first$second"
+    }
+    val word = words[0]
+    return if (word.length >= 2) {
+        word.substring(0, 2).uppercase()
+    } else {
+        word.uppercase()
     }
 }
 
@@ -432,11 +581,44 @@ private fun CreateProfilePanel(
             .padding(SlateSpace.s24),
         verticalArrangement = Arrangement.spacedBy(SlateSpace.s16),
     ) {
-        Text(
-            text = "Create Profile",
-            style = SlateTheme.typography.rowHeading,
-            color = colors.inkPrimary,
-        )
+        // Header + live avatar preview
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s20),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(SlateShapes.lg)
+                    .border(1.dp, colors.hairlineCard, SlateShapes.lg),
+            ) {
+                ProfileAvatarArtwork(
+                    name = name.ifBlank { if (isKids) "Kids" else "SL" },
+                    isKids = isKids,
+                    accentHex = accentHex,
+                    initialsFontSizeSp = 30,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s4)) {
+                Text(
+                    text = "Create Profile",
+                    style = SlateTheme.typography.rowHeading,
+                    color = colors.inkPrimary,
+                )
+                Text(
+                    text = if (isKids) {
+                        "Kids profile · Strict G/PG/TV-Y allowlist"
+                    } else {
+                        "Adult profile · Full household catalog"
+                    },
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkSecondary,
+                )
+            }
+        }
 
         Box(
             modifier = Modifier
@@ -455,7 +637,7 @@ private fun CreateProfilePanel(
 
             Box(
                 modifier = Modifier
-                    .widthIn(max = 360.dp)
+                    .widthIn(max = 380.dp)
                     .fillMaxWidth()
                     .clip(SlateShapes.md)
                     .background(colors.card)
@@ -523,24 +705,45 @@ private fun CreateProfilePanel(
             }
         }
 
-        // Accent color selector
+        // Avatar / Theme selector: 6 Kids characters when Kids, curated Adult accents when Adult
         Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s8)) {
             Text(
-                text = "Accent Color",
+                text = if (isKids) "Kids Character" else "Accent Color",
                 style = SlateTheme.typography.metaTabular,
                 color = colors.inkSecondary,
             )
-            LazyRow(
-                modifier = Modifier.focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-            ) {
-                items(ProfileAccentPresets, key = { it.first }) { (hex, label) ->
-                    AccentSwatchChip(
-                        hex = hex,
-                        label = label,
-                        selected = accentHex == hex,
-                        onClick = { onAccentChange(hex) },
-                    )
+
+            if (isKids) {
+                val activeCharacter = kidsCharacterForAccent(accentHex)
+                LazyRow(
+                    modifier = Modifier.focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                    contentPadding = PaddingValues(vertical = SlateSpace.s4),
+                ) {
+                    items(
+                        items = KidsAvatarCharacter.entries,
+                        key = { it.name },
+                    ) { character ->
+                        KidsCharacterPickerTile(
+                            character = character,
+                            selected = character == activeCharacter,
+                            onClick = { onAccentChange(character.defaultAccentHex) },
+                        )
+                    }
+                }
+            } else {
+                LazyRow(
+                    modifier = Modifier.focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                ) {
+                    items(ProfileAccentPresets, key = { it.first }) { (hex, label) ->
+                        AccentSwatchChip(
+                            hex = hex,
+                            label = label,
+                            selected = accentHex == hex,
+                            onClick = { onAccentChange(hex) },
+                        )
+                    }
                 }
             }
         }
@@ -585,7 +788,10 @@ private fun CreateProfilePanel(
 
         Spacer(modifier = Modifier.height(SlateSpace.s4))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12)) {
+        Row(
+            modifier = Modifier.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+        ) {
             SlateActionButton(onClick = onCreate, primary = true) { ink ->
                 Text(
                     text = "Create Profile",
@@ -600,6 +806,51 @@ private fun CreateProfilePanel(
                     color = ink,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun KidsCharacterPickerTile(
+    character: KidsAvatarCharacter,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = SlateTheme.colors
+
+    SlateFocusableCard(
+        onClick = onClick,
+        shape = SlateShapes.md,
+        containerColor = if (selected) colors.cardElevated else colors.card,
+        unfocusedBorderColor = if (selected) colors.inkSecondary else colors.hairlineCard,
+        focusScale = 1.04f,
+        modifier = Modifier.width(84.dp),
+    ) { isFocused ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(SlateSpace.s8),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(SlateShapes.md),
+            ) {
+                KidsAvatarArt(
+                    character = character,
+                    backgroundColor = Color(character.defaultAccentHex),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Text(
+                text = character.label,
+                style = SlateTheme.typography.metaTabular,
+                color = if (selected || isFocused) colors.inkPrimary else colors.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

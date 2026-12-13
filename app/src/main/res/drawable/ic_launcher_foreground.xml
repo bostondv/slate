@@ -5,27 +5,42 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Subtle archival inner frame inside safe zone -->
-    <path
-        android:fillColor="#141417"
-        android:pathData="M26,34h56v40h-56z" />
-    <path
-        android:fillColor="#27272E"
-        android:pathData="M26,34h56v1h-56zM26,73h56v1h-56z" />
-
-    <!-- 3 crisp RGB broadcast squares centered inside safe zone -->
+    <!-- Bold stepped 3-square RGB archival color blocks filling the visible mask -->
+    <!-- Red broadcast square (left, stepped low) -->
     <path
         android:fillColor="#E5483B"
-        android:pathData="M33,44h11v11h-11z" />
+        android:pathData="M18,46h20v20h-20z" />
+    <path
+        android:fillColor="#3DFFFFFF"
+        android:pathData="M18,46h20v2h-20z" />
+    <path
+        android:fillColor="#590C0C0E"
+        android:pathData="M18,64.5h20v1.5h-20z" />
+
+    <!-- Green broadcast square (center, stepped mid) -->
     <path
         android:fillColor="#22C55E"
-        android:pathData="M48.5,44h11v11h-11z" />
+        android:pathData="M44,41h20v20h-20z" />
+    <path
+        android:fillColor="#3DFFFFFF"
+        android:pathData="M44,41h20v2h-20z" />
+    <path
+        android:fillColor="#590C0C0E"
+        android:pathData="M44,59.5h20v1.5h-20z" />
+
+    <!-- Blue broadcast square (right, stepped high) -->
     <path
         android:fillColor="#3B82F6"
-        android:pathData="M64,44h11v11h-11z" />
+        android:pathData="M70,36h20v20h-20z" />
+    <path
+        android:fillColor="#3DFFFFFF"
+        android:pathData="M70,36h20v2h-20z" />
+    <path
+        android:fillColor="#590C0C0E"
+        android:pathData="M70,54.5h20v1.5h-20z" />
 
-    <!-- Crisp bone-white SLATE baseline bar -->
+    <!-- Crisp bone-white archival baseline bar grounding the composition -->
     <path
         android:fillColor="#F4F2EC"
-        android:pathData="M33,61h42v4h-42z" />
+        android:pathData="M18,73h72v3.5h-72z" />
 </vector>

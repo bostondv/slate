@@ -1,8 +1,6 @@
 package com.slate.tv.ui.components
 
 import androidx.compose.foundation.background
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +29,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
 data class SubNavTabItem<T>(
@@ -42,8 +42,9 @@ data class SubNavTabItem<T>(
 
 /**
  * Level-2 inline horizontal sub-nav strip (54dp tall, 1dp #222228 bottom hairline).
- * Never a second sidebar. Renders Saville block + Section title on left, horizontal tabs,
- * and right-aligned status cue.
+ * Never a second sidebar. Renders Saville registration block + Section title on left,
+ * architectural hairline separator, horizontal tabs with zero-shift 2dp bone-white underline,
+ * and right-aligned tabular status cue.
  */
 @Composable
 fun <T> SubNavBar(
@@ -65,18 +66,18 @@ fun <T> SubNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(53.dp)
+                .height(SlateSize.subNavHeight - SlateSize.hairline)
                 .padding(horizontal = SlateSpace.s36),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Left: Saville color block + Section Name
+            // Left: Saville archival registration block + Section Name
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 14.dp, height = 6.dp)
+                        .size(width = SlateSize.savilleBlockWidth, height = SlateSize.savilleBlockHeight)
                         .background(Color(sectionAccentHex)),
                 )
                 Text(
@@ -87,7 +88,17 @@ fun <T> SubNavBar(
                 )
             }
 
-            Spacer(modifier = Modifier.width(24.dp))
+            Spacer(modifier = Modifier.width(SlateSpace.s18))
+
+            // Subtle vertical architectural registration rule
+            Box(
+                modifier = Modifier
+                    .width(SlateSize.hairline)
+                    .height(18.dp)
+                    .background(colors.hairlineCard),
+            )
+
+            Spacer(modifier = Modifier.width(SlateSpace.s18))
 
             // Horizontal focusable sub-tabs
             LazyRow(
@@ -108,9 +119,9 @@ fun <T> SubNavBar(
                 }
             }
 
-            // Right-aligned status cue
+            // Right-aligned tabular status cue
             if (statusCue.isNotBlank()) {
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(SlateSpace.s14))
                 Text(
                     text = statusCue,
                     style = SlateTheme.typography.metaTabular,
@@ -125,7 +136,7 @@ fun <T> SubNavBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(1.dp)
+                .height(SlateSize.hairline)
                 .background(colors.hairlineSubtle),
         )
     }
@@ -143,18 +154,26 @@ private fun SubNavTabPill(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = SlateShapes.md
 
+    val bgColor = when {
+        isFocused -> colors.cardElevated
+        isSelected -> colors.subtleHighlight
+        else -> Color.Transparent
+    }
+
+    val textColor = when {
+        isFocused || isSelected -> colors.inkPrimary
+        else -> colors.inkSecondary
+    }
+
     Column(
         modifier = Modifier
             .clip(shape)
-            .background(
-                when {
-                    isFocused -> colors.cardElevated
-                    else -> Color.Transparent
-                },
-            )
+            .background(bgColor)
             .then(
                 if (isFocused) {
-                    Modifier.border(2.dp, colors.focusBorder, shape)
+                    Modifier.border(SlateSize.focusBorder, colors.focusBorder, shape)
+                } else if (isSelected) {
+                    Modifier.border(SlateSize.hairline, colors.hairlineSubtle, shape)
                 } else {
                     Modifier
                 },
@@ -165,7 +184,7 @@ private fun SubNavTabPill(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = SlateSpace.s12, vertical = 7.dp),
+            .padding(horizontal = SlateSpace.s14, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(SlateSpace.s4),
     ) {
@@ -176,28 +195,29 @@ private fun SubNavTabPill(
             if (accentHex != null) {
                 Box(
                     modifier = Modifier
-                        .size(width = 8.dp, height = 8.dp)
+                        .size(width = SlateSpace.s8, height = SlateSpace.s8)
                         .background(Color(accentHex), SlateShapes.hairline),
                 )
             }
             Text(
                 text = label,
                 style = SlateTheme.typography.cardTitle,
-                color = when {
-                    isFocused || isSelected -> colors.inkPrimary
-                    else -> colors.inkSecondary
-                },
+                color = textColor,
                 maxLines = 1,
             )
         }
 
-        // 2dp bone-white active underline
+        // Always-reserved 2dp architectural underline slot (zero layout shift on select/focus)
         Box(
             modifier = Modifier
-                .width(24.dp)
-                .height(2.dp)
+                .width(if (isSelected) 28.dp else 20.dp)
+                .height(SlateSize.progressBarHeight)
                 .background(
-                    if (isSelected) colors.inkPrimary else Color.Transparent,
+                    when {
+                        isSelected -> colors.inkPrimary
+                        isFocused -> colors.hairlineFocus
+                        else -> Color.Transparent
+                    },
                 ),
         )
     }

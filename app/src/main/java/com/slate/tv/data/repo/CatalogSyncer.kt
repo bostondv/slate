@@ -59,6 +59,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
 import java.util.Collections
 import java.util.Locale
 
@@ -74,6 +76,7 @@ internal class CatalogSyncer(
     private val prefs: SharedPreferences,
     private val _syncProgress: MutableStateFlow<SyncProgress>,
     private val appUpdatedMs: () -> Long,
+    private val snapshotHttpClient: OkHttpClient = XtreamClient.defaultClient(),
 ) {
     private val playlistDao = database.playlistDao()
     private val tmdbCatalogDao = database.tmdbCatalogDao()
@@ -85,22 +88,72 @@ internal class CatalogSyncer(
     internal suspend fun ensureSnapshotLoaded(forceRefresh: Boolean): Int {
         val existingCount = tmdbCatalogDao.getCount()
         val lastFetchMs = prefs.getLong(KEY_SNAPSHOT_UPDATED_MS, 0L)
-        val stale = System.currentTimeMillis() - lastFetchMs > SNAPSHOT_TTL_MS || appUpdatedMs() > lastFetchMs
+        val lastEtag = prefs.getString(KEY_SNAPSHOT_ETAG, "").orEmpty().trim()
+        val appUpdated = appUpdatedMs() > lastFetchMs
+        val stale = System.currentTimeMillis() - lastFetchMs > SNAPSHOT_TTL_MS || appUpdated
 
         if (!forceRefresh && existingCount > 0 && !stale) {
             return existingCount
         }
 
-        val inserted = tmdbSnapshotClient.streamCatalogSnapshot(
-            batchSize = BATCH_SIZE,
-        ) { batch ->
-            database.withTransaction {
-                tmdbCatalogDao.insertBatch(batch)
+        val snapshotUrl = BuildConfig.SNAPSHOT_URL.trim()
+        if (snapshotUrl.isNotEmpty()) {
+            try {
+                val reqBuilder = Request.Builder()
+                    .url(snapshotUrl)
+                    .header("User-Agent", "SLATE-TV/0.1")
+                    .get()
+                if (!forceRefresh && existingCount > 0 && lastEtag.isNotEmpty()) {
+                    reqBuilder.header("If-None-Match", lastEtag)
+                }
+                snapshotHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                    when {
+                        response.code == 304 && existingCount > 0 -> {
+                            prefs.edit()
+                                .putLong(KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis())
+                                .apply()
+                            return existingCount
+                        }
+                        response.isSuccessful -> {
+                            val body = response.body ?: throw IOException("Empty snapshot body")
+                            val newEtag = response.header("ETag").orEmpty().trim()
+                            val inserted = tmdbSnapshotClient.parseSnapshotStream(
+                                rawStream = body.byteStream(),
+                                batchSize = BATCH_SIZE,
+                            ) { batch ->
+                                database.withTransaction {
+                                    tmdbCatalogDao.insertBatch(batch)
+                                }
+                            }
+                            if (inserted > 0) {
+                                prefs.edit().apply {
+                                    putLong(KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis())
+                                    if (newEtag.isNotEmpty()) putString(KEY_SNAPSHOT_ETAG, newEtag)
+                                }.apply()
+                            }
+                            return tmdbCatalogDao.getCount()
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Conditional snapshot check failed (${e.javaClass.simpleName}); falling back")
             }
         }
 
-        if (inserted > 0) {
-            prefs.edit().putLong(KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis()).apply()
+        if (existingCount == 0 || appUpdated || forceRefresh) {
+            val inserted = tmdbSnapshotClient.streamCatalogSnapshot(
+                snapshotUrl = if (snapshotUrl.isNotEmpty()) "" else snapshotUrl,
+                batchSize = BATCH_SIZE,
+            ) { batch ->
+                database.withTransaction {
+                    tmdbCatalogDao.insertBatch(batch)
+                }
+            }
+            if (inserted > 0) {
+                prefs.edit().putLong(KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis()).apply()
+            }
         }
         return tmdbCatalogDao.getCount()
     }
@@ -158,12 +211,21 @@ internal class CatalogSyncer(
                     seriesCats = m3u.seriesCategories
                     matchedSeries = m3u.series
                 } else {
+                    val sectionErrors = mutableListOf<Throwable>()
+
                     _syncProgress.value = _syncProgress.value.copy(
                         stage = "Live TV",
                         detail = "${prefix}Syncing live channels...",
                         snapshotCount = snapshotCount,
                     )
-                    liveCount = syncXtreamLive(playlist, snapshotCount)
+                    val liveResult = runCatching {
+                        syncXtreamLive(playlist, snapshotCount)
+                    }.onFailure { if (it is CancellationException) throw it }
+                    liveCount = liveResult.getOrElse { e ->
+                        sectionErrors.add(e)
+                        Log.w(TAG, "Live TV sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+                        0
+                    }
 
                     _syncProgress.value = _syncProgress.value.copy(
                         stage = "Movies",
@@ -171,7 +233,14 @@ internal class CatalogSyncer(
                         snapshotCount = snapshotCount,
                         liveCount = totalLiveCount + liveCount,
                     )
-                    val mov = fetchAndMatchXtreamMovies(playlist, prefLang, movieMatcher, nowMs)
+                    val movResult = runCatching {
+                        fetchAndMatchXtreamMovies(playlist, prefLang, movieMatcher, nowMs)
+                    }.onFailure { if (it is CancellationException) throw it }
+                    val mov = movResult.getOrElse { e ->
+                        sectionErrors.add(e)
+                        Log.w(TAG, "Movies sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+                        emptyList<VodCategoryEntity>() to MatchedVodResult(emptyList(), emptyList())
+                    }
                     movieCats = mov.first
                     matchedMovies = mov.second
 
@@ -182,9 +251,21 @@ internal class CatalogSyncer(
                         liveCount = totalLiveCount + liveCount,
                         totalVodCount = mergedMovies.size + matchedMovies.items.size,
                     )
-                    val ser = fetchAndMatchXtreamSeries(playlist, prefLang, seriesMatcher, nowMs)
+                    val serResult = runCatching {
+                        fetchAndMatchXtreamSeries(playlist, prefLang, seriesMatcher, nowMs)
+                    }.onFailure { if (it is CancellationException) throw it }
+                    val ser = serResult.getOrElse { e ->
+                        sectionErrors.add(e)
+                        Log.w(TAG, "Series sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+                        emptyList<VodCategoryEntity>() to MatchedVodResult(emptyList(), emptyList())
+                    }
                     seriesCats = ser.first
                     matchedSeries = ser.second
+
+                    if (liveResult.isFailure && movResult.isFailure && serResult.isFailure) {
+                        val firstErr = sectionErrors.first()
+                        throw (firstErr as? Exception ?: RuntimeException(firstErr))
+                    }
                 }
 
                 totalLiveCount += liveCount
@@ -323,7 +404,9 @@ internal class CatalogSyncer(
         matcher: CatalogMatcher,
         nowMs: Long,
     ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
-        val categories = xtreamClient.getVodCategories(playlist.host, playlist.username, playlist.password)
+        val categories = runCatching {
+            xtreamClient.getVodCategories(playlist.host, playlist.username, playlist.password)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
         val categoryNameById = categories.associate { it.categoryId to it.categoryName }
         val categoryEntities = categories.mapIndexed { index, c ->
             VodCategoryEntity(
@@ -378,7 +461,9 @@ internal class CatalogSyncer(
         matcher: CatalogMatcher,
         nowMs: Long,
     ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
-        val categories = xtreamClient.getSeriesCategories(playlist.host, playlist.username, playlist.password)
+        val categories = runCatching {
+            xtreamClient.getSeriesCategories(playlist.host, playlist.username, playlist.password)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
         val categoryNameById = categories.associate { it.categoryId to it.categoryName }
         val categoryEntities = categories.mapIndexed { index, c ->
             VodCategoryEntity(
@@ -540,7 +625,9 @@ internal class CatalogSyncer(
             snapshotCount = snapshotCount,
         )
 
-        val categories = xtreamClient.getLiveCategories(playlist.host, playlist.username, playlist.password)
+        val categories = runCatching {
+            xtreamClient.getLiveCategories(playlist.host, playlist.username, playlist.password)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
         val categoryNameById = categories.associate { it.categoryId to it.categoryName }
         val categoryEntities = categories.mapIndexed { index, c ->
             LiveCategoryEntity(
@@ -603,7 +690,9 @@ internal class CatalogSyncer(
             liveCount = liveCount,
         )
 
-        val categories = xtreamClient.getVodCategories(playlist.host, playlist.username, playlist.password)
+        val categories = runCatching {
+            xtreamClient.getVodCategories(playlist.host, playlist.username, playlist.password)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
         val categoryNameById = categories.associate { it.categoryId to it.categoryName }
         val categoryEntities = categories.mapIndexed { index, c ->
             VodCategoryEntity(
@@ -679,7 +768,9 @@ internal class CatalogSyncer(
             totalVodCount = movieCount,
         )
 
-        val categories = xtreamClient.getSeriesCategories(playlist.host, playlist.username, playlist.password)
+        val categories = runCatching {
+            xtreamClient.getSeriesCategories(playlist.host, playlist.username, playlist.password)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
         val categoryNameById = categories.associate { it.categoryId to it.categoryName }
         val categoryEntities = categories.mapIndexed { index, c ->
             VodCategoryEntity(
@@ -737,6 +828,49 @@ internal class CatalogSyncer(
         )
 
         return matched.items.size
+    }
+
+    internal suspend fun syncSingleXtreamPlaylist(
+        playlist: PlaylistConfigEntity,
+        preferredLanguage: String,
+        snapshotCount: Int,
+        nowMs: Long,
+    ): Triple<Int, Int, Int> {
+        val sectionErrors = mutableListOf<Throwable>()
+
+        val liveResult = runCatching {
+            syncXtreamLive(playlist, snapshotCount)
+        }.onFailure { if (it is CancellationException) throw it }
+        val liveCount = liveResult.getOrElse { e ->
+            sectionErrors.add(e)
+            Log.w(TAG, "Live TV sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+            0
+        }
+
+        val movieResult = runCatching {
+            syncXtreamVodMovies(playlist, preferredLanguage, snapshotCount, liveCount, nowMs)
+        }.onFailure { if (it is CancellationException) throw it }
+        val movieCount = movieResult.getOrElse { e ->
+            sectionErrors.add(e)
+            Log.w(TAG, "Movies sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+            0
+        }
+
+        val seriesResult = runCatching {
+            syncXtreamSeries(playlist, preferredLanguage, snapshotCount, liveCount, movieCount, nowMs)
+        }.onFailure { if (it is CancellationException) throw it }
+        val seriesCount = seriesResult.getOrElse { e ->
+            sectionErrors.add(e)
+            Log.w(TAG, "Series sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+            0
+        }
+
+        if (liveResult.isFailure && movieResult.isFailure && seriesResult.isFailure) {
+            val firstErr = sectionErrors.first()
+            throw (firstErr as? Exception ?: RuntimeException(firstErr))
+        }
+
+        return Triple(liveCount, movieCount, seriesCount)
     }
 
     internal suspend fun syncM3uPlaylist(
@@ -966,6 +1100,7 @@ internal class CatalogSyncer(
         private const val TAG = "CatalogSyncer"
         internal const val BATCH_SIZE = 500
         internal const val KEY_SNAPSHOT_UPDATED_MS = "snapshot_updated_ms"
+        internal const val KEY_SNAPSHOT_ETAG = "snapshot_etag"
         internal const val SNAPSHOT_TTL_MS = 24L * 3600L * 1000L
     }
 }

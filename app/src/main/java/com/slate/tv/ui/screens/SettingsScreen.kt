@@ -99,6 +99,13 @@ fun SettingsScreen(
     var selectedTab by remember { mutableStateOf(SettingsSubTab.PLAYLISTS) }
     var snapshotCatalogCount by remember { mutableIntStateOf(0) }
     var snapshotUpdatedAtMs by remember { mutableLongStateOf(0L) }
+    var syncingPlaylistId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(syncProgress.isRunning) {
+        if (!syncProgress.isRunning) {
+            syncingPlaylistId = null
+        }
+    }
 
     val tabs = remember {
         SettingsSubTab.entries.map { SubNavTabItem(it, it.label) }
@@ -157,6 +164,30 @@ fun SettingsScreen(
                                     )
                                 }
 
+                                if (displayedPlaylists.isNotEmpty()) {
+                                    SlateActionButton(
+                                        onClick = {
+                                            if (!syncProgress.isRunning) {
+                                                syncingPlaylistId = null
+                                                scope.launch {
+                                                    repository.syncAll(forceSnapshotRefresh = false)
+                                                }
+                                            }
+                                        },
+                                        primary = false,
+                                    ) { ink ->
+                                        Text(
+                                            text = if (syncProgress.isRunning && syncingPlaylistId == null) {
+                                                "Syncing All..."
+                                            } else {
+                                                "Sync All Playlists"
+                                            },
+                                            style = SlateTheme.typography.cardTitle,
+                                            color = ink,
+                                        )
+                                    }
+                                }
+
                                 if (BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
                                     SlateActionButton(onClick = onLoadDevPlaylist, primary = false) { ink ->
                                         Text(
@@ -166,6 +197,30 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
+                            }
+
+                            if (syncProgress.isRunning) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = colors.inkPrimary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "${syncProgress.stage}: ${syncProgress.detail}".trimEnd(':', ' '),
+                                        style = SlateTheme.typography.metaTabular,
+                                        color = colors.inkPrimary,
+                                    )
+                                }
+                            } else if (!syncProgress.error.isNullOrBlank()) {
+                                Text(
+                                    text = "Last sync error: ${syncProgress.error}",
+                                    style = SlateTheme.typography.metaTabular,
+                                    color = colors.inkSecondary,
+                                )
                             }
                         }
                     }
@@ -184,6 +239,15 @@ fun SettingsScreen(
                         items(displayedPlaylists, key = { "playlist_${it.id}" }) { playlist ->
                             PlaylistItemCard(
                                 playlist = playlist,
+                                isSyncing = syncProgress.isRunning && syncingPlaylistId == playlist.id,
+                                onSyncNow = {
+                                    if (!syncProgress.isRunning) {
+                                        syncingPlaylistId = playlist.id
+                                        scope.launch {
+                                            repository.syncPlaylist(playlist.id)
+                                        }
+                                    }
+                                },
                                 onToggleActive = {
                                     scope.launch {
                                         repository.setPlaylistEnabled(playlist.id, !playlist.isActive)
@@ -570,6 +634,8 @@ fun SettingsScreen(
 @Composable
 private fun PlaylistItemCard(
     playlist: PlaylistConfigEntity,
+    isSyncing: Boolean,
+    onSyncNow: () -> Unit,
     onToggleActive: () -> Unit,
     onBumpPriorityUp: () -> Unit,
     onBumpPriorityDown: () -> Unit,
@@ -651,6 +717,18 @@ private fun PlaylistItemCard(
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            SlateActionButton(
+                onClick = onSyncNow,
+                primary = true,
+                contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+            ) { ink ->
+                Text(
+                    text = if (isSyncing) "Syncing..." else "Sync Now",
+                    style = SlateTheme.typography.metaTabular.copy(fontWeight = FontWeight.SemiBold),
+                    color = ink,
+                )
+            }
+
             SlateFilterChip(
                 label = if (playlist.isActive) "Active: ON" else "Active: OFF",
                 selected = playlist.isActive,

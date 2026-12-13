@@ -109,6 +109,8 @@ class SlateRepository(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
+    @Volatile
+    private var lastStartupRefreshMs: Long = 0L
 
     private val _activeProfileId = MutableStateFlow(
         prefs.getLong(KEY_ACTIVE_PROFILE, ProfileEntity.DEFAULT_ID),
@@ -214,8 +216,14 @@ class SlateRepository(
         refreshPlaylists()
 
         // Never block first paint on the network: cached data renders while this runs.
-        if (activePlaylists.any { needsSync(it) }) {
-            scope.launch { syncAll(forceSnapshotRefresh = false) }
+        if (activePlaylists.isNotEmpty()) {
+            val nowMs = System.currentTimeMillis()
+            val needsImmediateSync = activePlaylists.any { needsSync(it) }
+            val cooldownElapsed = nowMs - lastStartupRefreshMs >= STARTUP_REFRESH_COOLDOWN_MS
+            if (needsImmediateSync || cooldownElapsed) {
+                lastStartupRefreshMs = nowMs
+                scope.launch { syncAll(forceSnapshotRefresh = false) }
+            }
         }
         Unit
     }
@@ -226,7 +234,7 @@ class SlateRepository(
         return playlist.lastSyncEpochMs == 0L ||
             age > SNAPSHOT_TTL_MS ||
             tmdbCatalogDao.getCount() == 0 ||
-            vodDao.countMatchedVod(playlist.id) == 0 ||
+            (liveDao.countChannels(playlist.id) == 0 && vodDao.countTotalVod(playlist.id) == 0) ||
             appUpdatedMs() > playlist.lastSyncEpochMs
     }
 
@@ -336,6 +344,7 @@ class SlateRepository(
                 syncer.rebuildSearchIndex()
 
                 val finishedMs = System.currentTimeMillis()
+                cachedHomeFeed = null
                 refreshPlaylists()
 
                 _syncProgress.value = SyncProgress(
@@ -357,6 +366,99 @@ class SlateRepository(
                     isRunning = false,
                     stage = "Error",
                     error = e.message ?: "Sync failed",
+                )
+            }
+        }
+    }
+
+    override suspend fun syncPlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val playlist = playlistDao.getById(playlistId)
+            if (playlist == null) {
+                _syncProgress.value = SyncProgress(
+                    isRunning = false,
+                    stage = "Idle",
+                    detail = "Playlist not found",
+                )
+                return@withLock
+            }
+
+            try {
+                _syncProgress.value = SyncProgress(
+                    isRunning = true,
+                    stage = "Catalog Snapshot",
+                    detail = "Syncing ${playlist.name}...",
+                )
+                val snapshotCount = syncer.ensureSnapshotLoaded(forceRefresh = false)
+                val nowMs = System.currentTimeMillis()
+                val prefLang = playlist.preferredLanguage.ifBlank { _playbackSettings.value.preferredLanguage }
+
+                val (liveCount, movieCount, seriesCount) = if (playlist.protocol == "M3U") {
+                    syncer.syncM3uPlaylist(
+                        playlist = playlist,
+                        preferredLanguage = prefLang,
+                        snapshotCount = snapshotCount,
+                        nowMs = nowMs,
+                    )
+                } else {
+                    syncer.syncSingleXtreamPlaylist(
+                        playlist = playlist,
+                        preferredLanguage = prefLang,
+                        snapshotCount = snapshotCount,
+                        nowMs = nowMs,
+                    )
+                }
+
+                val syncedAtMs = System.currentTimeMillis()
+                playlistDao.updateSyncStats(
+                    playlistId = playlist.id,
+                    lastSyncEpochMs = syncedAtMs,
+                    vodCount = movieCount,
+                    seriesCount = seriesCount,
+                    liveCount = liveCount,
+                )
+
+                _syncProgress.value = _syncProgress.value.copy(
+                    stage = "TV Guide",
+                    detail = "Updating EPG for ${playlist.name}...",
+                    snapshotCount = snapshotCount,
+                    liveCount = liveCount,
+                )
+                syncer.syncXmltvEpg(playlist, nowMs)
+
+                _syncProgress.value = _syncProgress.value.copy(
+                    stage = "Search Index",
+                    detail = "Indexing titles and channels...",
+                )
+                syncer.rebuildSearchIndex()
+
+                val finishedMs = System.currentTimeMillis()
+                cachedHomeFeed = null
+                refreshPlaylists()
+
+                val totalMatchedVod = vodDao.countAllActiveMatchedVod()
+                val totalVod = vodDao.countAllActiveTotalVod()
+                val totalLive = liveDao.countAllActiveChannels()
+
+                _syncProgress.value = SyncProgress(
+                    isRunning = false,
+                    stage = "Ready",
+                    detail = "Synced ${playlist.name} ($movieCount movies, $seriesCount series, $liveCount live)",
+                    snapshotCount = snapshotCount,
+                    matchedVodCount = totalMatchedVod,
+                    totalVodCount = totalVod,
+                    liveCount = totalLive,
+                    lastSyncMs = finishedMs,
+                    error = null,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Playlist sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+                _syncProgress.value = _syncProgress.value.copy(
+                    isRunning = false,
+                    stage = "Error",
+                    error = e.message ?: "Sync failed for ${playlist.name}",
                 )
             }
         }
@@ -773,6 +875,7 @@ class SlateRepository(
                 episodeNumber = targetEpisode?.episodeNumber ?: 0,
                 episodeId = targetEpisode?.episodeId.orEmpty(),
                 nextEpisode = nextEpisode,
+                tmdbId = vod.tmdbId,
             )
         } else {
             val startPos = if (history != null && !history.completed) history.positionMs else 0L
@@ -791,6 +894,7 @@ class SlateRepository(
                 startPositionMs = startPos,
                 posterUrl = vod.posterUrl,
                 backdropUrl = vod.backdropUrl,
+                tmdbId = vod.tmdbId,
             )
         }
     }
@@ -834,7 +938,13 @@ class SlateRepository(
         if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
         val isKids = isKidsProfileActive()
         val approvedKeys = if (isKids) channelPrefsDao.getApprovedChannelKeys(profileId).toSet() else emptySet()
-        liveDao.getActiveGuideChannels(profileId)
+        val guideChannels = liveDao.getActiveGuideChannels(profileId)
+            .ifEmpty {
+                liveDao.getAllActiveChannels(profileId)
+                    .filterNot { it.isDead }
+                    .sortedByDescending { it.isFavorite }
+            }
+        guideChannels
             .filterNot { LiveCuration.isAdult(it.categoryName, it.name) }
             .filter { !isKids || KidsFilter.isSafeLiveForKids(it, approvedKeys) }
             .map { ch ->
@@ -1624,6 +1734,7 @@ class SlateRepository(
         private const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_language"
         private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
         private const val SNAPSHOT_TTL_MS = CatalogSyncer.SNAPSHOT_TTL_MS
+        private const val STARTUP_REFRESH_COOLDOWN_MS = 2L * 60L * 1000L
 
         private val FTS_TOKEN_REGEX = Regex("""[\p{L}\p{N}]+""")
 

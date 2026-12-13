@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +39,17 @@ import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.theme.SlateTheme
+
+/**
+ * Preserves per-carousel horizontal scroll state across vertical LazyColumn scrolling within a page,
+ * and automatically resets all carousels to 0 when [pageKey] changes.
+ */
+@Composable
+fun rememberCarouselScrollStates(pageKey: Any): MutableMap<String, LazyListState> =
+    remember(pageKey) { mutableMapOf() }
+
+fun MutableMap<String, LazyListState>.stateFor(rowId: String): LazyListState =
+    getOrPut(rowId) { LazyListState() }
 
 @Composable
 fun ShelfRowSection(

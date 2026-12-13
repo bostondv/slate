@@ -1,13 +1,9 @@
 package com.slate.tv.player
 
-import android.view.KeyEvent as AndroidKeyEvent
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
-import androidx.activity.compose.BackHandler
-import androidx.annotation.OptIn
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,13 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Forward10
@@ -47,47 +39,65 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.ui.theme.SlateRadius
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSpace
+import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-// On-screen display: top/bottom bars, seek bar, live strip, status pills, up-next card.
+// On-screen display: top/bottom bars, seek bar, live broadcast dock, status pills, up-next card.
+
+internal fun Modifier.archivalFocusBorder(
+    isFocused: Boolean,
+    cornerRadius: Dp = SlateRadius.md,
+    unfocusedColor: Color = SlatePlayerColors.HairlineCard,
+    focusedColor: Color = SlatePlayerColors.InkPrimary,
+): Modifier = drawWithContent {
+    drawContent()
+    val strokePx = (if (isFocused) 2.dp else 1.dp).toPx()
+    val inset = strokePx / 2f
+    val radiusPx = cornerRadius.toPx()
+    drawRoundRect(
+        color = if (isFocused) focusedColor else unfocusedColor,
+        topLeft = Offset(inset, inset),
+        size = Size(size.width - strokePx, size.height - strokePx),
+        cornerRadius = CornerRadius(radiusPx, radiusPx),
+        style = Stroke(width = strokePx),
+    )
+}
 
 @Composable
 internal fun PlayerTopBar(
@@ -96,10 +106,19 @@ internal fun PlayerTopBar(
     modifier: Modifier = Modifier,
 ) {
     val resolvedSubtitle = remember(request) {
-        if (request.subtitle.isNotBlank()) {
-            request.subtitle
-        } else {
-            request.liveChannel?.nowTitle.orEmpty()
+        when {
+            request.subtitle.isNotBlank() -> request.subtitle
+            request.seasonNumber > 0 || request.episodeNumber > 0 ->
+                "S%02dE%02d".format(Locale.US, request.seasonNumber, request.episodeNumber)
+            else -> request.liveChannel?.nowTitle.orEmpty()
+        }
+    }
+
+    var clockText by remember { mutableStateOf(formatWallClock()) }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            clockText = formatWallClock()
+            delay(30_000L)
         }
     }
 
@@ -113,9 +132,9 @@ internal fun PlayerTopBar(
                 text = request.title,
                 color = SlatePlayerColors.InkPrimary,
                 fontSize = 28.sp,
-                lineHeight = 34.sp,
+                lineHeight = 32.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.02).sp,
+                letterSpacing = (-0.025).em,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -123,6 +142,7 @@ internal fun PlayerTopBar(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = resolvedSubtitle,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                     color = SlatePlayerColors.InkSecondary,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -137,8 +157,10 @@ internal fun PlayerTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
         ) {
-            if (request.mediaType == MediaType.LIVE_TV) {
+            if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp) {
                 LiveBadgePill()
+            } else if (request.isCatchUp) {
+                ArchivalTechPill(text = "CATCH-UP")
             }
             if (uiState.usingVlcFallback) {
                 ArchivalTechPill(text = "VLC ENGINE")
@@ -146,12 +168,21 @@ internal fun PlayerTopBar(
             if (uiState.videoQualityLabel.isNotBlank() && uiState.videoQualityLabel != "VLC") {
                 ArchivalTechPill(text = uiState.videoQualityLabel)
             }
+            val externalSub = uiState.activeExternalSubtitleLabel
+            if (!externalSub.isNullOrBlank() && uiState.subtitlesEnabled) {
+                val shortSub = externalSub.substringBefore(" · ").ifBlank { "EXT" }.take(12)
+                ArchivalTechPill(text = "CC · $shortSub")
+            }
             if (uiState.activeSourceLabel.isNotBlank() && request.sources.size > 1) {
                 ArchivalTechPill(
                     text = uiState.activeSourceLabel,
                     textColor = SlatePlayerColors.InkSecondary,
                 )
             }
+            ArchivalTechPill(
+                text = clockText,
+                textColor = SlatePlayerColors.InkPrimary,
+            )
         }
     }
 }
@@ -172,8 +203,12 @@ internal fun PlayerBottomBar(
     onWatchFromBeginningVod: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val isLiveBroadcast = request.mediaType == MediaType.LIVE_TV && !request.isCatchUp
+    val subtitlesActive = uiState.subtitlesEnabled &&
+        (uiState.subtitleTracks.any { it.isSelected } || !uiState.activeExternalSubtitleLabel.isNullOrBlank())
+
     Column(modifier = modifier) {
-        if (request.mediaType == MediaType.LIVE_TV) {
+        if (isLiveBroadcast) {
             LiveNowNextStrip(request = request)
         } else {
             VodSeekBar(
@@ -185,7 +220,7 @@ internal fun PlayerBottomBar(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +234,7 @@ internal fun PlayerBottomBar(
                 onClick = onTogglePlayPause,
             )
 
-            if (request.mediaType != MediaType.LIVE_TV) {
+            if (!isLiveBroadcast) {
                 OsdActionButton(
                     label = "-10s",
                     icon = Icons.Rounded.Replay10,
@@ -240,16 +275,17 @@ internal fun PlayerBottomBar(
             OsdActionButton(
                 label = "Subtitles",
                 icon = Icons.Rounded.ClosedCaption,
+                hasActiveBadge = subtitlesActive,
                 onClick = { onOpenDrawer(PlayerDrawer.SUBTITLES) },
             )
 
             OsdActionButton(
-                label = if (uiState.usingVlcFallback) "Use Media3" else "Use VLC",
+                label = if (uiState.usingVlcFallback) "Media3" else "VLC",
                 icon = Icons.Rounded.Replay,
                 onClick = onToggleEngine,
             )
 
-            val hasMatchedVod = request.mediaType == MediaType.LIVE_TV &&
+            val hasMatchedVod = isLiveBroadcast &&
                 !request.liveChannel?.matchedVodItemKey.isNullOrBlank()
             if (hasMatchedVod && onWatchFromBeginningVod != null) {
                 Spacer(modifier = Modifier.weight(1f))
@@ -279,52 +315,104 @@ internal fun PlayerBottomBar(
 internal fun LiveNowNextStrip(request: PlaybackRequest) {
     val channel = request.liveChannel
     val progress = (channel?.progressFraction ?: 0f).coerceIn(0f, 1f)
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val programmeTitle = channel?.nowTitle?.ifBlank { request.title } ?: request.title
+    val channelName = channel?.channelName.orEmpty().takeIf {
+        it.isNotBlank() && !it.equals(programmeTitle, ignoreCase = true)
+    }.orEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(SlateShapes.md)
+            .background(SlatePlayerColors.SurfaceRail.copy(alpha = 0.82f))
+            .border(1.dp, SlatePlayerColors.HairlineCard, SlateShapes.md),
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s12),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val nowText = buildString {
-                if (channel != null && channel.channelNum > 0) {
-                    append("CH ${channel.channelNum} · ")
-                }
-                append(channel?.nowTitle?.ifBlank { request.title } ?: request.title)
-            }
-            Text(
-                text = nowText,
-                color = SlatePlayerColors.InkPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier.weight(1f).padding(end = SlateSpace.s16),
-            )
-
-            val rightMeta = buildString {
-                if (!channel?.remainingLabel.isNullOrBlank()) {
-                    append(channel?.remainingLabel)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+            ) {
+                if (channel != null && channel.channelNum > 0) {
+                    Box(
+                        modifier = Modifier
+                            .clip(SlateShapes.sm)
+                            .background(SlatePlayerColors.SurfaceCard)
+                            .border(1.dp, SlatePlayerColors.HairlineCard, SlateShapes.sm)
+                            .padding(horizontal = SlateSpace.s8, vertical = SlateSpace.s3),
+                    ) {
+                        Text(
+                            text = "CH %03d".format(Locale.US, channel.channelNum),
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            color = SlatePlayerColors.InkPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.05.em,
+                        )
+                    }
                 }
-                if (!channel?.nextTitle.isNullOrBlank()) {
-                    if (isNotEmpty()) append(" · ")
-                    append("Next: ${channel?.nextTitle}")
+                if (channelName.isNotBlank()) {
+                    Text(
+                        text = channelName,
+                        color = SlatePlayerColors.InkSecondary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "·",
+                        color = SlatePlayerColors.InkMuted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
-            }
-            if (rightMeta.isNotEmpty()) {
                 Text(
-                    text = rightMeta,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    color = SlatePlayerColors.InkSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = programmeTitle,
+                    color = SlatePlayerColors.InkPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+            ) {
+                if (!channel?.remainingLabel.isNullOrBlank()) {
+                    Text(
+                        text = channel?.remainingLabel.orEmpty(),
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        color = SlatePlayerColors.InkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+                if (!channel?.nextTitle.isNullOrBlank()) {
+                    Text(
+                        text = "UP NEXT · ${channel?.nextTitle}",
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        color = SlatePlayerColors.InkSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 280.dp),
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
+        // Flush live progress bar along bottom edge
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -353,46 +441,91 @@ internal fun VodSeekBar(
     val playedFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     val bufferedFraction = (bufferedPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
     val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    val reducedMotion = SlateTheme.isReducedMotion
 
+    val hintAlpha by animateFloatAsState(
+        targetValue = if (isFocused) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else tween(150),
+        label = "seekHintAlpha",
+    )
+
+    // Fixed geometry container: padding and height NEVER change on focus (zero layout shift).
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(SlateShapes.md)
-            .then(
+            .background(
                 if (isFocused) {
-                    Modifier
-                        .background(SlatePlayerColors.SurfaceRail.copy(alpha = 0.72f))
-                        .border(2.dp, SlatePlayerColors.InkPrimary, SlateShapes.md)
+                    SlatePlayerColors.SurfaceRail.copy(alpha = 0.88f)
                 } else {
-                    Modifier
+                    SlatePlayerColors.SurfaceRail.copy(alpha = 0.56f)
                 },
             )
-            .padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s8)
+            .archivalFocusBorder(
+                isFocused = isFocused,
+                cornerRadius = SlateRadius.md,
+                unfocusedColor = SlatePlayerColors.HairlineSubtle,
+                focusedColor = SlatePlayerColors.InkPrimary,
+            )
             .onFocusChanged { onFocusChanged(it.isFocused) }
-            .focusable(),
+            .focusable()
+            .padding(horizontal = SlateSpace.s12, vertical = SlateSpace.s10),
     ) {
+        // Fixed 16.dp tall track Box — thumb and focus track thickness draw without shifting layout.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isFocused) 6.dp else 4.dp)
-                .clip(SlateShapes.xsPlus)
-                .background(SlatePlayerColors.HairlineCard),
+                .height(16.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(bufferedFraction)
-                    .fillMaxHeight()
-                    .background(SlatePlayerColors.BufferedTrack),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(playedFraction)
-                    .fillMaxHeight()
-                    .background(SlatePlayerColors.InkPrimary),
-            )
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val trackHeightPx = (if (isFocused) 6.dp else 4.dp).toPx()
+                val trackTop = (size.height - trackHeightPx) / 2f
+                val cornerPx = trackHeightPx / 2f
+                val trackCorner = CornerRadius(cornerPx, cornerPx)
+
+                // Base track
+                drawRoundRect(
+                    color = SlatePlayerColors.HairlineCard,
+                    topLeft = Offset(0f, trackTop),
+                    size = Size(size.width, trackHeightPx),
+                    cornerRadius = trackCorner,
+                )
+
+                // Buffered track
+                val bufferedWidth = (size.width * bufferedFraction).coerceIn(0f, size.width)
+                if (bufferedWidth > 0f) {
+                    drawRoundRect(
+                        color = SlatePlayerColors.BufferedTrack,
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(bufferedWidth, trackHeightPx),
+                        cornerRadius = trackCorner,
+                    )
+                }
+
+                // Played track
+                val playedWidth = (size.width * playedFraction).coerceIn(0f, size.width)
+                if (playedWidth > 0f) {
+                    drawRoundRect(
+                        color = SlatePlayerColors.InkPrimary,
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(playedWidth, trackHeightPx),
+                        cornerRadius = trackCorner,
+                    )
+                }
+
+                // Crisp circular bone-white thumb
+                val thumbRadius = (if (isFocused) 6.5.dp else 4.dp).toPx()
+                val thumbX = playedWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
+                drawCircle(
+                    color = SlatePlayerColors.InkPrimary,
+                    radius = thumbRadius,
+                    center = Offset(thumbX, size.height / 2f),
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -404,7 +537,15 @@ internal fun VodSeekBar(
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 color = SlatePlayerColors.InkPrimary,
                 fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "◄ / ► Seek 10s",
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                color = SlatePlayerColors.InkMuted,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
+                modifier = Modifier.graphicsLayer { alpha = hintAlpha },
             )
             Text(
                 text = if (durationMs > 0L) {
@@ -428,8 +569,16 @@ internal fun OsdActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isPrimary: Boolean = false,
+    hasActiveBadge: Boolean = false,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val reducedMotion = SlateTheme.isReducedMotion
+
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.03f else 1f,
+        animationSpec = if (reducedMotion) snap() else tween(150),
+        label = "osdBtnScale",
+    )
 
     val containerColor = when {
         isFocused && isPrimary -> SlatePlayerColors.CtaPrimaryBg
@@ -442,15 +591,22 @@ internal fun OsdActionButton(
     } else {
         SlatePlayerColors.InkPrimary
     }
-    val borderColor = if (isFocused) SlatePlayerColors.InkPrimary else SlatePlayerColors.HairlineCard
-    val borderWidth = if (isFocused) 2.dp else 1.dp
 
     Row(
         modifier = modifier
             .height(42.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(SlateShapes.md)
             .background(containerColor)
-            .border(borderWidth, borderColor, SlateShapes.md)
+            .archivalFocusBorder(
+                isFocused = isFocused,
+                cornerRadius = SlateRadius.md,
+                unfocusedColor = SlatePlayerColors.HairlineCard,
+                focusedColor = SlatePlayerColors.InkPrimary,
+            )
             .onFocusChanged { isFocused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = SlateSpace.s14),
@@ -471,6 +627,14 @@ internal fun OsdActionButton(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+        if (hasActiveBadge) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(contentColor),
+            )
+        }
     }
 }
 
@@ -496,7 +660,7 @@ internal fun LiveBadgePill() {
             color = SlatePlayerColors.StateLive,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.08.sp,
+            letterSpacing = 0.08.em,
         )
     }
 }
@@ -518,8 +682,8 @@ internal fun ArchivalTechPill(
             style = TextStyle(fontFeatureSettings = "tnum"),
             color = textColor,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.06.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.06.em,
             maxLines = 1,
         )
     }
@@ -599,18 +763,29 @@ internal fun VodHandoffToastPill(
     modifier: Modifier = Modifier,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val reducedMotion = SlateTheme.isReducedMotion
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.03f else 1f,
+        animationSpec = if (reducedMotion) snap() else tween(150),
+        label = "vodHandoffScale",
+    )
 
     Row(
         modifier = modifier
             .height(42.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(SlateShapes.md)
             .background(
                 if (isFocused) SlatePlayerColors.SurfaceElevated else SlatePlayerColors.SurfaceRail.copy(alpha = 0.96f),
             )
-            .border(
-                width = if (isFocused) 2.dp else 1.dp,
-                color = if (isFocused) SlatePlayerColors.InkPrimary else SlatePlayerColors.HairlineCard,
-                shape = SlateShapes.md,
+            .archivalFocusBorder(
+                isFocused = isFocused,
+                cornerRadius = SlateRadius.md,
+                unfocusedColor = SlatePlayerColors.HairlineCard,
+                focusedColor = SlatePlayerColors.InkPrimary,
             )
             .onFocusChanged {
                 isFocused = it.isFocused
@@ -676,7 +851,7 @@ internal fun NextEpisodeCard(
             color = SlatePlayerColors.InkSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.04.sp,
+            letterSpacing = 0.04.em,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -696,17 +871,15 @@ internal fun NextEpisodeCard(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp)
-                    .then(
-                        if (playNextFocused) {
-                            Modifier.border(2.dp, SlatePlayerColors.InkPrimary, SlateShapes.lg)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(2.dp)
+                    .height(40.dp)
                     .clip(SlateShapes.md)
                     .background(SlatePlayerColors.CtaPrimaryBg)
+                    .archivalFocusBorder(
+                        isFocused = playNextFocused,
+                        cornerRadius = SlateRadius.md,
+                        unfocusedColor = Color.Transparent,
+                        focusedColor = SlatePlayerColors.InkPrimary,
+                    )
                     .focusRequester(playNextFocusRequester)
                     .onFocusChanged { playNextFocused = it.isFocused }
                     .clickable(onClick = onPlayNext)
@@ -732,15 +905,16 @@ internal fun NextEpisodeCard(
 
             Box(
                 modifier = Modifier
-                    .height(38.dp)
+                    .height(40.dp)
                     .clip(SlateShapes.md)
                     .background(
                         if (cancelFocused) SlatePlayerColors.SurfaceElevated else SlatePlayerColors.SurfaceCard,
                     )
-                    .border(
-                        width = if (cancelFocused) 2.dp else 1.dp,
-                        color = if (cancelFocused) SlatePlayerColors.InkPrimary else SlatePlayerColors.HairlineCard,
-                        shape = SlateShapes.md,
+                    .archivalFocusBorder(
+                        isFocused = cancelFocused,
+                        cornerRadius = SlateRadius.md,
+                        unfocusedColor = SlatePlayerColors.HairlineCard,
+                        focusedColor = SlatePlayerColors.InkPrimary,
                     )
                     .onFocusChanged { cancelFocused = it.isFocused }
                     .clickable(onClick = onCancel)
@@ -776,7 +950,7 @@ internal fun PlaybackErrorOverlay(
             .widthIn(min = 380.dp, max = 520.dp)
             .clip(SlateShapes.lg)
             .background(SlatePlayerColors.SurfaceRail)
-            .border(1.dp, SlatePlayerColors.HairlineCard, SlateShapes.lg)
+            .border(1.dp, SlatePlayerColors.HairlineRail, SlateShapes.lg)
             .padding(SlateSpace.s24),
     ) {
         Text(
@@ -832,4 +1006,8 @@ internal fun formatTimecode(ms: Long): String {
     } else {
         "%02d:%02d".format(Locale.US, minutes, seconds)
     }
+}
+
+private fun formatWallClock(): String {
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 }

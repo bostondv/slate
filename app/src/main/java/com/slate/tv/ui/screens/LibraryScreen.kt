@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.LibrarySubTab
+import com.slate.tv.domain.LiveCardModel
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
@@ -25,6 +28,8 @@ import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
+import com.slate.tv.ui.components.rememberCarouselScrollStates
+import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.theme.SlateTheme
 
 /**
@@ -47,6 +52,11 @@ fun LibraryScreen(
     val tabs = remember {
         LibrarySubTab.entries.map { SubNavTabItem(it, it.label) }
     }
+
+    val columnListState = remember(selectedSubTab) { LazyListState() }
+    val carouselStates = rememberCarouselScrollStates(pageKey = selectedSubTab)
+    val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
 
     LaunchedEffect(selectedSubTab, syncProgress.lastSyncMs, refreshNonce) {
         isLoading = true
@@ -87,15 +97,17 @@ fun LibraryScreen(
 
             else -> {
                 LazyColumn(
+                    state = columnListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = SlateSpace.s24, bottom = SlateSpace.s44),
                     verticalArrangement = Arrangement.spacedBy(26.dp),
                 ) {
-                    items(rows, key = { it.id }) { row ->
+                    items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
                         ShelfRowSection(
                             row = row,
-                            onVodClick = { card -> onOpenDetail(card.itemKey) },
-                            onLiveClick = { live -> onPlayLive(live.channelKey) },
+                            onVodClick = onVodClick,
+                            onLiveClick = onLiveClick,
+                            rowListState = carouselStates.stateFor(row.id),
                         )
                     }
                 }

@@ -1,0 +1,56 @@
+# SLATE — Agent & Engineering Guidelines
+
+SLATE is a native Kotlin + Jetpack Compose for TV Bring-Your-Own-Playlist (BYOP) media player for Android TV / Google TV (Xtream Codes playlists: Live TV, Movies, Series).
+
+---
+
+## 1. Architecture & Non-Negotiables
+
+- **Room SQLite (WAL + FTS5) is the single source of truth.** All UI screens read reactive flows from local Room repositories. Catalog matching and deduplication run locally on-device against a daily static TMDB snapshot—never proxy user streams, never bundle playlists, and never ship fake or mocked catalog data.
+- **Playback stack:** Jetpack Media3 (ExoPlayer) with Jellyfin FFmpeg audio decoder extension, plus LibVLC fallback for incompatible streams.
+- **Single-connection IPTV slot safety:**
+  - Always perform strict player teardown before opening a new channel or stream.
+  - Never bulk-probe IPTV streams in the background.
+  - Never scrape remote seek-bar thumbnails.
+- **Real asset honesty:** Design strictly around real assets supplied by TMDB (`2:3` vertical posters `w342`, `16:9` backdrops `w780`/`w1280`) and Xtream/XMLTV (`stream_icon` PNG logos + EPG text). Never fabricate live-video thumbnails.
+- **Structured concurrency only:** Never use `GlobalScope` anywhere in `app/src/main/java/`. Scope coroutines to `viewModelScope`, `lifecycleScope`, or an injected application `CoroutineScope`.
+
+---
+
+## 2. Design System Rules (Factory Records / Saville Archival Discipline)
+
+Refer to `DESIGN.md` for full specifications. Every UI change must uphold:
+
+- **Color tokens (`SlateTheme.colors`):**
+  - Canvas `#0C0C0E`, Rail `#141417`, Card `#111114`, Elevated Card `#1C1C21`.
+  - Hairlines `#222228` (subtle), `#27272E` (card), `#2A2A31` (rail).
+  - Primary ink & focus border `#F4F2EC` (warm bone-white); secondary ink `#A1A1AA`; muted ink `#868692`.
+  - `#E5483B` (`stateLive`) is **strictly reserved** for `● LIVE` indicators, live progress bars, Live TV index blocks, and error states.
+  - `#F2C14E` (`stateRating`) is **strictly reserved** for TMDB star ratings.
+  - Never hardcode raw `Color(0xFF...)` literals in `ui/screens/` or `ui/components/` outside the lint allowlist; use `SlateTheme.colors`.
+- **Zero eyebrow kickers:** Never place small uppercase kicker labels above section or hero headings. Shelf headers follow the single-baseline rule: Saville `14×6dp` color block + `rowHeading` + quiet inline media-type tag + optional right-aligned sort cue.
+- **Zero neon glow & zero GPU-jank shadows:** D-pad focus uses a crisp `2dp` solid `#F4F2EC` border (`focusBorder`) and subtle `1.04x` scale via `graphicsLayer`. Never use `Modifier.shadow(` in `ui/components/` and never add decorative glassmorphism blur.
+- **Zero layout shift on focus:** Never conditionally add, remove, or resize `.padding(` inside `isFocused` or `isActive` branches. Keep border/padding geometry invariant and animate scale/alpha/translation exclusively via `graphicsLayer`.
+- **Strict type-pure rows:** Every horizontal shelf is exclusively `LIVE_TV`, `MOVIE`, or `SERIES`—never mixed.
+- **Hero backdrops:** Always crop full-bleed `16:9` hero backdrops with `ContentScale.Crop` and `Alignment.Center`, overlaid with left/bottom scrims fading cleanly to `#0C0C0E`.
+- **60fps TV discipline:** Honor `Settings.Global.ANIMATOR_DURATION_SCALE == 0` (`SlateTheme.isReducedMotion`) with instant `0ms` transitions. Use tabular numerals (`fontFeatureSettings = "tnum"`) on all numeric metadata (times, ratings, durations, resolutions).
+
+---
+
+## 3. Build, Lint & Verification Rules
+
+- **JDK 17 is required for every Gradle command:**
+  ```bash
+  export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+  ```
+- **Always pass `--no-watch-fs` to `./gradlew`** to avoid macOS file-watcher issues.
+- **Run `slateLint` before considering any UI or player task complete:**
+  ```bash
+  JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew slateLint --no-watch-fs
+  ```
+- **Compile check:**
+  ```bash
+  JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew :app:compileDebugKotlin --no-watch-fs
+  ```
+- **Emulator testing:** Run ADB / instrumentation / visual verification **only** against `ANDROID_SERIAL=emulator-5554`.
+- **Secrets hygiene:** Never print, log, echo, or commit `.env` contents, Xtream credentials, or playlist URLs.
