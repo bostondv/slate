@@ -57,6 +57,7 @@ Gradle reads `../.env` and `.env` (local overrides parent) at build time:
 
 ## Architecture & Docs
 
+* Engineering north star & quality bars: [ARCHITECTURE.md](ARCHITECTURE.md)
 * Product truth: [PRODUCT.md](PRODUCT.md)
 * Visual design system: [DESIGN.md](DESIGN.md)
 * Agent & architecture rules: [AGENTS.md](AGENTS.md)
