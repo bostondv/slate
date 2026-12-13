@@ -5,29 +5,33 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.room.withTransaction
 import com.slate.tv.BuildConfig
+import com.slate.tv.data.db.ChannelPrefsEntity
 import com.slate.tv.data.db.EpgProgrammeEntity
 import com.slate.tv.data.db.LiveCategoryEntity
 import com.slate.tv.data.db.LiveChannelEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SearchIndexFts
-import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.data.db.UserAffinityEntity
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
+import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.remote.M3uEntry
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.sync.EncryptedBackupCodec
 import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.HeroStageModel
+import com.slate.tv.domain.KidsFilter
 import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.LiveCuration
@@ -36,6 +40,7 @@ import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.PlaybackSettings
+import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.RawProviderVodEntry
 import com.slate.tv.domain.RowEngine
@@ -60,6 +65,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.Calendar
 import java.util.Collections
 import java.util.Locale
 
@@ -127,6 +136,15 @@ class SlateRepository(
     private val _activePlaylist = MutableStateFlow<PlaylistConfigEntity?>(null)
     override val activePlaylist: StateFlow<PlaylistConfigEntity?> = _activePlaylist.asStateFlow()
 
+    private val _allPlaylists = MutableStateFlow<List<PlaylistConfigEntity>>(emptyList())
+    override val allPlaylists: StateFlow<List<PlaylistConfigEntity>> = _allPlaylists.asStateFlow()
+
+    private val _activeProfile = MutableStateFlow<ProfileModel?>(null)
+    override val activeProfile: StateFlow<ProfileModel?> = _activeProfile.asStateFlow()
+
+    private val _allProfiles = MutableStateFlow<List<ProfileModel>>(emptyList())
+    override val allProfiles: StateFlow<List<ProfileModel>> = _allProfiles.asStateFlow()
+
     private val _playbackSettings = MutableStateFlow(loadPlaybackSettings())
     override val playbackSettings: StateFlow<PlaybackSettings> = _playbackSettings.asStateFlow()
 
@@ -141,37 +159,62 @@ class SlateRepository(
 
     init {
         scope.launch {
-            playlistDao.observeActivePlaylist().collect { playlist ->
-                _activePlaylist.value = playlist
+            playlistDao.observeAll().collect { playlists ->
+                _allPlaylists.value = playlists
+                _activePlaylist.value = playlists.firstOrNull { it.isActive }
+            }
+        }
+        scope.launch {
+            profileDao.observeAll().collect { entities ->
+                val models = entities.map { it.toProfileModel() }
+                _allProfiles.value = models
+                _activeProfile.value = models.firstOrNull { it.id == _activeProfileId.value }
+                    ?: models.firstOrNull()
             }
         }
     }
 
     override suspend fun bootstrapInitialState() = withContext(Dispatchers.IO) {
-        var active = playlistDao.getActivePlaylist()
-        if (active == null) {
+        if (profileDao.getAll().isEmpty()) {
+            profileDao.upsert(
+                ProfileEntity(
+                    id = ProfileEntity.DEFAULT_ID,
+                    name = "Home",
+                    isKids = false,
+                    pinHash = "",
+                    accentHex = 0xFF3B82F6L,
+                    createdAtMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+        refreshProfiles()
+
+        var activePlaylists = playlistDao.getActivePlaylists()
+        if (activePlaylists.isEmpty()) {
             val existing = playlistDao.getAll().firstOrNull()
             if (existing != null) {
-                active = existing.copy(isActive = true)
-                playlistDao.insertOrReplace(active)
+                val enabled = existing.copy(isActive = true)
+                playlistDao.insertOrReplace(enabled)
+                activePlaylists = listOf(enabled)
             } else if (
                 BuildConfig.DEV_XTREAM_HOST.isNotBlank() &&
                 BuildConfig.DEV_XTREAM_USER.isNotBlank() &&
                 BuildConfig.DEV_XTREAM_PASS.isNotBlank()
             ) {
-                active = saveXtreamPlaylist(
+                val saved = saveXtreamPlaylist(
                     name = "Dev Xtream",
                     host = BuildConfig.DEV_XTREAM_HOST,
                     username = BuildConfig.DEV_XTREAM_USER,
                     password = BuildConfig.DEV_XTREAM_PASS,
                     preferredLanguage = _playbackSettings.value.preferredLanguage,
                 )
+                activePlaylists = listOf(saved)
             }
         }
-        _activePlaylist.value = active
+        refreshPlaylists()
 
         // Never block first paint on the network: cached data renders while this runs.
-        if (active != null && needsSync(active)) {
+        if (activePlaylists.any { needsSync(it) }) {
             scope.launch { syncAll(forceSnapshotRefresh = false) }
         }
         Unit
@@ -201,7 +244,6 @@ class SlateRepository(
         val cleanHost = XtreamClient.normalizeHost(host)
         val cleanLang = preferredLanguage.trim().uppercase(Locale.US).ifEmpty { "EN" }
         val saved = database.withTransaction {
-            playlistDao.deactivateAll()
             val entity = PlaylistConfigEntity(
                 name = name.trim().ifEmpty { "My Playlist" },
                 protocol = "XTREAM",
@@ -215,7 +257,7 @@ class SlateRepository(
             val id = playlistDao.insertOrReplace(entity)
             entity.copy(id = id)
         }
-        _activePlaylist.value = saved
+        refreshPlaylists()
         updatePlaybackSettings(_playbackSettings.value.copy(preferredLanguage = cleanLang))
         saved
     }
@@ -228,7 +270,6 @@ class SlateRepository(
     ): PlaylistConfigEntity = withContext(Dispatchers.IO) {
         val cleanLang = preferredLanguage.trim().uppercase(Locale.US).ifEmpty { "EN" }
         val saved = database.withTransaction {
-            playlistDao.deactivateAll()
             val entity = PlaylistConfigEntity(
                 name = name.trim().ifEmpty { "M3U Playlist" },
                 protocol = "M3U",
@@ -243,18 +284,19 @@ class SlateRepository(
             val id = playlistDao.insertOrReplace(entity)
             entity.copy(id = id)
         }
-        _activePlaylist.value = saved
+        refreshPlaylists()
         updatePlaybackSettings(_playbackSettings.value.copy(preferredLanguage = cleanLang))
         saved
     }
 
     override suspend fun syncAll(forceSnapshotRefresh: Boolean) = withContext(Dispatchers.IO) {
         syncMutex.withLock {
-            val playlist = playlistDao.getActivePlaylist() ?: run {
+            val activePlaylists = playlistDao.getActivePlaylists()
+            if (activePlaylists.isEmpty()) {
                 _syncProgress.value = SyncProgress(
                     isRunning = false,
                     stage = "Idle",
-                    detail = "No playlist configured",
+                    detail = "No active playlist configured",
                 )
                 return@withLock
             }
@@ -269,63 +311,41 @@ class SlateRepository(
                 val snapshotCount = syncer.ensureSnapshotLoaded(forceSnapshotRefresh)
 
                 val nowMs = System.currentTimeMillis()
-                val prefLang = playlist.preferredLanguage.ifBlank { _playbackSettings.value.preferredLanguage }
+                val result = syncer.syncAllActivePlaylists(
+                    playlists = activePlaylists,
+                    defaultPreferredLanguage = _playbackSettings.value.preferredLanguage,
+                    snapshotCount = snapshotCount,
+                    nowMs = nowMs,
+                )
 
-                val liveCount: Int
-                val movieCount: Int
-                val seriesCount: Int
-                val matchedCount: Int
-
-                if (playlist.protocol == "M3U") {
-                    val m3uCounts = syncer.syncM3uPlaylist(playlist, prefLang, snapshotCount, nowMs)
-                    liveCount = m3uCounts.first
-                    movieCount = m3uCounts.second
-                    seriesCount = m3uCounts.third
-                } else {
-                    liveCount = syncer.syncXtreamLive(playlist, snapshotCount)
-                    movieCount = syncer.syncXtreamVodMovies(playlist, prefLang, snapshotCount, liveCount, nowMs)
-                    seriesCount = syncer.syncXtreamSeries(playlist, prefLang, snapshotCount, liveCount, movieCount, nowMs)
-                }
-
-                matchedCount = vodDao.countMatchedVod(playlist.id)
-                val totalVod = vodDao.countTotalVod(playlist.id)
-
-                // 2. XMLTV EPG (non-fatal if provider XMLTV fails or times out)
+                // 2. XMLTV EPG across all active playlists (non-fatal if provider XMLTV fails or times out)
                 _syncProgress.value = _syncProgress.value.copy(
                     stage = "TV Guide",
                     detail = "Updating EPG programmes...",
-                    matchedVodCount = matchedCount,
-                    totalVodCount = totalVod,
-                    liveCount = liveCount,
+                    matchedVodCount = result.matchedVodCount,
+                    totalVodCount = result.totalVodCount,
+                    liveCount = result.totalLiveCount,
                 )
-                syncer.syncXmltvEpg(playlist, nowMs)
+                syncer.syncAllXmltvEpg(activePlaylists, nowMs)
 
                 // 3. FTS4 Search Index
                 _syncProgress.value = _syncProgress.value.copy(
                     stage = "Search Index",
                     detail = "Indexing titles and channels...",
                 )
-                syncer.rebuildSearchIndex(playlist.id)
+                syncer.rebuildSearchIndex()
 
-                // 4. Persist playlist stats
                 val finishedMs = System.currentTimeMillis()
-                playlistDao.updateSyncStats(
-                    playlistId = playlist.id,
-                    lastSyncEpochMs = finishedMs,
-                    vodCount = movieCount,
-                    seriesCount = seriesCount,
-                    liveCount = liveCount,
-                )
-                _activePlaylist.value = playlistDao.getActivePlaylist()
+                refreshPlaylists()
 
                 _syncProgress.value = SyncProgress(
                     isRunning = false,
                     stage = "Ready",
-                    detail = "Synced $totalVod VOD titles & $liveCount live channels",
+                    detail = "Synced ${result.totalVodCount} VOD titles & ${result.totalLiveCount} live channels",
                     snapshotCount = snapshotCount,
-                    matchedVodCount = matchedCount,
-                    totalVodCount = totalVod,
-                    liveCount = liveCount,
+                    matchedVodCount = result.matchedVodCount,
+                    totalVodCount = result.totalVodCount,
+                    liveCount = result.totalLiveCount,
                     lastSyncMs = finishedMs,
                     error = null,
                 )
@@ -348,22 +368,39 @@ class SlateRepository(
 
     override suspend fun buildHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>> =
         withContext(Dispatchers.IO) homeFeed@{
-            val playlist = playlistDao.getActivePlaylist() ?: return@homeFeed null to emptyList()
+            if (playlistDao.getActivePlaylists().isEmpty()) return@homeFeed null to emptyList()
             val nowMs = System.currentTimeMillis()
-            val t0 = System.nanoTime()
+            val localHour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
+            val isKids = isKidsProfileActive()
             // Independent reads run concurrently (WAL allows parallel readers)
-            val moviesD = async { vodDao.getMatchedItemsByMediaType(playlist.id, "MOVIE") }
-            val seriesD = async { vodDao.getMatchedItemsByMediaType(playlist.id, "SERIES") }
-            val channelsD = async { liveDao.getAllChannels(playlist.id, profileId) }
+            val moviesD = async { vodDao.getAllActiveMatchedItemsByMediaType("MOVIE") }
+            val seriesD = async { vodDao.getAllActiveMatchedItemsByMediaType("SERIES") }
+            val channelsD = async { liveDao.getAllActiveChannels(profileId) }
             val epgD = async { loadCurrentAndNextEpgMap(nowMs) }
-            val history = watchHistoryDao.getAllHistory(profileId, limit = 60)
-            val saved = savedItemDao.getAll(profileId)
+            val approvedD = async {
+                if (isKids) channelPrefsDao.getApprovedChannelKeys(profileId).toSet() else emptySet()
+            }
+            var history = watchHistoryDao.getAllHistory(profileId, limit = 60)
+            var saved = savedItemDao.getAll(profileId)
             val affinities = userAffinityDao.getAll(profileId).associate { it.tagKey to it.score }
-            val movies = moviesD.await()
-            val series = seriesD.await()
-            val channels = channelsD.await()
+            var movies = moviesD.await()
+            var series = seriesD.await()
+            var channels = channelsD.await()
             val epgMap = epgD.await()
-            val tStart = System.nanoTime()
+            val approvedKeys = approvedD.await()
+
+            if (isKids) {
+                movies = movies.filter { KidsFilter.isSafeForKids(it) }
+                series = series.filter { KidsFilter.isSafeForKids(it) }
+                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, approvedKeys) }
+                val safeKeys = HashSet<String>(movies.size + series.size).apply {
+                    movies.forEach { add(it.itemKey) }
+                    series.forEach { add(it.itemKey) }
+                }
+                history = history.filter { it.itemKey in safeKeys }
+                saved = saved.filter { it.itemKey in safeKeys }
+            }
+
             RowEngine.buildHomeFeed(
                 movies = movies,
                 series = series,
@@ -373,9 +410,9 @@ class SlateRepository(
                 savedItems = saved,
                 affinities = affinities,
                 nowEpochMs = nowMs,
+                localHourOfDay = localHour,
             ).also {
                 if (it.second.isNotEmpty()) cachedHomeFeed = it
-                Log.d(TAG, "PERF home load=${(tStart - t0) / 1_000_000}ms epg=${epgMap.values.sumOf { it.size }} engine=${(System.nanoTime() - tStart) / 1_000_000}ms")
             }
         }
 
@@ -386,14 +423,40 @@ class SlateRepository(
         providerBit: Long?,
         categoryId: String?,
     ): Pair<HeroStageModel?, List<ShelfRowModel>> = withContext(Dispatchers.IO) {
-        val playlist = playlistDao.getActivePlaylist() ?: return@withContext null to emptyList()
+        if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null to emptyList()
         val nowMs = System.currentTimeMillis()
         val typeStr = mediaType.name
-        val items = vodDao.getItemsByMediaType(playlist.id, typeStr)
-        val categories = vodDao.getCategories(playlist.id, typeStr)
-        val history = watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80)
-        val saved = savedItemDao.getByMediaType(profileId, typeStr)
-        val affinities = userAffinityDao.getAll(profileId).associate { it.tagKey to it.score }
+        val isKids = isKidsProfileActive()
+        val itemsD = async {
+            when (subTab) {
+                CatalogSubTab.FOLDERS -> vodDao.getAllActiveItemsByMediaType(typeStr)
+                CatalogSubTab.SAVED, CatalogSubTab.HISTORY -> {
+                    val hist = watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80)
+                    val sv = savedItemDao.getByMediaType(profileId, typeStr)
+                    val keys = (hist.map { it.itemKey } + sv.map { it.itemKey }).distinct()
+                    if (keys.isEmpty()) emptyList() else vodDao.getItemsByKeys(keys)
+                }
+                else -> vodDao.getAllActiveMatchedItemsByMediaType(typeStr)
+            }
+        }
+        val categoriesD = async {
+            if (subTab == CatalogSubTab.FOLDERS) vodDao.getAllActiveCategories(typeStr) else emptyList()
+        }
+        val historyD = async { watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80) }
+        val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
+        val affinitiesD = async { userAffinityDao.getAll(profileId).associate { it.tagKey to it.score } }
+        var items = itemsD.await()
+        val categories = categoriesD.await()
+        var history = historyD.await()
+        var saved = savedD.await()
+        val affinities = affinitiesD.await()
+
+        if (isKids) {
+            items = items.filter { KidsFilter.isSafeForKids(it) }
+            val safeKeys = items.mapTo(HashSet()) { it.itemKey }
+            history = history.filter { it.itemKey in safeKeys }
+            saved = saved.filter { it.itemKey in safeKeys }
+        }
 
         RowEngine.buildCatalogSectionFeed(
             mediaType = mediaType,
@@ -413,10 +476,16 @@ class SlateRepository(
     override suspend fun buildProviderFeed(
         provider: StreamingProvider,
     ): Pair<HeroStageModel?, List<ShelfRowModel>> = withContext(Dispatchers.IO) {
-        val playlist = playlistDao.getActivePlaylist() ?: return@withContext null to emptyList()
+        if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null to emptyList()
         val nowMs = System.currentTimeMillis()
-        val movies = vodDao.getMatchedItemsByMediaType(playlist.id, "MOVIE")
-        val series = vodDao.getMatchedItemsByMediaType(playlist.id, "SERIES")
+        val isKids = isKidsProfileActive()
+        var movies = vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
+        var series = vodDao.getAllActiveMatchedItemsByMediaType("SERIES")
+
+        if (isKids) {
+            movies = movies.filter { KidsFilter.isSafeForKids(it) }
+            series = series.filter { KidsFilter.isSafeForKids(it) }
+        }
 
         RowEngine.buildProviderFeed(
             provider = provider,
@@ -428,14 +497,38 @@ class SlateRepository(
 
     override suspend fun buildLibraryFeed(subTab: LibrarySubTab): List<ShelfRowModel> =
         withContext(Dispatchers.IO) {
-            val playlist = playlistDao.getActivePlaylist() ?: return@withContext emptyList()
+            if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
             val nowMs = System.currentTimeMillis()
-            val movies = vodDao.getItemsByMediaType(playlist.id, "MOVIE")
-            val series = vodDao.getItemsByMediaType(playlist.id, "SERIES")
-            val channels = liveDao.getAllChannels(playlist.id, profileId)
-            val epgMap = loadCurrentAndNextEpgMap(nowMs)
-            val history = watchHistoryDao.getAllHistory(profileId, limit = 80)
-            val saved = savedItemDao.getAll(profileId)
+            val isKids = isKidsProfileActive()
+            var history = watchHistoryDao.getAllHistory(profileId, limit = 80)
+            var saved = savedItemDao.getAll(profileId)
+            val neededKeys = when (subTab) {
+                LibrarySubTab.CONTINUE, LibrarySubTab.HISTORY -> history.map { it.itemKey }.distinct()
+                LibrarySubTab.SAVED -> saved.map { it.itemKey }.distinct()
+                LibrarySubTab.FAV_CHANNELS -> emptyList()
+            }
+            val neededItems = if (neededKeys.isEmpty()) emptyList() else vodDao.getItemsByKeys(neededKeys)
+            var movies = neededItems.filter { it.mediaType == "MOVIE" }
+            var series = neededItems.filter { it.mediaType == "SERIES" }
+            var channels = if (subTab == LibrarySubTab.FAV_CHANNELS) {
+                liveDao.getActiveFavoriteChannels(profileId)
+            } else {
+                emptyList()
+            }
+            val epgMap = if (channels.isNotEmpty()) loadCurrentAndNextEpgMap(nowMs) else emptyMap()
+
+            if (isKids) {
+                val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
+                movies = movies.filter { KidsFilter.isSafeForKids(it) }
+                series = series.filter { KidsFilter.isSafeForKids(it) }
+                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, approvedKeys) }
+                val safeKeys = HashSet<String>(movies.size + series.size).apply {
+                    movies.forEach { add(it.itemKey) }
+                    series.forEach { add(it.itemKey) }
+                }
+                history = history.filter { it.itemKey in safeKeys }
+                saved = saved.filter { it.itemKey in safeKeys }
+            }
 
             RowEngine.buildLibraryFeed(
                 subTab = subTab,
@@ -451,36 +544,40 @@ class SlateRepository(
 
     override suspend fun getVodCategories(mediaType: MediaType): List<VodCategoryEntity> =
         withContext(Dispatchers.IO) {
-            val playlist = playlistDao.getActivePlaylist() ?: return@withContext emptyList()
-            vodDao.getCategories(playlist.id, mediaType.name)
+            vodDao.getAllActiveCategories(mediaType.name)
         }
 
     override suspend fun getLiveCategories(): List<LiveCategoryEntity> =
         withContext(Dispatchers.IO) {
-            val playlist = playlistDao.getActivePlaylist() ?: return@withContext emptyList()
-            liveDao.getCategories(playlist.id)
+            liveDao.getAllActiveCategories()
         }
 
     override suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String?): List<LiveCardModel> =
         withContext(Dispatchers.IO) {
-            val playlist = playlistDao.getActivePlaylist() ?: return@withContext emptyList()
+            if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
             val nowMs = System.currentTimeMillis()
-            val channels = when (subTab) {
-                LiveSubTab.FAVORITES -> liveDao.getFavoriteChannels(playlist.id, profileId)
-                LiveSubTab.RECENT -> liveDao.getRecentChannels(playlist.id, profileId, limit = 60)
+            val isKids = isKidsProfileActive()
+            var channels = when (subTab) {
+                LiveSubTab.FAVORITES -> liveDao.getActiveFavoriteChannels(profileId)
+                LiveSubTab.RECENT -> liveDao.getActiveRecentChannels(profileId, limit = 60)
                 LiveSubTab.CATEGORIES -> {
                     if (!categoryId.isNullOrBlank()) {
-                        liveDao.getChannelsByCategory(playlist.id, profileId, categoryId)
+                        liveDao.getActiveChannelsByCategory(profileId, categoryId)
                     } else {
-                        liveDao.getAllChannels(playlist.id, profileId)
+                        liveDao.getAllActiveChannels(profileId)
                     }
                 }
-                LiveSubTab.ALL, LiveSubTab.GUIDE -> liveDao.getAllChannels(playlist.id, profileId)
+                LiveSubTab.ALL, LiveSubTab.GUIDE -> liveDao.getAllActiveChannels(profileId)
+            }
+            if (isKids) {
+                val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
+                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, approvedKeys) }
             }
             if (channels.isEmpty()) return@withContext emptyList()
 
             val epgMap = loadCurrentAndNextEpgMap(nowMs)
-            val movieByTmdb = vodDao.getMatchedItemsByMediaType(playlist.id, "MOVIE")
+            val movieByTmdb = vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
+                .let { if (isKids) it.filter { m -> KidsFilter.isSafeForKids(m) } else it }
                 .mapNotNull { m -> m.tmdbId?.let { it to m } }
                 .toMap()
 
@@ -492,10 +589,12 @@ class SlateRepository(
     override suspend fun getTitleDetail(itemKey: String): TitleDetailModel? =
         withContext(Dispatchers.IO) {
             val vod = vodDao.getItem(itemKey) ?: return@withContext null
+            val isKids = isKidsProfileActive()
+            if (isKids && !KidsFilter.isSafeForKids(vod)) return@withContext null
+
             val sources = vodDao.getSourcesForItem(itemKey)
             val isSaved = savedItemDao.isSaved(profileId, itemKey)
             val history = watchHistoryDao.getForItem(profileId, itemKey)
-            val playlist = playlistDao.getActivePlaylist()
 
             var catalog = vod.tmdbId?.let { tmdbCatalogDao.getById(it, vod.mediaType) }
             if (catalog != null && catalog.detailFetchedAtMs == 0L) {
@@ -529,22 +628,28 @@ class SlateRepository(
                 .orEmpty()
 
             // Lazy series episode tree / fallback movie plot
-            val seasonsMap = if (vod.mediaType == "SERIES" && playlist?.protocol == "XTREAM") {
-                val fetchedSeasons = loadSeriesSeasons(playlist, sources, history)
-                seriesSeasonsCache[itemKey] = fetchedSeasons
+            val seasonsMap = if (vod.mediaType == "SERIES") {
+                val fetchedSeasons = loadSeriesSeasons(sources, history)
+                if (fetchedSeasons.isNotEmpty()) {
+                    seriesSeasonsCache[itemKey] = fetchedSeasons
+                }
                 fetchedSeasons
             } else {
                 emptyMap()
             }
 
-            if (overview.isBlank() && vod.mediaType == "MOVIE" && playlist?.protocol == "XTREAM" && sources.isNotEmpty()) {
-                val vodInfo = runCatching {
-                    xtreamClient.getVodInfo(playlist.host, playlist.username, playlist.password, sources.first().streamId)
-                }.getOrNull()
-                if (vodInfo != null) {
-                    if (vodInfo.overview.isNotBlank()) overview = vodInfo.overview
-                    if (castList.isEmpty() && vodInfo.castCsv.isNotBlank()) {
-                        castList = vodInfo.castCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (overview.isBlank() && vod.mediaType == "MOVIE" && sources.isNotEmpty()) {
+                val primarySource = sources.first()
+                val srcPlaylist = playlistDao.getById(primarySource.playlistId)
+                if (srcPlaylist?.protocol == "XTREAM") {
+                    val vodInfo = runCatching {
+                        xtreamClient.getVodInfo(srcPlaylist.host, srcPlaylist.username, srcPlaylist.password, primarySource.streamId)
+                    }.getOrNull()
+                    if (vodInfo != null) {
+                        if (vodInfo.overview.isNotBlank()) overview = vodInfo.overview
+                        if (castList.isEmpty() && vodInfo.castCsv.isNotBlank()) {
+                            castList = vodInfo.castCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                        }
                     }
                 }
             }
@@ -552,11 +657,11 @@ class SlateRepository(
             val genres = vod.genreIdsCsv.split(',')
                 .mapNotNull { it.trim().toIntOrNull()?.let { gid -> GENRE_NAMES[gid] } }
 
-            val relatedPlayable = if (playlist != null && vod.recommendedIdsCsv.isNotBlank()) {
+            val relatedPlayable = if (vod.recommendedIdsCsv.isNotBlank()) {
                 val recIds = vod.recommendedIdsCsv.split(',').mapNotNull { it.trim().toIntOrNull() }
                 if (recIds.isNotEmpty()) {
-                    vodDao.getMatchedItemsByTmdbIds(playlist.id, vod.mediaType, recIds)
-                        .filter { it.itemKey != itemKey && !it.allSourcesAreCam }
+                    vodDao.getAllActiveMatchedItemsByTmdbIds(vod.mediaType, recIds)
+                        .filter { it.itemKey != itemKey && !it.allSourcesAreCam && (!isKids || KidsFilter.isSafeForKids(it)) }
                         .take(15)
                         .map { RowEngine.toMediaCard(it) }
                 } else {
@@ -566,10 +671,12 @@ class SlateRepository(
                 emptyList()
             }
 
-            val card = RowEngine.toMediaCard(vod).copy(
+            val cert = catalog?.certification?.ifBlank { vod.certification } ?: vod.certification
+            val card = RowEngine.toMediaCard(vod, lastWatchedAtMs = history?.lastWatchedAtMs).copy(
                 runtime = catalog?.runtime?.takeIf { it > 0 } ?: vod.runtime,
                 synopsis = overview,
                 progressFraction = history?.progressFraction ?: 0f,
+                certification = cert,
             )
 
             TitleDetailModel(
@@ -577,7 +684,7 @@ class SlateRepository(
                 overview = overview,
                 cast = castList,
                 genres = genres,
-                certification = catalog?.certification.orEmpty(),
+                certification = cert,
                 isSaved = isSaved,
                 sources = sources.map { it.toSourceOption() },
                 seasons = seasonsMap,
@@ -593,6 +700,8 @@ class SlateRepository(
         episode: EpisodeModel?,
     ): PlaybackRequest? = withContext(Dispatchers.IO) {
         val vod = vodDao.getItem(itemKey) ?: return@withContext null
+        if (isKidsProfileActive() && !KidsFilter.isSafeForKids(vod)) return@withContext null
+
         val sources = vodDao.getSourcesForItem(itemKey)
         if (sources.isEmpty()) return@withContext null
 
@@ -601,12 +710,9 @@ class SlateRepository(
         val safeIdx = sourceIndex.coerceIn(0, sourceOptions.lastIndex)
 
         if (vod.mediaType == "SERIES") {
-            val playlist = playlistDao.getActivePlaylist()
             val seasons = seriesSeasonsCache[itemKey]
-                ?: if (playlist?.protocol == "XTREAM") {
-                    loadSeriesSeasons(playlist, sources, history).also { seriesSeasonsCache[itemKey] = it }
-                } else {
-                    emptyMap()
+                ?: loadSeriesSeasons(sources, history).also {
+                    if (it.isNotEmpty()) seriesSeasonsCache[itemKey] = it
                 }
 
             val orderedEpisodes = seasons.entries
@@ -692,6 +798,10 @@ class SlateRepository(
     override suspend fun buildPlaybackRequestForLive(channelKey: String): PlaybackRequest? =
         withContext(Dispatchers.IO) {
             val channel = liveDao.getChannel(channelKey, profileId) ?: return@withContext null
+            if (isKidsProfileActive()) {
+                val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
+                if (!KidsFilter.isSafeLiveForKids(channel, approvedKeys)) return@withContext null
+            }
             val nowMs = System.currentTimeMillis()
             val progs = if (channel.epgChannelId.isNotBlank()) {
                 epgDao.getProgrammesForChannel(channel.epgChannelId, nowMs, nowMs + 6 * 3600_000L)
@@ -721,9 +831,12 @@ class SlateRepository(
         }
 
     override suspend fun getGuideChannels(): List<GuideChannelModel> = withContext(Dispatchers.IO) {
-        val playlist = playlistDao.getActivePlaylist() ?: return@withContext emptyList()
-        liveDao.getGuideChannels(playlist.id, profileId)
+        if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
+        val isKids = isKidsProfileActive()
+        val approvedKeys = if (isKids) channelPrefsDao.getApprovedChannelKeys(profileId).toSet() else emptySet()
+        liveDao.getActiveGuideChannels(profileId)
             .filterNot { LiveCuration.isAdult(it.categoryName, it.name) }
+            .filter { !isKids || KidsFilter.isSafeLiveForKids(it, approvedKeys) }
             .map { ch ->
                 GuideChannelModel(
                     channelKey = ch.channelKey,
@@ -771,7 +884,11 @@ class SlateRepository(
     ): PlaybackRequest? = withContext(Dispatchers.IO) {
         val channel = liveDao.getChannel(channelKey, profileId) ?: return@withContext null
         if (!channel.tvArchive) return@withContext null
-        val playlist = playlistDao.getActivePlaylist() ?: return@withContext null
+        if (isKidsProfileActive()) {
+            val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
+            if (!KidsFilter.isSafeLiveForKids(channel, approvedKeys)) return@withContext null
+        }
+        val playlist = playlistDao.getById(channel.playlistId) ?: return@withContext null
         if (playlist.protocol != "XTREAM") return@withContext null
         val minutes = ((programme.endMs - programme.startMs) / 60_000L).toInt().coerceAtLeast(1)
         val url = XtreamClient.buildTimeshiftUrl(
@@ -814,13 +931,24 @@ class SlateRepository(
         val vodKeys = hits.filter { it.mediaType != "LIVE_TV" }.map { it.itemKey }
         val liveKeys = hits.filter { it.mediaType == "LIVE_TV" }.map { it.itemKey }
 
+        val isKids = isKidsProfileActive()
+        val approvedKeys = if (isKids && liveKeys.isNotEmpty()) {
+            channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
+        } else {
+            emptySet()
+        }
+
         val vodByKey = if (vodKeys.isNotEmpty()) {
-            vodDao.getItemsByKeys(vodKeys).associateBy { it.itemKey }
+            vodDao.getItemsByKeys(vodKeys)
+                .let { if (isKids) it.filter { v -> KidsFilter.isSafeForKids(v) } else it }
+                .associateBy { it.itemKey }
         } else {
             emptyMap()
         }
         val liveByKey = if (liveKeys.isNotEmpty()) {
-            liveDao.getChannelsByKeys(liveKeys, profileId).associateBy { it.channelKey }
+            liveDao.getChannelsByKeys(liveKeys, profileId)
+                .let { if (isKids) it.filter { ch -> KidsFilter.isSafeLiveForKids(ch, approvedKeys) } else it }
+                .associateBy { it.channelKey }
         } else {
             emptyMap()
         }
@@ -875,7 +1003,12 @@ class SlateRepository(
         activity.toggleSaved(itemKey, mediaType)
 
     override suspend fun toggleFavoriteChannel(channelKey: String): Boolean =
-        activity.toggleFavoriteChannel(channelKey)
+        withContext(Dispatchers.IO) {
+            if (isKidsProfileActive()) {
+                return@withContext liveDao.getChannel(channelKey, profileId)?.isFavorite ?: false
+            }
+            activity.toggleFavoriteChannel(channelKey)
+        }
 
     override suspend fun recordVodProgress(
         itemKey: String,
@@ -902,12 +1035,20 @@ class SlateRepository(
             vodDao.markSourceError(sourceId, errorCode)
         }
 
+    override suspend fun markLiveChannelDead(channelKey: String, isDead: Boolean) =
+        withContext(Dispatchers.IO) {
+            liveDao.markDead(channelKey, isDead)
+        }
+
     override suspend fun updatePlaybackSettings(settings: PlaybackSettings) {
         _playbackSettings.value = settings
         prefs.edit()
             .putBoolean(KEY_AUDIO_PASSTHROUGH, settings.preferAudioPassthrough)
             .putLong(KEY_ZAP_DEBOUNCE_MS, settings.zapDebounceMs)
             .putString(KEY_PREFERRED_LANG, settings.preferredLanguage)
+            .putString(KEY_PREFERRED_AUDIO_LANG, settings.preferredAudioLanguage)
+            .putString(KEY_PREFERRED_SUBTITLE_LANG, settings.preferredSubtitleLanguage)
+            .putBoolean(KEY_LOUDNESS_NORMALIZATION, settings.enableLoudnessNormalization)
             .apply()
     }
 
@@ -921,6 +1062,476 @@ class SlateRepository(
         savedItemDao.countByMediaType(profileId, mediaType.name)
     }
 
+    // Phase 3: Multi-Playlist Management
+
+    override suspend fun setPlaylistEnabled(playlistId: Long, enabled: Boolean) =
+        withContext(Dispatchers.IO) {
+            playlistDao.setEnabled(playlistId, enabled)
+            cachedHomeFeed = null
+            refreshPlaylists()
+        }
+
+    override suspend fun setPlaylistPriority(playlistId: Long, priority: Int) =
+        withContext(Dispatchers.IO) {
+            playlistDao.setPriority(playlistId, priority)
+            cachedHomeFeed = null
+            refreshPlaylists()
+        }
+
+    override suspend fun deletePlaylist(playlistId: Long) =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                vodDao.deleteSourcesForPlaylist(playlistId)
+                vodDao.deleteItemsForPlaylist(playlistId)
+                vodDao.deleteCategoriesForPlaylist(playlistId)
+                liveDao.deleteChannelsForPlaylist(playlistId)
+                liveDao.deleteCategoriesForPlaylist(playlistId)
+                playlistDao.deleteById(playlistId)
+            }
+            cachedHomeFeed = null
+            refreshPlaylists()
+        }
+
+    // Phase 3: Profiles & Kids Mode
+
+    override suspend fun switchProfile(profileId: Long, pin: String?): Boolean =
+        withContext(Dispatchers.IO) {
+            val target = profileDao.get(profileId) ?: return@withContext false
+            if (target.pinHash.isNotEmpty()) {
+                if (pin == null || !verifyPinHash(pin, target.pinHash)) {
+                    return@withContext false
+                }
+            }
+            prefs.edit().putLong(KEY_ACTIVE_PROFILE, profileId).apply()
+            _activeProfileId.value = profileId
+            _activeProfile.value = target.toProfileModel()
+            cachedHomeFeed = null
+            true
+        }
+
+    override suspend fun verifyProfilePin(profileId: Long, pin: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val target = profileDao.get(profileId) ?: return@withContext false
+            if (target.pinHash.isEmpty()) return@withContext true
+            verifyPinHash(pin, target.pinHash)
+        }
+
+    override suspend fun createProfile(
+        name: String,
+        isKids: Boolean,
+        pin: String?,
+        accentHex: Long,
+    ): ProfileModel? = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return@withContext null
+        val entity = ProfileEntity(
+            name = cleanName,
+            isKids = isKids,
+            pinHash = pin?.let(::hashPin).orEmpty(),
+            accentHex = accentHex,
+            createdAtMs = System.currentTimeMillis(),
+        )
+        val id = profileDao.upsert(entity)
+        val created = entity.copy(id = id).toProfileModel()
+        refreshProfiles()
+        created
+    }
+
+    override suspend fun deleteProfile(profileId: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            if (profileId == ProfileEntity.DEFAULT_ID) return@withContext false
+            profileDao.get(profileId) ?: return@withContext false
+            database.withTransaction {
+                profileDao.delete(profileId)
+                channelPrefsDao.deleteForProfile(profileId)
+                watchHistoryDao.deleteForProfile(profileId)
+                savedItemDao.deleteForProfile(profileId)
+                userAffinityDao.deleteForProfile(profileId)
+            }
+            if (_activeProfileId.value == profileId) {
+                prefs.edit().putLong(KEY_ACTIVE_PROFILE, ProfileEntity.DEFAULT_ID).apply()
+                _activeProfileId.value = ProfileEntity.DEFAULT_ID
+                cachedHomeFeed = null
+            }
+            refreshProfiles()
+            true
+        }
+
+    override suspend fun setProfilePin(profileId: Long, pin: String?) =
+        withContext(Dispatchers.IO) {
+            val existing = profileDao.get(profileId) ?: return@withContext
+            val nextHash = pin?.let(::hashPin).orEmpty()
+            profileDao.upsert(existing.copy(pinHash = nextHash))
+            refreshProfiles()
+        }
+
+    override suspend fun setKidsChannelApproved(
+        profileId: Long,
+        channelKey: String,
+        approved: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        channelPrefsDao.setFavorite(profileId, channelKey, approved)
+        if (this@SlateRepository.profileId == profileId) {
+            cachedHomeFeed = null
+        }
+    }
+
+    // Phase 3: User-Owned Sync / Backup
+
+    override suspend fun exportEncryptedBackup(passphrase: String): String =
+        withContext(Dispatchers.IO) {
+            val settings = _playbackSettings.value
+            val playlists = playlistDao.getAll()
+            val profiles = profileDao.getAll()
+            val history = watchHistoryDao.getAllEntries()
+            val saved = savedItemDao.getAllEntries()
+            val channelPrefs = channelPrefsDao.getAllEntries()
+            val affinities = userAffinityDao.getAllEntries()
+
+            val root = JSONObject().apply {
+                put("version", BACKUP_VERSION)
+                put("exportedAtMs", System.currentTimeMillis())
+                put("activeProfileId", _activeProfileId.value)
+                put(
+                    "playbackSettings",
+                    JSONObject().apply {
+                        put("preferAudioPassthrough", settings.preferAudioPassthrough)
+                        put("zapDebounceMs", settings.zapDebounceMs)
+                        put("preferredLanguage", settings.preferredLanguage)
+                        put("preferredAudioLanguage", settings.preferredAudioLanguage)
+                        put("preferredSubtitleLanguage", settings.preferredSubtitleLanguage)
+                        put("enableLoudnessNormalization", settings.enableLoudnessNormalization)
+                    },
+                )
+                put(
+                    "playlists",
+                    JSONArray().apply {
+                        playlists.forEach { p ->
+                            put(
+                                JSONObject().apply {
+                                    put("name", p.name)
+                                    put("protocol", p.protocol)
+                                    put("host", p.host)
+                                    put("username", p.username)
+                                    put("password", p.password)
+                                    put("m3uUrl", p.m3uUrl)
+                                    put("xmltvUrl", p.xmltvUrl)
+                                    put("preferredLanguage", p.preferredLanguage)
+                                    put("isActive", p.isActive)
+                                    put("priority", p.priority)
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
+                    "profiles",
+                    JSONArray().apply {
+                        profiles.forEach { pr ->
+                            put(
+                                JSONObject().apply {
+                                    put("id", pr.id)
+                                    put("name", pr.name)
+                                    put("isKids", pr.isKids)
+                                    put("pinHash", pr.pinHash)
+                                    put("accentHex", pr.accentHex)
+                                    put("createdAtMs", pr.createdAtMs)
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
+                    "watchHistory",
+                    JSONArray().apply {
+                        history.forEach { h ->
+                            put(
+                                JSONObject().apply {
+                                    put("profileId", h.profileId)
+                                    put("itemKey", h.itemKey)
+                                    put("mediaType", h.mediaType)
+                                    put("title", h.title)
+                                    put("posterUrl", h.posterUrl)
+                                    put("backdropUrl", h.backdropUrl)
+                                    put("positionMs", h.positionMs)
+                                    put("durationMs", h.durationMs)
+                                    put("progressFraction", h.progressFraction.toDouble())
+                                    put("completed", h.completed)
+                                    put("seasonNumber", h.seasonNumber)
+                                    put("episodeNumber", h.episodeNumber)
+                                    put("episodeId", h.episodeId)
+                                    put("episodeTitle", h.episodeTitle)
+                                    put("lastWatchedAtMs", h.lastWatchedAtMs)
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
+                    "savedItems",
+                    JSONArray().apply {
+                        saved.forEach { s ->
+                            put(
+                                JSONObject().apply {
+                                    put("profileId", s.profileId)
+                                    put("itemKey", s.itemKey)
+                                    put("mediaType", s.mediaType)
+                                    put("savedAtMs", s.savedAtMs)
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
+                    "channelPrefs",
+                    JSONArray().apply {
+                        channelPrefs.forEach { cp ->
+                            put(
+                                JSONObject().apply {
+                                    put("profileId", cp.profileId)
+                                    put("channelKey", cp.channelKey)
+                                    put("isFavorite", cp.isFavorite)
+                                    put("lastWatchedAtMs", cp.lastWatchedAtMs)
+                                    put("watchCount", cp.watchCount)
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
+                    "userAffinity",
+                    JSONArray().apply {
+                        affinities.forEach { ua ->
+                            put(
+                                JSONObject().apply {
+                                    put("profileId", ua.profileId)
+                                    put("tagKey", ua.tagKey)
+                                    put("score", ua.score.toDouble())
+                                    put("updatedAtMs", ua.updatedAtMs)
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+            EncryptedBackupCodec.encrypt(root.toString(), passphrase)
+        }
+
+    override suspend fun importEncryptedBackup(payload: String, passphrase: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val json = runCatching { EncryptedBackupCodec.decrypt(payload, passphrase) }.getOrNull()
+                ?: return@withContext false
+            val root = runCatching { JSONObject(json) }.getOrNull() ?: return@withContext false
+            if (root.optInt("version", 0) <= 0) return@withContext false
+
+            val success = runCatching {
+                database.withTransaction {
+                    val profilesArr = root.optJSONArray("profiles")
+                    if (profilesArr != null) {
+                        for (i in 0 until profilesArr.length()) {
+                            val obj = profilesArr.getJSONObject(i)
+                            profileDao.upsert(
+                                ProfileEntity(
+                                    id = obj.getLong("id"),
+                                    name = obj.getString("name"),
+                                    isKids = obj.optBoolean("isKids", false),
+                                    pinHash = obj.optString("pinHash", ""),
+                                    accentHex = obj.optLong("accentHex", 0xFF3B82F6L),
+                                    createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
+                                ),
+                            )
+                        }
+                    }
+
+                    val existingPlaylists = playlistDao.getAll()
+                    val playlistsArr = root.optJSONArray("playlists")
+                    if (playlistsArr != null) {
+                        for (i in 0 until playlistsArr.length()) {
+                            val obj = playlistsArr.getJSONObject(i)
+                            val protocol = obj.optString("protocol", "XTREAM")
+                            val host = obj.optString("host", "")
+                            val username = obj.optString("username", "")
+                            val m3uUrl = obj.optString("m3uUrl", "")
+                            val duplicate = existingPlaylists.firstOrNull {
+                                it.protocol == protocol &&
+                                    it.host == host &&
+                                    it.username == username &&
+                                    it.m3uUrl == m3uUrl
+                            }
+                            if (duplicate != null) {
+                                playlistDao.insertOrReplace(
+                                    duplicate.copy(
+                                        name = obj.optString("name", duplicate.name),
+                                        password = obj.optString("password", duplicate.password),
+                                        xmltvUrl = obj.optString("xmltvUrl", duplicate.xmltvUrl),
+                                        preferredLanguage = obj.optString("preferredLanguage", duplicate.preferredLanguage),
+                                        isActive = obj.optBoolean("isActive", duplicate.isActive),
+                                        priority = obj.optInt("priority", duplicate.priority),
+                                    ),
+                                )
+                            } else {
+                                playlistDao.insertOrReplace(
+                                    PlaylistConfigEntity(
+                                        name = obj.optString("name", "Imported Playlist"),
+                                        protocol = protocol,
+                                        host = host,
+                                        username = username,
+                                        password = obj.optString("password", ""),
+                                        m3uUrl = m3uUrl,
+                                        xmltvUrl = obj.optString("xmltvUrl", ""),
+                                        preferredLanguage = obj.optString("preferredLanguage", "EN"),
+                                        isActive = obj.optBoolean("isActive", true),
+                                        priority = obj.optInt("priority", 0),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+
+                    val historyArr = root.optJSONArray("watchHistory")
+                    if (historyArr != null) {
+                        for (i in 0 until historyArr.length()) {
+                            val obj = historyArr.getJSONObject(i)
+                            watchHistoryDao.upsert(
+                                WatchHistoryEntity(
+                                    profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
+                                    itemKey = obj.getString("itemKey"),
+                                    mediaType = obj.getString("mediaType"),
+                                    title = obj.optString("title", ""),
+                                    posterUrl = obj.optString("posterUrl", ""),
+                                    backdropUrl = obj.optString("backdropUrl", ""),
+                                    positionMs = obj.optLong("positionMs", 0L),
+                                    durationMs = obj.optLong("durationMs", 0L),
+                                    progressFraction = obj.optDouble("progressFraction", 0.0).toFloat(),
+                                    completed = obj.optBoolean("completed", false),
+                                    seasonNumber = obj.optInt("seasonNumber", 0),
+                                    episodeNumber = obj.optInt("episodeNumber", 0),
+                                    episodeId = obj.optString("episodeId", ""),
+                                    episodeTitle = obj.optString("episodeTitle", ""),
+                                    lastWatchedAtMs = obj.optLong("lastWatchedAtMs", 0L),
+                                ),
+                            )
+                        }
+                    }
+
+                    val savedArr = root.optJSONArray("savedItems")
+                    if (savedArr != null) {
+                        for (i in 0 until savedArr.length()) {
+                            val obj = savedArr.getJSONObject(i)
+                            savedItemDao.insert(
+                                SavedItemEntity(
+                                    profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
+                                    itemKey = obj.getString("itemKey"),
+                                    mediaType = obj.getString("mediaType"),
+                                    savedAtMs = obj.optLong("savedAtMs", 0L),
+                                ),
+                            )
+                        }
+                    }
+
+                    val cpArr = root.optJSONArray("channelPrefs")
+                    if (cpArr != null) {
+                        for (i in 0 until cpArr.length()) {
+                            val obj = cpArr.getJSONObject(i)
+                            channelPrefsDao.upsert(
+                                ChannelPrefsEntity(
+                                    profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
+                                    channelKey = obj.getString("channelKey"),
+                                    isFavorite = obj.optBoolean("isFavorite", false),
+                                    lastWatchedAtMs = obj.optLong("lastWatchedAtMs", 0L),
+                                    watchCount = obj.optInt("watchCount", 0),
+                                ),
+                            )
+                        }
+                    }
+
+                    val affinityArr = root.optJSONArray("userAffinity")
+                    if (affinityArr != null) {
+                        for (i in 0 until affinityArr.length()) {
+                            val obj = affinityArr.getJSONObject(i)
+                            userAffinityDao.upsert(
+                                UserAffinityEntity(
+                                    profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
+                                    tagKey = obj.getString("tagKey"),
+                                    score = obj.optDouble("score", 0.0).toFloat(),
+                                    updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }.isSuccess
+
+            if (!success) return@withContext false
+
+            root.optJSONObject("playbackSettings")?.let { ps ->
+                updatePlaybackSettings(
+                    PlaybackSettings(
+                        preferAudioPassthrough = ps.optBoolean("preferAudioPassthrough", false),
+                        zapDebounceMs = ps.optLong("zapDebounceMs", 200L),
+                        preferredLanguage = ps.optString("preferredLanguage", "EN"),
+                        preferredAudioLanguage = ps.optString("preferredAudioLanguage", "en"),
+                        preferredSubtitleLanguage = ps.optString("preferredSubtitleLanguage", ""),
+                        enableLoudnessNormalization = ps.optBoolean("enableLoudnessNormalization", false),
+                    ),
+                )
+            }
+
+            val restoredProfileId = root.optLong("activeProfileId", ProfileEntity.DEFAULT_ID)
+            if (profileDao.get(restoredProfileId) != null) {
+                prefs.edit().putLong(KEY_ACTIVE_PROFILE, restoredProfileId).apply()
+                _activeProfileId.value = restoredProfileId
+            }
+
+            cachedHomeFeed = null
+            refreshPlaylists()
+            refreshProfiles()
+            true
+        }
+
+    private suspend fun isKidsProfileActive(): Boolean {
+        val cached = _activeProfile.value
+        if (cached != null && cached.id == profileId) return cached.isKids
+        return profileDao.get(profileId)?.isKids == true
+    }
+
+    private suspend fun refreshPlaylists() {
+        val all = playlistDao.getAll()
+        _allPlaylists.value = all
+        _activePlaylist.value = all.firstOrNull { it.isActive }
+    }
+
+    private suspend fun refreshProfiles() {
+        val models = profileDao.getAll().map { it.toProfileModel() }
+        _allProfiles.value = models
+        _activeProfile.value = models.firstOrNull { it.id == _activeProfileId.value }
+            ?: models.firstOrNull()
+    }
+
+    private fun ProfileEntity.toProfileModel(): ProfileModel = ProfileModel(
+        id = id,
+        name = name,
+        isKids = isKids,
+        hasPin = pinHash.isNotEmpty(),
+        accentHex = accentHex,
+    )
+
+    private fun hashPin(pin: String): String {
+        val trimmed = pin.trim()
+        if (trimmed.isEmpty()) return ""
+        val digest = MessageDigest.getInstance("SHA-256").digest(trimmed.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun verifyPinHash(pin: String, expectedHash: String): Boolean {
+        val actual = hashPin(pin)
+        if (actual.isEmpty()) return false
+        return MessageDigest.isEqual(
+            actual.toByteArray(Charsets.UTF_8),
+            expectedHash.toByteArray(Charsets.UTF_8),
+        )
+    }
+
     private suspend fun loadCurrentAndNextEpgMap(nowMs: Long): Map<String, List<EpgProgrammeEntity>> {
         val progs = epgDao.getProgrammesInWindow(
             // Callers only need the current and next programme per channel
@@ -931,11 +1542,12 @@ class SlateRepository(
     }
 
     private suspend fun loadSeriesSeasons(
-        playlist: PlaylistConfigEntity,
         sources: List<VodSourceEntity>,
-        history: com.slate.tv.data.db.WatchHistoryEntity?,
+        history: WatchHistoryEntity?,
     ): Map<Int, List<EpisodeModel>> {
-        for (source in sources.take(3)) {
+        for (source in sources.take(5)) {
+            val playlist = playlistDao.getById(source.playlistId) ?: continue
+            if (playlist.protocol != "XTREAM") continue
             val info = runCatching {
                 xtreamClient.getSeriesInfo(playlist.host, playlist.username, playlist.password, source.streamId)
             }.getOrNull()
@@ -975,6 +1587,9 @@ class SlateRepository(
             preferAudioPassthrough = prefs.getBoolean(KEY_AUDIO_PASSTHROUGH, false),
             zapDebounceMs = prefs.getLong(KEY_ZAP_DEBOUNCE_MS, 200L),
             preferredLanguage = prefs.getString(KEY_PREFERRED_LANG, "EN") ?: "EN",
+            preferredAudioLanguage = prefs.getString(KEY_PREFERRED_AUDIO_LANG, "en") ?: "en",
+            preferredSubtitleLanguage = prefs.getString(KEY_PREFERRED_SUBTITLE_LANG, "") ?: "",
+            enableLoudnessNormalization = prefs.getBoolean(KEY_LOUDNESS_NORMALIZATION, false),
         )
     }
 
@@ -997,6 +1612,7 @@ class SlateRepository(
     }
 
     companion object {
+        private const val BACKUP_VERSION = 1
         private const val KEY_ACTIVE_PROFILE = "active_profile_id"
         private const val TAG = "SlateRepository"
         private const val PREFS_NAME = "slate_tv_prefs"
@@ -1004,6 +1620,9 @@ class SlateRepository(
         private const val KEY_AUDIO_PASSTHROUGH = "audio_passthrough"
         private const val KEY_ZAP_DEBOUNCE_MS = "zap_debounce_ms"
         private const val KEY_PREFERRED_LANG = "preferred_language"
+        private const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_language"
+        private const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_language"
+        private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
         private const val SNAPSHOT_TTL_MS = CatalogSyncer.SNAPSHOT_TTL_MS
 
         private val FTS_TOKEN_REGEX = Regex("""[\p{L}\p{N}]+""")

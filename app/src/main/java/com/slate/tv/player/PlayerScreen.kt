@@ -108,6 +108,8 @@ internal enum class PlayerDrawer(val title: String) {
 }
 
 internal const val OSD_AUTO_HIDE_MS = 4_500L
+internal const val VOD_HANDOFF_TOAST_MS = 8_000L
+internal const val POST_END_NEXT_COUNTDOWN_SEC = 5
 internal const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
 internal const val SEEK_SHORT_MS = 10_000L
 internal const val SEEK_LONG_MS = 30_000L
@@ -129,6 +131,8 @@ fun PlayerScreen(
     onPlayNextEpisode: ((EpisodeModel) -> Unit)? = null,
     onZapChannel: ((delta: Int) -> Unit)? = null,
     onLiveWatchObserved: ((channelKey: String, observedQuality: String) -> Unit)? = null,
+    onLiveChannelDead: ((channelKey: String) -> Unit)? = null,
+    onWatchFromBeginningVod: ((vodItemKey: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by playerManager.uiState.collectAsState()
@@ -138,6 +142,9 @@ fun PlayerScreen(
     val latestRequest by rememberUpdatedState(request)
     val latestOnSave by rememberUpdatedState(onSaveProgress)
     val latestOnExit by rememberUpdatedState(onExit)
+    val latestOnPlayNextEpisode by rememberUpdatedState(onPlayNextEpisode)
+    val latestOnLiveChannelDead by rememberUpdatedState(onLiveChannelDead)
+    val latestOnWatchFromBeginningVod by rememberUpdatedState(onWatchFromBeginningVod)
 
     var osdVisible by remember { mutableStateOf(true) }
     var activeDrawer by remember { mutableStateOf<PlayerDrawer?>(null) }
@@ -145,12 +152,14 @@ fun PlayerScreen(
     var seekHudLabel by remember { mutableStateOf<String?>(null) }
     var seekHudTick by remember { mutableLongStateOf(0L) }
     var seekBarFocused by remember { mutableStateOf(false) }
-    var nextEpisodeCtaFocused by remember { mutableStateOf(false) }
+    var nextEpisodeCardFocused by remember { mutableStateOf(false) }
+    var vodHandoffPillFocused by remember { mutableStateOf(false) }
 
     val canvasFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
     val drawerFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
+    val nextEpisodePlayFocusRequester = remember { FocusRequester() }
 
     val view = LocalView.current
 
@@ -172,11 +181,64 @@ fun PlayerScreen(
     val streamTriggerKey = remember(request) {
         "${request.mediaType}:${request.itemKey}:${request.episodeId}:${request.initialSourceIndex}:${request.liveChannel?.channelKey.orEmpty()}:${request.sources.firstOrNull()?.streamUrl.orEmpty()}"
     }
+
+    val matchedVodItemKey = remember(request) {
+        request.liveChannel?.matchedVodItemKey?.takeIf { it.isNotBlank() }
+    }
+    val canHandoffToVod = request.mediaType == MediaType.LIVE_TV && matchedVodItemKey != null
+
+    var showVodHandoffPill by remember(streamTriggerKey) { mutableStateOf(canHandoffToVod) }
+    var vodToastExpired by remember(streamTriggerKey) { mutableStateOf(false) }
+    var reportedDeadChannelKey by remember(streamTriggerKey) { mutableStateOf<String?>(null) }
+
+    var nextEpisodeCancelled by remember(streamTriggerKey) { mutableStateOf(false) }
+    var postEndCountdownSec by remember(streamTriggerKey) { mutableIntStateOf(0) }
+    var hadPreEndPrompt by remember(streamTriggerKey) { mutableStateOf(false) }
+
+    fun triggerWatchFromBeginningVod() {
+        val vodKey = matchedVodItemKey ?: return
+        val callback = latestOnWatchFromBeginningVod ?: return
+        showVodHandoffPill = false
+        playerManager.stopAndRelease()
+        callback(vodKey)
+    }
+
+    fun triggerPlayNextEpisode(next: EpisodeModel) {
+        val state = latestState
+        if (state.durationMs > 0L) {
+            val savePos = if (state.episodeEnded) state.durationMs else state.positionMs
+            latestOnSave(savePos, state.durationMs)
+        }
+        latestOnPlayNextEpisode?.invoke(next)
+    }
+
     LaunchedEffect(streamTriggerKey) {
         activeDrawer = null
         osdVisible = true
+        nextEpisodeCardFocused = false
+        vodHandoffPillFocused = false
         bumpInteraction()
         playerManager.play(request)
+    }
+
+    // Auto-dismiss the 8-second tune-in Live-to-VOD handoff pill once elapsed and unfocused
+    LaunchedEffect(streamTriggerKey, canHandoffToVod) {
+        if (canHandoffToVod) {
+            showVodHandoffPill = true
+            vodToastExpired = false
+            delay(VOD_HANDOFF_TOAST_MS)
+            vodToastExpired = true
+            if (!vodHandoffPillFocused) {
+                showVodHandoffPill = false
+            }
+        } else {
+            showVodHandoffPill = false
+        }
+    }
+    LaunchedEffect(vodToastExpired, vodHandoffPillFocused) {
+        if (vodToastExpired && !vodHandoffPillFocused) {
+            showVodHandoffPill = false
+        }
     }
 
     // Keep screen awake during playback and synchronously release on leave
@@ -222,7 +284,7 @@ fun PlayerScreen(
         }
     }
 
-    // Record observed Live TV watch quality once playback settles
+    // Record observed Live TV watch quality once playback settles (clears isDead)
     LaunchedEffect(request.liveChannel?.channelKey, uiState.isPlaying, uiState.videoQualityLabel) {
         val channelKey = request.liveChannel?.channelKey
         if (request.mediaType == MediaType.LIVE_TV && channelKey != null && uiState.isPlaying) {
@@ -235,29 +297,78 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-advance to next episode when current episode finishes
-    LaunchedEffect(uiState.episodeEnded, request.nextEpisode?.episodeId) {
-        val next = request.nextEpisode
-        if (uiState.episodeEnded && next != null && onPlayNextEpisode != null) {
-            if (latestState.durationMs > 0L) {
-                latestOnSave(latestState.durationMs, latestState.durationMs)
-            }
-            onPlayNextEpisode(next)
+    // Report dead Live TV channel once on permanent HTTP error or exhausted reconnects
+    LaunchedEffect(streamTriggerKey, uiState.liveChannelUnreachable) {
+        val channelKey = request.liveChannel?.channelKey
+        if (
+            request.mediaType == MediaType.LIVE_TV &&
+            !channelKey.isNullOrBlank() &&
+            uiState.liveChannelUnreachable &&
+            reportedDeadChannelKey != channelKey
+        ) {
+            reportedDeadChannelKey = channelKey
+            latestOnLiveChannelDead?.invoke(channelKey)
         }
     }
 
-    // Route focus predictably across Drawer / Error / OSD / Root canvas
-    LaunchedEffect(osdVisible, activeDrawer, uiState.errorMessage) {
+    // Track whether the 15s pre-end prompt was shown, and handle end-of-episode countdown/advance
+    LaunchedEffect(uiState.showNextEpisodePrompt) {
+        if (uiState.showNextEpisodePrompt) {
+            hadPreEndPrompt = true
+        } else if (!uiState.episodeEnded) {
+            nextEpisodeCardFocused = false
+        }
+    }
+
+    LaunchedEffect(streamTriggerKey, uiState.episodeEnded, nextEpisodeCancelled, request.nextEpisode?.episodeId) {
+        val next = request.nextEpisode
+        if (!uiState.episodeEnded || next == null || nextEpisodeCancelled) {
+            postEndCountdownSec = 0
+            return@LaunchedEffect
+        }
+        if (hadPreEndPrompt) {
+            postEndCountdownSec = 0
+            triggerPlayNextEpisode(next)
+        } else {
+            for (sec in POST_END_NEXT_COUNTDOWN_SEC downTo 1) {
+                postEndCountdownSec = sec
+                delay(1_000L)
+                if (nextEpisodeCancelled) {
+                    postEndCountdownSec = 0
+                    return@LaunchedEffect
+                }
+            }
+            postEndCountdownSec = 0
+            if (!nextEpisodeCancelled) {
+                triggerPlayNextEpisode(next)
+            }
+        }
+    }
+
+    val nextEpisodeCountdownSec = when {
+        uiState.showNextEpisodePrompt -> uiState.nextEpisodeCountdownSec
+        uiState.episodeEnded && postEndCountdownSec > 0 -> postEndCountdownSec
+        else -> 0
+    }
+    val showNextEpisodeCard = request.nextEpisode != null &&
+        !nextEpisodeCancelled &&
+        (uiState.showNextEpisodePrompt || (uiState.episodeEnded && postEndCountdownSec > 0)) &&
+        activeDrawer == null &&
+        uiState.errorMessage == null
+
+    // Route focus predictably across Drawer / Error / OSD / Up Next / Root canvas
+    LaunchedEffect(osdVisible, activeDrawer, uiState.errorMessage, showNextEpisodeCard) {
         withFrameNanos { }
         when {
             activeDrawer != null -> runCatching { drawerFocusRequester.requestFocus() }
             uiState.errorMessage != null -> runCatching { retryFocusRequester.requestFocus() }
             osdVisible -> runCatching { playPauseFocusRequester.requestFocus() }
+            showNextEpisodeCard -> runCatching { nextEpisodePlayFocusRequester.requestFocus() }
             else -> runCatching { canvasFocusRequester.requestFocus() }
         }
     }
 
-    // Back: drawer -> hide OSD -> stop & exit cleanly
+    // Back: drawer -> hide OSD -> cancel Up Next card -> stop & exit cleanly
     BackHandler(enabled = true) {
         when {
             activeDrawer != null -> {
@@ -266,6 +377,10 @@ fun PlayerScreen(
             }
             osdVisible && uiState.errorMessage == null -> {
                 osdVisible = false
+            }
+            showNextEpisodeCard -> {
+                nextEpisodeCancelled = true
+                nextEpisodeCardFocused = false
             }
             else -> {
                 performCleanExit()
@@ -354,17 +469,29 @@ fun PlayerScreen(
                         }
 
                         // OSD is hidden & no drawer open
+                        if (nextEpisodeCardFocused && showNextEpisodeCard) {
+                            when (keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                                AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                                AndroidKeyEvent.KEYCODE_ENTER,
+                                AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> return@onPreviewKeyEvent false
+                            }
+                        }
+                        if (vodHandoffPillFocused && showVodHandoffPill) {
+                            when (keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                                AndroidKeyEvent.KEYCODE_ENTER,
+                                AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> return@onPreviewKeyEvent false
+                            }
+                        }
                         when (keyCode) {
                             AndroidKeyEvent.KEYCODE_DPAD_CENTER,
                             AndroidKeyEvent.KEYCODE_ENTER,
                             AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                                if (nextEpisodeCtaFocused && uiState.showNextEpisodePrompt && request.nextEpisode != null) {
-                                    false
-                                } else {
-                                    osdVisible = true
-                                    bumpInteraction()
-                                    true
-                                }
+                                osdVisible = true
+                                bumpInteraction()
+                                true
                             }
                             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                                 if (request.mediaType != MediaType.LIVE_TV) {
@@ -504,13 +631,12 @@ fun PlayerScreen(
                         bumpInteraction()
                     },
                     onPlayNextEpisode = {
-                        val next = request.nextEpisode
-                        if (next != null) {
-                            if (uiState.durationMs > 0L) {
-                                onSaveProgress(uiState.positionMs, uiState.durationMs)
-                            }
-                            onPlayNextEpisode?.invoke(next)
-                        }
+                        request.nextEpisode?.let { triggerPlayNextEpisode(it) }
+                    },
+                    onWatchFromBeginningVod = if (canHandoffToVod) {
+                        { triggerWatchFromBeginningVod() }
+                    } else {
+                        null
                     },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -551,22 +677,41 @@ fun PlayerScreen(
             )
         }
 
-        // Next Episode Floating Prompt (last 35s of an episode)
+        // Tune-in 8s Live-to-VOD handoff pill
+        AnimatedVisibility(
+            visible = canHandoffToVod && showVodHandoffPill && activeDrawer == null && uiState.errorMessage == null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = SlateSpace.s44,
+                    bottom = if (osdVisible) 188.dp else 36.dp,
+                ),
+        ) {
+            VodHandoffToastPill(
+                onFocusChanged = { vodHandoffPillFocused = it },
+                onClick = { triggerWatchFromBeginningVod() },
+            )
+        }
+
+        // Next Episode Floating Card (final 15s or post-end countdown)
         val nextEp = request.nextEpisode
-        if (uiState.showNextEpisodePrompt && nextEp != null && activeDrawer == null && uiState.errorMessage == null) {
+        if (showNextEpisodeCard && nextEp != null) {
             NextEpisodeCard(
                 nextEpisode = nextEp,
-                countdownSec = uiState.nextEpisodeCountdownSec,
-                onFocusChanged = { nextEpisodeCtaFocused = it },
-                onClick = {
-                    if (uiState.durationMs > 0L) {
-                        onSaveProgress(uiState.positionMs, uiState.durationMs)
-                    }
-                    onPlayNextEpisode?.invoke(nextEp)
+                countdownSec = nextEpisodeCountdownSec,
+                playNextFocusRequester = nextEpisodePlayFocusRequester,
+                onFocusChanged = { nextEpisodeCardFocused = it },
+                onPlayNext = { triggerPlayNextEpisode(nextEp) },
+                onCancel = {
+                    nextEpisodeCancelled = true
+                    nextEpisodeCardFocused = false
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = SlateSpace.s44,
+                    .padding(
+                        end = SlateSpace.s44,
                         bottom = if (osdVisible) 188.dp else 36.dp,
                     ),
             )

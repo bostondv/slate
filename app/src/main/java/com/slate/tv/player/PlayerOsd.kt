@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
@@ -164,6 +165,7 @@ internal fun PlayerBottomBar(
     onZapChannel: ((Int) -> Unit)?,
     onOpenDrawer: (PlayerDrawer) -> Unit,
     onPlayNextEpisode: () -> Unit,
+    onWatchFromBeginningVod: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -237,7 +239,16 @@ internal fun PlayerBottomBar(
                 onClick = { onOpenDrawer(PlayerDrawer.SUBTITLES) },
             )
 
-            if (request.nextEpisode != null) {
+            val hasMatchedVod = request.mediaType == MediaType.LIVE_TV &&
+                !request.liveChannel?.matchedVodItemKey.isNullOrBlank()
+            if (hasMatchedVod && onWatchFromBeginningVod != null) {
+                Spacer(modifier = Modifier.weight(1f))
+                OsdActionButton(
+                    label = "Watch from Beginning (VOD)",
+                    icon = Icons.Rounded.Replay,
+                    onClick = onWatchFromBeginningVod,
+                )
+            } else if (request.nextEpisode != null) {
                 Spacer(modifier = Modifier.weight(1f))
                 OsdActionButton(
                     label = if (uiState.showNextEpisodePrompt) {
@@ -572,82 +583,168 @@ internal fun SeekFeedbackPill(
 }
 
 @Composable
-internal fun NextEpisodeCard(
-    nextEpisode: EpisodeModel,
-    countdownSec: Int,
+internal fun VodHandoffToastPill(
     onFocusChanged: (Boolean) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
-    Column(
+    Row(
         modifier = modifier
-            .width(340.dp)
-            .clip(SlateShapes.lg)
-            .background(SlatePlayerColors.SurfaceRail.copy(alpha = 0.96f))
+            .height(42.dp)
+            .clip(SlateShapes.md)
+            .background(
+                if (isFocused) SlatePlayerColors.SurfaceElevated else SlatePlayerColors.SurfaceRail.copy(alpha = 0.96f),
+            )
             .border(
                 width = if (isFocused) 2.dp else 1.dp,
                 color = if (isFocused) SlatePlayerColors.InkPrimary else SlatePlayerColors.HairlineCard,
-                shape = SlateShapes.lg,
+                shape = SlateShapes.md,
             )
+            .onFocusChanged {
+                isFocused = it.isFocused
+                onFocusChanged(it.isFocused)
+            }
+            .clickable(onClick = onClick)
+            .padding(horizontal = SlateSpace.s16),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Replay,
+            contentDescription = "Watch from Beginning (VOD)",
+            tint = SlatePlayerColors.InkPrimary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = "Watch from Beginning (VOD)",
+            color = SlatePlayerColors.InkPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun NextEpisodeCard(
+    nextEpisode: EpisodeModel,
+    countdownSec: Int,
+    playNextFocusRequester: FocusRequester,
+    onFocusChanged: (Boolean) -> Unit,
+    onPlayNext: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var playNextFocused by remember { mutableStateOf(false) }
+    var cancelFocused by remember { mutableStateOf(false) }
+
+    val episodeHeader = if (nextEpisode.seasonNumber > 0 || nextEpisode.episodeNumber > 0) {
+        "S%02dE%02d · %s".format(
+            Locale.US,
+            nextEpisode.seasonNumber,
+            nextEpisode.episodeNumber,
+            nextEpisode.title,
+        )
+    } else {
+        nextEpisode.title
+    }
+
+    Column(
+        modifier = modifier
+            .width(360.dp)
+            .clip(SlateShapes.lg)
+            .background(SlatePlayerColors.SurfaceRail.copy(alpha = 0.96f))
+            .border(1.dp, SlatePlayerColors.HairlineCard, SlateShapes.lg)
+            .onFocusChanged { onFocusChanged(it.hasFocus) }
             .padding(SlateSpace.s16),
     ) {
         Text(
-            text = "UP NEXT · ${countdownSec}S",
+            text = "Up Next in ${countdownSec}s",
             style = TextStyle(fontFeatureSettings = "tnum"),
-            color = SlatePlayerColors.InkMuted,
-            fontSize = 11.sp,
+            color = SlatePlayerColors.InkSecondary,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.08.sp,
+            letterSpacing = 0.04.sp,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "S%02dE%02d · %s".format(
-                nextEpisode.seasonNumber,
-                nextEpisode.episodeNumber,
-                nextEpisode.title,
-            ),
+            text = episodeHeader,
             color = SlatePlayerColors.InkPrimary,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .clip(SlateShapes.md)
-                .background(SlatePlayerColors.CtaPrimaryBg)
-                .border(
-                    width = if (isFocused) 2.dp else 0.dp,
-                    color = SlatePlayerColors.InkPrimary,
-                    shape = SlateShapes.md,
-                )
-                .onFocusChanged {
-                    isFocused = it.isFocused
-                    onFocusChanged(it.isFocused)
-                }
-                .clickable(onClick = onClick)
-                .padding(horizontal = SlateSpace.s14),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = "Play Next Episode",
-                tint = SlatePlayerColors.CtaPrimaryInk,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Play Next",
-                color = SlatePlayerColors.CtaPrimaryInk,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .then(
+                        if (playNextFocused) {
+                            Modifier.border(2.dp, SlatePlayerColors.InkPrimary, SlateShapes.lg)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(2.dp)
+                    .clip(SlateShapes.md)
+                    .background(SlatePlayerColors.CtaPrimaryBg)
+                    .focusRequester(playNextFocusRequester)
+                    .onFocusChanged { playNextFocused = it.isFocused }
+                    .clickable(onClick = onPlayNext)
+                    .padding(horizontal = SlateSpace.s12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "Play Next Now",
+                    tint = SlatePlayerColors.CtaPrimaryInk,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Play Next Now",
+                    color = SlatePlayerColors.CtaPrimaryInk,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .height(38.dp)
+                    .clip(SlateShapes.md)
+                    .background(
+                        if (cancelFocused) SlatePlayerColors.SurfaceElevated else SlatePlayerColors.SurfaceCard,
+                    )
+                    .border(
+                        width = if (cancelFocused) 2.dp else 1.dp,
+                        color = if (cancelFocused) SlatePlayerColors.InkPrimary else SlatePlayerColors.HairlineCard,
+                        shape = SlateShapes.md,
+                    )
+                    .onFocusChanged { cancelFocused = it.isFocused }
+                    .clickable(onClick = onCancel)
+                    .padding(horizontal = SlateSpace.s16),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Cancel",
+                    color = SlatePlayerColors.InkPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

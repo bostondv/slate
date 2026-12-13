@@ -6,6 +6,7 @@ import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.WatchHistoryEntity
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.max
 
@@ -49,15 +50,17 @@ object RowEngine {
         savedItems: List<SavedItemEntity>,
         affinities: Map<String, Float>,
         nowEpochMs: Long = System.currentTimeMillis(),
+        localHourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
     ): Pair<HeroStageModel?, List<ShelfRowModel>> {
         val vodByKey = HashMap<String, VodItemEntity>(movies.size + series.size).apply {
             movies.forEach { put(it.itemKey, it) }
             series.forEach { put(it.itemKey, it) }
         }
+        val lastWatchedByKey = watchHistory.associate { it.itemKey to it.lastWatchedAtMs }
         val movieByTmdb = movies.mapNotNull { m -> m.tmdbId?.let { it to m } }.toMap()
 
         val liveCards = liveChannels
-            .filterNot { LiveCuration.isAdult(it.categoryName, it.name) }
+            .filterNot { it.isDead || LiveCuration.isAdult(it.categoryName, it.name) }
             .map { ch -> toLiveCard(ch, epgByChannelId[ch.epgChannelId].orEmpty(), movieByTmdb, nowEpochMs) }
         // Themed rows only show channels with a real programme on, one feed per network
         val onAirCards = liveCards
@@ -123,6 +126,7 @@ object RowEngine {
                 RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
             },
             basePriority = 100f,
+            lastWatchedByKey = lastWatchedByKey,
         )
         addVodCandidate(
             candidates,
@@ -135,6 +139,7 @@ object RowEngine {
                 RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
             },
             basePriority = 99f,
+            lastWatchedByKey = lastWatchedByKey,
         )
         addVodCandidate(
             candidates,
@@ -149,6 +154,7 @@ object RowEngine {
                     RankingEngine.computeTrendingScore(it) * bitBoost * RankingEngine.computeAffinityBoost(it, affinities)
                 },
             basePriority = 94f,
+            lastWatchedByKey = lastWatchedByKey,
         )
         addVodCandidate(
             candidates,
@@ -163,6 +169,7 @@ object RowEngine {
                     RankingEngine.computeTrendingScore(it) * bitBoost * RankingEngine.computeAffinityBoost(it, affinities)
                 },
             basePriority = 93f,
+            lastWatchedByKey = lastWatchedByKey,
         )
         addVodCandidate(
             candidates,
@@ -175,6 +182,7 @@ object RowEngine {
                 .filter { it.voteCount >= 150 }
                 .sortedByDescendingOnce { RankingEngine.computeTopRatedScore(it) },
             basePriority = 82f,
+            lastWatchedByKey = lastWatchedByKey,
         )
         addVodCandidate(
             candidates,
@@ -187,6 +195,7 @@ object RowEngine {
                 .filter { it.voteCount >= 100 }
                 .sortedByDescendingOnce { RankingEngine.computeTopRatedScore(it) },
             basePriority = 81f,
+            lastWatchedByKey = lastWatchedByKey,
         )
 
         // Live TV Thematic Rows
@@ -279,6 +288,7 @@ object RowEngine {
                 basePriority = baseProvPriority,
                 providerLabel = provider.label,
                 providerAccent = provider.accentHex,
+                lastWatchedByKey = lastWatchedByKey,
             )
 
             val providerMovies = gatedMovies
@@ -298,6 +308,7 @@ object RowEngine {
                 basePriority = baseProvPriority - 0.5f,
                 providerLabel = provider.label,
                 providerAccent = provider.accentHex,
+                lastWatchedByKey = lastWatchedByKey,
             )
         }
 
@@ -310,6 +321,7 @@ object RowEngine {
             watchHistory = watchHistory,
             savedItems = savedItems,
             priority = 91f,
+            lastWatchedByKey = lastWatchedByKey,
         )
         addBecauseYouWatchedCandidate(
             candidates = candidates,
@@ -319,6 +331,7 @@ object RowEngine {
             watchHistory = watchHistory,
             savedItems = savedItems,
             priority = 90f,
+            lastWatchedByKey = lastWatchedByKey,
         )
 
         // Micro-Genre Shelves (strictly type-pure)
@@ -328,10 +341,12 @@ object RowEngine {
             gatedSeries = gatedSeries,
             affinities = affinities,
             nowEpochMs = nowEpochMs,
+            lastWatchedByKey = lastWatchedByKey,
         )
 
-        // 3. Rank candidates, deduplicate adjacent rows, and enforce max 2 consecutive same MediaType
+        // 3. Rank candidates (applying time-of-day weighting), deduplicate adjacent rows, and enforce max 2 consecutive same MediaType
         val remaining = candidates
+            .map { it.copy(priority = it.priority + timeOfDayBoost(it.row.id, localHourOfDay)) }
             .sortedByDescendingOnce { it.priority }
             .toMutableList()
 
@@ -394,6 +409,7 @@ object RowEngine {
         val filteredAll = items.filter { it.mediaType == typeStr }
         val gated = filteredAll.filter { RankingEngine.passesQualityGate(it, nowEpochMs) }
         val accent = if (mediaType == MediaType.SERIES) SERIES_ACCENT else MOVIE_ACCENT
+        val lastWatchedByKey = watchHistory.associate { it.itemKey to it.lastWatchedAtMs }
 
         val rows = mutableListOf<ShelfRowModel>()
         when (subTab) {
@@ -407,6 +423,7 @@ object RowEngine {
                     accent,
                     "Trending & Recent",
                     gated.sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) },
+                    lastWatchedByKey = lastWatchedByKey,
                 )
                 addRowIfViable(
                     rows,
@@ -416,6 +433,7 @@ object RowEngine {
                     accent,
                     "This Week",
                     gated.sortedByDescendingOnce { RankingEngine.computeTrendingScore(it) },
+                    lastWatchedByKey = lastWatchedByKey,
                 )
                 addRowIfViable(
                     rows,
@@ -425,12 +443,13 @@ object RowEngine {
                     accent,
                     "Critically Acclaimed",
                     gated.sortedByDescendingOnce { RankingEngine.computeTopRatedScore(it) },
+                    lastWatchedByKey = lastWatchedByKey,
                 )
                 val microCandidates = mutableListOf<CandidateRow>()
                 if (mediaType == MediaType.MOVIE) {
-                    addMicroGenreShelves(microCandidates, gated, emptyList(), affinities, nowEpochMs)
+                    addMicroGenreShelves(microCandidates, gated, emptyList(), affinities, nowEpochMs, lastWatchedByKey)
                 } else {
-                    addMicroGenreShelves(microCandidates, emptyList(), gated, affinities, nowEpochMs)
+                    addMicroGenreShelves(microCandidates, emptyList(), gated, affinities, nowEpochMs, lastWatchedByKey)
                 }
                 microCandidates.sortedByDescendingOnce { it.priority }.forEach { rows.add(it.row) }
             }
@@ -453,6 +472,7 @@ object RowEngine {
                         accent,
                         "Popular First",
                         matching,
+                        lastWatchedByKey = lastWatchedByKey,
                     )
                 }
             }
@@ -480,6 +500,7 @@ object RowEngine {
                         matching,
                         providerName = provider.label,
                         providerAccent = provider.accentHex,
+                        lastWatchedByKey = lastWatchedByKey,
                     )
                 }
             }
@@ -488,7 +509,7 @@ object RowEngine {
                 val vodByKey = filteredAll.associateBy { it.itemKey }
                 val savedCards = savedItems
                     .filter { it.mediaType == typeStr }
-                    .mapNotNull { vodByKey[it.itemKey]?.let { v -> toMediaCard(v) } }
+                    .mapNotNull { vodByKey[it.itemKey]?.let { v -> toMediaCard(v, lastWatchedAtMs = lastWatchedByKey[v.itemKey]) } }
                 if (savedCards.isNotEmpty()) {
                     rows.add(
                         ShelfRowModel(
@@ -511,7 +532,7 @@ object RowEngine {
                     .map { h ->
                         val v = vodByKey[h.itemKey]
                         if (v != null) {
-                            toMediaCard(v).copy(
+                            toMediaCard(v, lastWatchedAtMs = h.lastWatchedAtMs).copy(
                                 progressFraction = h.progressFraction,
                                 episodeLabel = if (h.seasonNumber > 0) "S${h.seasonNumber} E${h.episodeNumber}" else "",
                             )
@@ -567,7 +588,7 @@ object RowEngine {
                                 accentHex = accent,
                                 sortCue = "${catItems.size} Titles",
                                 cardStyle = ShelfCardStyle.POSTER_2_3,
-                                vodItems = catItems.take(30).map { toMediaCard(it) },
+                                vodItems = catItems.take(30).map { toMediaCard(it, lastWatchedAtMs = lastWatchedByKey[it.itemKey]) },
                             ),
                         )
                     }
@@ -686,6 +707,7 @@ object RowEngine {
             movies.forEach { put(it.itemKey, it) }
             series.forEach { put(it.itemKey, it) }
         }
+        val lastWatchedByKey = watchHistory.associate { it.itemKey to it.lastWatchedAtMs }
         val rows = mutableListOf<ShelfRowModel>()
 
         when (subTab) {
@@ -698,7 +720,7 @@ object RowEngine {
 
             LibrarySubTab.SAVED -> {
                 val savedSeries = savedItems.filter { it.mediaType == "SERIES" }
-                    .mapNotNull { vodByKey[it.itemKey]?.let { v -> toMediaCard(v) } }
+                    .mapNotNull { vodByKey[it.itemKey]?.let { v -> toMediaCard(v, lastWatchedAtMs = lastWatchedByKey[v.itemKey]) } }
                 if (savedSeries.isNotEmpty()) {
                     rows.add(
                         ShelfRowModel(
@@ -713,7 +735,7 @@ object RowEngine {
                     )
                 }
                 val savedMovies = savedItems.filter { it.mediaType == "MOVIE" }
-                    .mapNotNull { vodByKey[it.itemKey]?.let { v -> toMediaCard(v) } }
+                    .mapNotNull { vodByKey[it.itemKey]?.let { v -> toMediaCard(v, lastWatchedAtMs = lastWatchedByKey[v.itemKey]) } }
                 if (savedMovies.isNotEmpty()) {
                     rows.add(
                         ShelfRowModel(
@@ -732,7 +754,7 @@ object RowEngine {
             LibrarySubTab.HISTORY -> {
                 val histSeries = watchHistory.filter { it.mediaType == "SERIES" }.map { h ->
                     val v = vodByKey[h.itemKey]
-                    (v?.let { toMediaCard(it) } ?: MediaCardModel(
+                    (v?.let { toMediaCard(it, lastWatchedAtMs = h.lastWatchedAtMs) } ?: MediaCardModel(
                         itemKey = h.itemKey,
                         mediaType = MediaType.SERIES,
                         tmdbId = null,
@@ -764,7 +786,7 @@ object RowEngine {
                 }
                 val histMovies = watchHistory.filter { it.mediaType == "MOVIE" }.map { h ->
                     val v = vodByKey[h.itemKey]
-                    (v?.let { toMediaCard(it) } ?: MediaCardModel(
+                    (v?.let { toMediaCard(it, lastWatchedAtMs = h.lastWatchedAtMs) } ?: MediaCardModel(
                         itemKey = h.itemKey,
                         mediaType = MediaType.MOVIE,
                         tmdbId = null,
@@ -820,6 +842,7 @@ object RowEngine {
         item: VodItemEntity,
         providerName: String = "",
         providerAccentHex: Long = 0L,
+        lastWatchedAtMs: Long? = null,
     ): MediaCardModel {
         val resolvedProvider = if (providerName.isNotEmpty()) {
             providerName to providerAccentHex
@@ -829,6 +852,13 @@ object RowEngine {
         val mType = if (item.mediaType == "SERIES") MediaType.SERIES else MediaType.MOVIE
         val techParts = buildList {
             if (item.sourceCount > 1) add("${item.sourceCount} sources")
+        }
+        val hasNewEp = if (mType == MediaType.SERIES && lastWatchedAtMs != null && lastWatchedAtMs > 0L) {
+            val releaseDay = RankingEngine.parseEpochDay(item.latestReleaseDate)
+            val watchedDay = Math.floorDiv(lastWatchedAtMs, 86_400_000L)
+            releaseDay != null && releaseDay - watchedDay >= 1L
+        } else {
+            false
         }
         return MediaCardModel(
             itemKey = item.itemKey,
@@ -846,6 +876,8 @@ object RowEngine {
             providerAccentHex = resolvedProvider.second,
             synopsis = "",
             techReadout = techParts.joinToString(" · "),
+            hasNewEpisode = hasNewEp,
+            certification = item.certification,
         )
     }
 
@@ -890,6 +922,7 @@ object RowEngine {
             backdropUrl = backdrop,
             matchedVodItemKey = matchedVodKey,
             hasGuide = nowProg != null,
+            isDead = channel.isDead,
         )
     }
 
@@ -914,7 +947,7 @@ object RowEngine {
                     ""
                 }
                 if (vod != null) {
-                    toMediaCard(vod).copy(
+                    toMediaCard(vod, lastWatchedAtMs = h.lastWatchedAtMs).copy(
                         progressFraction = h.progressFraction,
                         episodeLabel = epLabel,
                     )
@@ -953,14 +986,16 @@ object RowEngine {
         liveCards: List<LiveCardModel>,
         onAirCards: List<LiveCardModel>,
     ): ShelfRowModel? {
-        if (liveCards.isEmpty()) return null
+        val aliveCards = liveCards.filterNot { it.isDead }
+        val aliveOnAir = onAirCards.filterNot { it.isDead }
+        if (aliveCards.isEmpty()) return null
         val channelByKey = channels.associateBy { it.channelKey }
         val lastWatched = { card: LiveCardModel -> channelByKey[card.channelKey]?.lastWatchedAtMs ?: 0L }
         // The user's own channels always lead, then well-known networks that have something on
-        val personal = liveCards
+        val personal = aliveCards
             .filter { it.isFavorite || lastWatched(it) > 0L }
             .sortedWith(compareByDescending<LiveCardModel> { it.isFavorite }.thenByDescending { lastWatched(it) })
-        val sorted = (personal + onAirCards.ifEmpty { liveCards })
+        val sorted = (personal + aliveOnAir.ifEmpty { aliveCards })
             .distinctBy { it.channelKey }
             .take(MAX_ITEMS_PER_ROW)
 
@@ -983,6 +1018,7 @@ object RowEngine {
         watchHistory: List<WatchHistoryEntity>,
         savedItems: List<SavedItemEntity>,
         priority: Float,
+        lastWatchedByKey: Map<String, Long> = emptyMap(),
     ) {
         val typeStr = mediaType.name
         val anchorVod = watchHistory
@@ -1017,6 +1053,7 @@ object RowEngine {
             sortCue = "Recommended For You",
             items = playableRecs,
             basePriority = priority,
+            lastWatchedByKey = lastWatchedByKey,
         )
     }
 
@@ -1026,6 +1063,7 @@ object RowEngine {
         gatedSeries: List<VodItemEntity>,
         affinities: Map<String, Float>,
         nowEpochMs: Long,
+        lastWatchedByKey: Map<String, Long> = emptyMap(),
     ) {
         data class MicroSpec(
             val id: String,
@@ -1046,18 +1084,18 @@ object RowEngine {
             MicroSpec("classics_90s_00s", "90s & 2000s Classics", MediaType.MOVIE, MicroGenreBits.CLASSICS_90S_00S, emptySet(), 7.2f, 1990..2009, null, 75f, "genre:18"),
             MicroSpec("binge_crime", "Binge-Worthy Crime & Mystery", MediaType.SERIES, MicroGenreBits.BINGE_CRIME, setOf(80, 9648), 7.2f, null, null, 79f, "genre:80"),
             MicroSpec("prestige_drama_tv", "Prestige TV Dramas", MediaType.SERIES, MicroGenreBits.PRESTIGE_DRAMA_TV, setOf(18), 7.6f, null, null, 76f, "genre:18"),
-            MicroSpec("limited_series", "Limited Series", MediaType.SERIES, MicroGenreBits.LIMITED_SERIES, emptySet(), 7.2f, null, null, 74f, "genre:18"),
+            MicroSpec("limited_series", "Limited Series & Miniseries", MediaType.SERIES, MicroGenreBits.LIMITED_SERIES, emptySet(), 7.2f, null, null, 74f, "genre:18"),
             MicroSpec("scifi_movies", "Sci-Fi & Fantasy Worlds · Movies", MediaType.MOVIE, MicroGenreBits.SCI_FI_WORLDS, setOf(878, 14), 6.8f, null, null, 73f, "genre:878"),
             MicroSpec("scifi_series", "Sci-Fi & Fantasy Worlds · Series", MediaType.SERIES, MicroGenreBits.SCI_FI_WORLDS, setOf(10765, 878, 14), 7.0f, null, null, 72f, "genre:10765"),
-            MicroSpec("action_movies", "Action & Adventure", MediaType.MOVIE, MicroGenreBits.ACTION_BLOCKBUSTER, setOf(28, 12), 6.5f, null, null, 71f, "genre:28"),
-            MicroSpec("comedy_movies", "Comedy · Movies", MediaType.MOVIE, MicroGenreBits.CROWD_COMEDY, setOf(35), 6.5f, null, null, 70f, "genre:35"),
+            MicroSpec("action_movies", "Action Blockbusters", MediaType.MOVIE, MicroGenreBits.ACTION_BLOCKBUSTER, setOf(28, 12), 6.5f, null, null, 71f, "genre:28"),
+            MicroSpec("comedy_movies", "Crowd-Pleasing Comedies", MediaType.MOVIE, MicroGenreBits.CROWD_COMEDY, setOf(35), 6.5f, null, null, 70f, "genre:35"),
             MicroSpec("comedy_series", "Comedy · Series", MediaType.SERIES, MicroGenreBits.CROWD_COMEDY, setOf(35), 7.0f, null, null, 69f, "genre:35"),
-            MicroSpec("thrillers", "Thrillers", MediaType.MOVIE, MicroGenreBits.THRILLER_NIGHT, setOf(53), 6.6f, null, null, 68f, "genre:53"),
+            MicroSpec("thrillers", "Edge-of-Your-Seat Thrillers", MediaType.MOVIE, MicroGenreBits.THRILLER_NIGHT, setOf(53), 6.6f, null, null, 68f, "genre:53"),
             MicroSpec("family_movie_night", "Family Movie Night", MediaType.MOVIE, MicroGenreBits.FAMILY_MOVIE_NIGHT, setOf(10751, 16), 6.6f, null, null, 67f, "genre:10751"),
             MicroSpec("docs_movies", "Documentaries · Movies", MediaType.MOVIE, MicroGenreBits.DOCS_AND_TRUE_CRIME, setOf(99), 6.8f, null, null, 65f, "genre:99"),
-            MicroSpec("docs_series", "Documentaries · Series", MediaType.SERIES, MicroGenreBits.DOCS_AND_TRUE_CRIME, setOf(99), 7.0f, null, null, 64f, "genre:99"),
-            MicroSpec("epic_cinema", "Epic Cinema", MediaType.MOVIE, MicroGenreBits.EPIC_CINEMA, emptySet(), 7.3f, null, 145..400, 63f, "genre:12"),
-            MicroSpec("horror_night", "Horror Night", MediaType.MOVIE, MicroGenreBits.HORROR_NIGHT, setOf(27), 6.2f, null, null, 62f, "genre:27"),
+            MicroSpec("docs_series", "Docuseries & True Crime", MediaType.SERIES, MicroGenreBits.DOCS_AND_TRUE_CRIME, setOf(99), 7.0f, null, null, 64f, "genre:99"),
+            MicroSpec("epic_cinema", "Epic Cinema 2.5h+", MediaType.MOVIE, MicroGenreBits.EPIC_CINEMA, emptySet(), 7.3f, null, 150..400, 63f, "genre:12"),
+            MicroSpec("horror_night", "Horror & Supernatural", MediaType.MOVIE, MicroGenreBits.HORROR_NIGHT, setOf(27), 6.2f, null, null, 62f, "genre:27"),
         )
 
         for (spec in specs) {
@@ -1085,7 +1123,33 @@ object RowEngine {
                 sortCue = "Curated",
                 items = matched,
                 basePriority = spec.priority + affinityBoost,
+                lastWatchedByKey = lastWatchedByKey,
             )
+        }
+    }
+
+    private fun timeOfDayBoost(rowId: String, localHourOfDay: Int): Float {
+        return when (localHourOfDay) {
+            in 6..11 -> when (rowId) {
+                "live_news_now" -> 20f
+                "family_movie_night" -> 20f
+                else -> 0f
+            }
+            in 18..22 -> when (rowId) {
+                "live_sports_now" -> 12f
+                "popular_new_movies" -> 10f
+                "quick_movies" -> 18f
+                "live_movies_now" -> 12f
+                else -> 0f
+            }
+            23, in 0..5 -> when (rowId) {
+                "binge_crime" -> 18f
+                "thrillers" -> 24f
+                "horror_night" -> 28f
+                "scifi_movies", "scifi_series" -> 16f
+                else -> 0f
+            }
+            else -> 0f
         }
     }
 
@@ -1100,9 +1164,12 @@ object RowEngine {
         basePriority: Float,
         providerLabel: String = "",
         providerAccent: Long = 0L,
+        lastWatchedByKey: Map<String, Long> = emptyMap(),
     ) {
         if (items.size < MIN_VOD_ROW_ITEMS) return
-        val cards = items.take(MAX_ITEMS_PER_ROW * 2).map { toMediaCard(it, providerLabel, providerAccent) }
+        val cards = items.take(MAX_ITEMS_PER_ROW * 2).map {
+            toMediaCard(it, providerLabel, providerAccent, lastWatchedByKey[it.itemKey])
+        }
         candidates.add(
             CandidateRow(
                 row = ShelfRowModel(
@@ -1129,6 +1196,7 @@ object RowEngine {
         items: List<VodItemEntity>,
         providerName: String = "",
         providerAccent: Long = 0L,
+        lastWatchedByKey: Map<String, Long> = emptyMap(),
     ) {
         if (items.size < MIN_VOD_ROW_ITEMS) return
         target.add(
@@ -1139,7 +1207,9 @@ object RowEngine {
                 accentHex = accentHex,
                 sortCue = sortCue,
                 cardStyle = ShelfCardStyle.POSTER_2_3,
-                vodItems = items.take(MAX_ITEMS_PER_ROW).map { toMediaCard(it, providerName, providerAccent) },
+                vodItems = items.take(MAX_ITEMS_PER_ROW).map {
+                    toMediaCard(it, providerName, providerAccent, lastWatchedByKey[it.itemKey])
+                },
             ),
         )
     }

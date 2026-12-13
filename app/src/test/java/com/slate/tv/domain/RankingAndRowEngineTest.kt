@@ -30,6 +30,8 @@ class RankingAndRowEngineTest {
         recommendedIdsCsv: String = "",
         allSourcesAreCam: Boolean = false,
         matchConfidence: Int = 2,
+        runtime: Int = 110,
+        certification: String = "PG-13",
     ): VodItemEntity {
         val score = RankingEngine.computePopularNewScore(
             latestReleaseDate = releaseDate,
@@ -57,7 +59,7 @@ class RankingAndRowEngineTest {
             voteAverage = voteAverage,
             voteCount = voteCount,
             popularity = popularity,
-            runtime = 110,
+            runtime = runtime,
             genreIdsCsv = genreIdsCsv,
             providerMask = providerMask,
             microGenreMask = microGenreMask,
@@ -68,6 +70,7 @@ class RankingAndRowEngineTest {
             allSourcesAreCam = allSourcesAreCam,
             qualityScore = score,
             addedEpochSec = 1700000000L,
+            certification = certification,
         )
     }
 
@@ -205,5 +208,191 @@ class RankingAndRowEngineTest {
         val netflixSeries = rows.firstOrNull { it.id == "provider_netflix_series" }
         assertNotNull(netflixSeries)
         assertTrue(netflixSeries!!.vodItems.size >= RowEngine.MIN_VOD_ROW_ITEMS)
+    }
+
+    @Test
+    fun `toMediaCard sets hasNewEpisode only for watched series with newer release date and copies certification`() {
+        val watchedSeries = makeVod(
+            id = 201,
+            mediaType = "SERIES",
+            releaseDate = "2026-12-12",
+            certification = "TV-PG",
+        )
+        val movie = makeVod(
+            id = 202,
+            mediaType = "MOVIE",
+            releaseDate = "2026-12-12",
+            certification = "PG",
+        )
+        val watchedTwoDaysAgoMs = Instant.parse("2026-12-10T15:00:00Z").toEpochMilli()
+        val watchedSameDayMs = Instant.parse("2026-12-12T04:00:00Z").toEpochMilli()
+
+        val newEpCard = RowEngine.toMediaCard(watchedSeries, lastWatchedAtMs = watchedTwoDaysAgoMs)
+        assertTrue(newEpCard.hasNewEpisode)
+        assertEquals("TV-PG", newEpCard.certification)
+
+        val sameDayCard = RowEngine.toMediaCard(watchedSeries, lastWatchedAtMs = watchedSameDayMs)
+        assertFalse(sameDayCard.hasNewEpisode)
+
+        val unwatchedCard = RowEngine.toMediaCard(watchedSeries, lastWatchedAtMs = null)
+        assertFalse(unwatchedCard.hasNewEpisode)
+
+        val movieCard = RowEngine.toMediaCard(movie, lastWatchedAtMs = watchedTwoDaysAgoMs)
+        assertFalse(movieCard.hasNewEpisode)
+        assertEquals("PG", movieCard.certification)
+    }
+
+    @Test
+    fun `dead channels are excluded from home rows but retain isDead and qualityLabel on live cards`() {
+        val movies = (1..6).map { makeVod(it, mediaType = "MOVIE") }
+        val fillerFavorites = (10..29).map { i ->
+            LiveChannelEntity("1:live:$i", 1L, "$i", i, "General $i", "ent", "Entertainment", "", "epg_$i", "http://x/$i", isFavorite = true, isDead = false)
+        }
+        val sportsChannels = listOf(
+            LiveChannelEntity("1:live:1", 1L, "1", 1, "ESPN", "sports", "Sports", "", "epg_1", "http://x/1", observedQuality = "1080p60", isDead = false),
+            LiveChannelEntity("1:live:2", 1L, "2", 2, "ESPN 2", "sports", "Sports", "", "epg_2", "http://x/2", observedQuality = "720p", isDead = true),
+            LiveChannelEntity("1:live:3", 1L, "3", 3, "FS1", "sports", "Sports", "", "epg_3", "http://x/3", observedQuality = "1080p", isDead = false),
+            LiveChannelEntity("1:live:4", 1L, "4", 4, "TSN", "sports", "Sports", "", "epg_4", "http://x/4", observedQuality = "720p60", isDead = false),
+        )
+        val channels = fillerFavorites + sportsChannels
+        val epgMap = (1..29).associate { i ->
+            "epg_$i" to listOf(
+                EpgProgrammeEntity(
+                    epgChannelId = "epg_$i",
+                    title = if (i <= 4) "Game $i" else "Show $i",
+                    description = if (i <= 4) "Live Sports" else "Show",
+                    startEpochMs = nowMs - 600_000L,
+                    endEpochMs = nowMs + 1_800_000L,
+                ),
+            )
+        }
+
+        val deadCard = RowEngine.toLiveCard(sportsChannels[1], epgMap["epg_2"].orEmpty(), emptyMap(), nowMs)
+        assertTrue(deadCard.isDead)
+        assertEquals("720p", deadCard.qualityLabel)
+
+        val (_, rows) = RowEngine.buildHomeFeed(
+            movies = movies,
+            series = emptyList(),
+            liveChannels = channels,
+            epgByChannelId = epgMap,
+            watchHistory = emptyList(),
+            savedItems = emptyList(),
+            affinities = emptyMap(),
+            nowEpochMs = nowMs,
+            localHourOfDay = 20,
+        )
+
+        val onTvNow = rows.firstOrNull { it.id == "on_tv_now" }
+        assertNotNull(onTvNow)
+        assertFalse(onTvNow!!.liveItems.any { it.channelKey == "1:live:2" })
+
+        val sportsRow = rows.firstOrNull { it.id == "live_sports_now" }
+        assertNotNull(sportsRow)
+        assertFalse(sportsRow!!.liveItems.any { it.channelKey == "1:live:2" })
+        assertEquals(3, sportsRow.liveItems.size)
+    }
+
+    @Test
+    fun `time of day weighting boosts morning evening and late night rows and builds expanded micro-genres`() {
+        val familyMovies = (1..5).map { i ->
+            makeVod(i, "MOVIE", genreIdsCsv = "10751,16", microGenreMask = MicroGenreBits.FAMILY_MOVIE_NIGHT)
+        }
+        val horrorMovies = (10..14).map { i ->
+            makeVod(i, "MOVIE", genreIdsCsv = "27", microGenreMask = MicroGenreBits.HORROR_NIGHT)
+        }
+        val thrillerMovies = (20..24).map { i ->
+            makeVod(i, "MOVIE", genreIdsCsv = "53", microGenreMask = MicroGenreBits.THRILLER_NIGHT)
+        }
+        val epicMovies = (30..34).map { i ->
+            makeVod(i, "MOVIE", genreIdsCsv = "12,18", microGenreMask = MicroGenreBits.EPIC_CINEMA, runtime = 165)
+        }
+        val quickMovies = (40..44).map { i ->
+            makeVod(i, "MOVIE", genreIdsCsv = "35", microGenreMask = MicroGenreBits.QUICK_MOVIE, runtime = 88)
+        }
+        val docSeries = (101..105).map { i ->
+            makeVod(i, "SERIES", genreIdsCsv = "99", microGenreMask = MicroGenreBits.DOCS_AND_TRUE_CRIME)
+        }
+        val channels = listOf(
+            LiveChannelEntity("1:live:1", 1L, "1", 1, "CNN", "news", "News", "", "epg_1", "http://x/1"),
+            LiveChannelEntity("1:live:2", 1L, "2", 2, "BBC News", "news", "News", "", "epg_2", "http://x/2"),
+            LiveChannelEntity("1:live:3", 1L, "3", 3, "CNBC", "news", "News", "", "epg_3", "http://x/3"),
+            LiveChannelEntity("1:live:4", 1L, "4", 4, "ESPN", "sports", "Sports", "", "epg_4", "http://x/4"),
+            LiveChannelEntity("1:live:5", 1L, "5", 5, "FS1", "sports", "Sports", "", "epg_5", "http://x/5"),
+            LiveChannelEntity("1:live:6", 1L, "6", 6, "TSN", "sports", "Sports", "", "epg_6", "http://x/6"),
+        )
+        val epgMap = (1..6).associate { i ->
+            "epg_$i" to listOf(
+                EpgProgrammeEntity(
+                    epgChannelId = "epg_$i",
+                    title = if (i <= 3) "News Hour $i" else "Match $i",
+                    description = "",
+                    startEpochMs = nowMs - 600_000L,
+                    endEpochMs = nowMs + 1_800_000L,
+                ),
+            )
+        }
+
+        val allMovies = familyMovies + horrorMovies + thrillerMovies + epicMovies + quickMovies
+
+        val (_, morningRows) = RowEngine.buildHomeFeed(
+            movies = allMovies,
+            series = docSeries,
+            liveChannels = channels,
+            epgByChannelId = epgMap,
+            watchHistory = emptyList(),
+            savedItems = emptyList(),
+            affinities = emptyMap(),
+            nowEpochMs = nowMs,
+            localHourOfDay = 8,
+        )
+        val (_, lateNightRows) = RowEngine.buildHomeFeed(
+            movies = allMovies,
+            series = docSeries,
+            liveChannels = channels,
+            epgByChannelId = epgMap,
+            watchHistory = emptyList(),
+            savedItems = emptyList(),
+            affinities = emptyMap(),
+            nowEpochMs = nowMs,
+            localHourOfDay = 1,
+        )
+
+        val morningFamilyIdx = morningRows.indexOfFirst { it.id == "family_movie_night" }
+        val morningHorrorIdx = morningRows.indexOfFirst { it.id == "horror_night" }
+        assertTrue(morningFamilyIdx >= 0)
+        assertTrue(morningHorrorIdx == -1 || morningFamilyIdx < morningHorrorIdx)
+
+        val lateNightHorrorIdx = lateNightRows.indexOfFirst { it.id == "horror_night" }
+        val lateNightFamilyIdx = lateNightRows.indexOfFirst { it.id == "family_movie_night" }
+        assertTrue(lateNightHorrorIdx >= 0)
+        assertTrue(lateNightFamilyIdx == -1 || lateNightHorrorIdx < lateNightFamilyIdx)
+
+        val (_, discoverMovies) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.MOVIE,
+            subTab = CatalogSubTab.DISCOVER,
+            items = allMovies,
+            categories = emptyList(),
+            watchHistory = emptyList(),
+            savedItems = emptyList(),
+            affinities = emptyMap(),
+            nowEpochMs = nowMs,
+        )
+        assertTrue(discoverMovies.any { it.title == "Epic Cinema 2.5h+" && it.mediaType == MediaType.MOVIE })
+        assertTrue(discoverMovies.any { it.title == "Horror & Supernatural" && it.mediaType == MediaType.MOVIE })
+        assertTrue(discoverMovies.any { it.title == "Family Movie Night" && it.mediaType == MediaType.MOVIE })
+        assertTrue(discoverMovies.any { it.title == "Edge-of-Your-Seat Thrillers" && it.mediaType == MediaType.MOVIE })
+
+        val (_, discoverSeries) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.SERIES,
+            subTab = CatalogSubTab.DISCOVER,
+            items = docSeries,
+            categories = emptyList(),
+            watchHistory = emptyList(),
+            savedItems = emptyList(),
+            affinities = emptyMap(),
+            nowEpochMs = nowMs,
+        )
+        assertTrue(discoverSeries.any { it.title == "Docuseries & True Crime" && it.mediaType == MediaType.SERIES })
     }
 }

@@ -12,9 +12,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Application-wired QR setup HTTP server adapter under `com.slate.tv.data.qr`.
+ * Application-wired QR setup and Wi-Fi backup/restore HTTP server adapter under `com.slate.tv.data.qr`.
  * Delegates HTTP serving and QR generation to `com.slate.tv.data.remote.LocalQrSetupServer`
- * and persists submitted credentials directly into `SlateRepositoryContract`.
+ * and persists submitted credentials or encrypted backups directly via `SlateRepositoryContract`.
  */
 class LocalQrSetupServer(
     @Suppress("UNUSED_PARAMETER") context: Context,
@@ -23,7 +23,27 @@ class LocalQrSetupServer(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val delegate = RemoteQrSetupServer(port = port) { submission ->
+    private val delegate = RemoteQrSetupServer(
+        port = port,
+        onBackupRequested = { passphrase ->
+            runCatching {
+                val payload = repository.exportEncryptedBackup(passphrase)
+                require(payload.isNotBlank()) { "Encrypted backup export produced an empty payload." }
+                payload
+            }
+        },
+        onRestoreRequested = { payload, passphrase ->
+            runCatching {
+                val restored = repository.importEncryptedBackup(payload, passphrase)
+                if (restored) {
+                    scope.launch {
+                        repository.syncAll(forceSnapshotRefresh = false)
+                    }
+                }
+                restored
+            }
+        },
+    ) { submission ->
         scope.launch {
             when (submission) {
                 is PlaylistSetupSubmission.Xtream -> {

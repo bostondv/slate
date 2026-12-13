@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -25,6 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
@@ -43,11 +47,15 @@ fun ShelfRowSection(
     onVodFocus: (MediaCardModel) -> Unit = {},
     onLiveFocus: (LiveCardModel) -> Unit = {},
     modifier: Modifier = Modifier,
+    rowListState: LazyListState? = null,
+    cardFocusRequesterForKey: ((key: String) -> FocusRequester?)? = null,
 ) {
     val isLive = row.cardStyle == ShelfCardStyle.LIVE_16_9
     if ((isLive && row.liveItems.isEmpty()) || (!isLive && row.vodItems.isEmpty())) {
         return
     }
+
+    val listState = rowListState ?: rememberLazyListState()
 
     Column(
         modifier = modifier
@@ -63,36 +71,49 @@ fun ShelfRowSection(
         )
 
         LazyRow(
+            state = listState,
             contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s6),
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
         ) {
             when (row.cardStyle) {
                 ShelfCardStyle.LIVE_16_9 -> {
-                    items(row.liveItems, key = { it.channelKey }) { liveCard ->
+                    items(row.liveItems, key = { it.channelKey }, contentType = { ShelfCardStyle.LIVE_16_9 }) { liveCard ->
+                        val cardModifier = cardFocusRequesterForKey?.invoke(liveCard.channelKey)
+                            ?.let { Modifier.focusRequester(it) }
+                            ?: Modifier
                         LiveTvCard16x9(
                             liveCard = liveCard,
                             onClick = { onLiveClick(liveCard) },
                             onFocusChanged = { focused -> if (focused) onLiveFocus(liveCard) },
+                            modifier = cardModifier,
                         )
                     }
                 }
 
                 ShelfCardStyle.CONTINUE_16_9 -> {
-                    items(row.vodItems, key = { it.itemKey }) { card ->
+                    items(row.vodItems, key = { it.itemKey }, contentType = { ShelfCardStyle.CONTINUE_16_9 }) { card ->
+                        val cardModifier = cardFocusRequesterForKey?.invoke(card.itemKey)
+                            ?.let { Modifier.focusRequester(it) }
+                            ?: Modifier
                         ContinueWatchingCard16x9(
                             card = card,
                             onClick = { onVodClick(card) },
                             onFocusChanged = { focused -> if (focused) onVodFocus(card) },
+                            modifier = cardModifier,
                         )
                     }
                 }
 
                 ShelfCardStyle.POSTER_2_3 -> {
-                    items(row.vodItems, key = { it.itemKey }) { card ->
+                    items(row.vodItems, key = { it.itemKey }, contentType = { ShelfCardStyle.POSTER_2_3 }) { card ->
+                        val cardModifier = cardFocusRequesterForKey?.invoke(card.itemKey)
+                            ?.let { Modifier.focusRequester(it) }
+                            ?: Modifier
                         PosterCard2x3(
                             card = card,
                             onClick = { onVodClick(card) },
                             onFocusChanged = { focused -> if (focused) onVodFocus(card) },
+                            modifier = cardModifier,
                         )
                     }
                 }

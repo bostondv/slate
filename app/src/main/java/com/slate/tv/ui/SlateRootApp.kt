@@ -1,15 +1,12 @@
 package com.slate.tv.ui
 
 import androidx.activity.compose.BackHandler
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,10 +39,14 @@ import com.slate.tv.ui.screens.DetailScreen
 import com.slate.tv.ui.screens.HomeScreen
 import com.slate.tv.ui.screens.LibraryScreen
 import com.slate.tv.ui.screens.LiveTvScreen
+import com.slate.tv.ui.screens.PinDialog
+import com.slate.tv.ui.screens.ProfilesScreen
 import com.slate.tv.ui.screens.ProvidersScreen
 import com.slate.tv.ui.screens.SearchScreen
 import com.slate.tv.ui.screens.SettingsScreen
+import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 
@@ -66,7 +67,10 @@ fun SlateRootApp(
     val uiState by viewModel.uiState.collectAsState()
     val syncProgress by viewModel.syncProgress.collectAsState()
     val activePlaylist by viewModel.activePlaylist.collectAsState()
+    val allPlaylists by viewModel.allPlaylists.collectAsState()
     val playbackSettings by viewModel.playbackSettings.collectAsState()
+    val activeProfile by viewModel.activeProfile.collectAsState()
+    val allProfiles by viewModel.allProfiles.collectAsState()
 
     val railFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = remember { FocusRequester() }
@@ -97,11 +101,25 @@ fun SlateRootApp(
         activeDetailKey == null,
         activePlayback == null,
         uiState.showQrSetup,
+        uiState.showProfiles,
+        uiState.pinPrompt == null,
     ) {
-        if (uiState.isBootstrapping || activePlayback != null || uiState.showQrSetup) return@LaunchedEffect
+        if (
+            uiState.isBootstrapping ||
+            activePlayback != null ||
+            uiState.showQrSetup ||
+            uiState.showProfiles ||
+            uiState.pinPrompt != null
+        ) {
+            return@LaunchedEffect
+        }
         if (activeDetailKey != null) {
             detailFocus.restore()
             return@LaunchedEffect
+        }
+        // Let HomeScreen's key-based lastPlayedKey FocusRequester win first on playback exit
+        if (uiState.activeDestination == NavDestination.HOME && uiState.lastPlayedKey != null) {
+            delay(100)
         }
         var attempt = 0
         while (!contentFocused) {
@@ -116,11 +134,18 @@ fun SlateRootApp(
     BackHandler(enabled = uiState.showQrSetup && activePlaylist != null) {
         viewModel.closeQrSetup()
     }
-    BackHandler(enabled = !uiState.showQrSetup && uiState.detailStack.isNotEmpty()) {
+    BackHandler(
+        enabled = !uiState.showQrSetup &&
+            !uiState.showProfiles &&
+            uiState.pinPrompt == null &&
+            uiState.detailStack.isNotEmpty(),
+    ) {
         viewModel.popDetail()
     }
     BackHandler(
         enabled = !uiState.showQrSetup &&
+            !uiState.showProfiles &&
+            uiState.pinPrompt == null &&
             uiState.detailStack.isEmpty() &&
             uiState.activeDestination != NavDestination.HOME,
     ) {
@@ -156,15 +181,26 @@ fun SlateRootApp(
                         onPlayLive = viewModel::playLive,
                     )
 
-                    NavDestination.HOME -> HomeScreen(
-                        repository = repository,
-                        syncProgress = syncProgress,
-                        refreshNonce = uiState.refreshNonce,
-                        onOpenDetail = viewModel::openDetail,
-                        onPlayVod = { key -> viewModel.playVod(key) },
-                        onPlayLive = viewModel::playLive,
-                        onOpenQrSetup = viewModel::openQrSetup,
-                    )
+                    NavDestination.HOME -> {
+                        val isHomeReturnTarget = !uiState.isBootstrapping &&
+                            activePlayback == null &&
+                            activeDetailKey == null &&
+                            !uiState.showQrSetup &&
+                            !uiState.showProfiles &&
+                            uiState.pinPrompt == null
+                        HomeScreen(
+                            repository = repository,
+                            syncProgress = syncProgress,
+                            refreshNonce = uiState.refreshNonce,
+                            onOpenDetail = viewModel::openDetail,
+                            onPlayVod = { key -> viewModel.playVod(key) },
+                            onPlayLive = viewModel::playLive,
+                            onOpenQrSetup = viewModel::openQrSetup,
+                            lastPlayedKey = uiState.lastPlayedKey,
+                            isReturnTarget = isHomeReturnTarget,
+                            onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
+                        )
+                    }
 
                     NavDestination.LIVE_TV -> LiveTvScreen(
                         repository = repository,
@@ -216,9 +252,13 @@ fun SlateRootApp(
                     NavDestination.SETTINGS -> SettingsScreen(
                         repository = repository,
                         activePlaylist = activePlaylist,
+                        allPlaylists = allPlaylists,
                         playbackSettings = playbackSettings,
                         syncProgress = syncProgress,
+                        activeProfile = activeProfile,
+                        setupUrl = setupUrl,
                         onOpenQrSetup = viewModel::openQrSetup,
+                        onOpenProfiles = viewModel::openProfiles,
                         onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
                     )
                 }
@@ -228,7 +268,7 @@ fun SlateRootApp(
             SlateSidebarOverlay(
                 activeDestination = uiState.activeDestination,
                 onSelectDestination = { dest ->
-                    if (dest == uiState.activeDestination) {
+                    if (dest == uiState.activeDestination && !uiState.showProfiles) {
                         moveFocusToContent()
                     } else {
                         shellFocus.clear()
@@ -237,6 +277,9 @@ fun SlateRootApp(
                 },
                 onMoveFocusToContent = moveFocusToContent,
                 railFocusRequester = railFocusRequester,
+                activeProfile = activeProfile,
+                isProfilesActive = uiState.showProfiles,
+                onOpenProfiles = viewModel::openProfiles,
                 modifier = Modifier.onFocusChanged { railFocused = it.hasFocus },
             )
 
@@ -257,6 +300,18 @@ fun SlateRootApp(
                 }
             }
 
+            // Household Profiles & Kids Mode switcher overlay
+            if (uiState.showProfiles) {
+                ProfilesScreen(
+                    profiles = allProfiles,
+                    activeProfile = activeProfile,
+                    onSelectProfile = viewModel::requestSwitchProfile,
+                    onCreateProfile = viewModel::createProfile,
+                    onDeleteProfile = viewModel::deleteProfile,
+                    onBack = viewModel::closeProfiles,
+                )
+            }
+
             // Local Wi-Fi QR Setup screen
             if (uiState.showQrSetup) {
                 QrSetupOverlay(
@@ -265,6 +320,19 @@ fun SlateRootApp(
                     canDismiss = activePlaylist != null,
                     onDismiss = viewModel::closeQrSetup,
                     onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                )
+            }
+
+            // 10-foot D-pad PIN overlay for Kids-mode exit / locked profiles / Settings lock
+            val pinPrompt = uiState.pinPrompt
+            if (pinPrompt != null) {
+                PinDialog(
+                    title = pinPrompt.title,
+                    subtitle = pinPrompt.subtitle,
+                    errorMessage = uiState.pinErrorMessage,
+                    errorNonce = uiState.pinErrorNonce,
+                    onSubmitPin = viewModel::submitPinPrompt,
+                    onDismiss = viewModel::dismissPinPrompt,
                 )
             }
         }
@@ -281,6 +349,8 @@ fun SlateRootApp(
                 onLiveWatchObserved = { channelKey, quality ->
                     viewModel.recordLiveWatchObserved(channelKey, quality)
                 },
+                onWatchFromBeginningVod = { vodItemKey -> viewModel.playVodFromBeginning(vodItemKey) },
+                onLiveChannelDead = { channelKey -> viewModel.markLiveChannelDead(channelKey) },
                 modifier = Modifier.trapFocus(),
             )
         }

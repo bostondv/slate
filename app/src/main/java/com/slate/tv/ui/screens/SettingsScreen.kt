@@ -1,8 +1,6 @@
 package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.background
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -19,14 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,16 +32,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.domain.PlaybackSettings
+import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateFilterChip
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -52,23 +56,40 @@ import java.util.Date
 enum class SettingsSubTab(val label: String) {
     PLAYLISTS("Playlists & QR"),
     PLAYBACK("Playback & Audio"),
-    CATALOG("Catalog & Sync"),
+    PROFILES_SYNC("Profiles & Sync"),
     ABOUT("About & Updates"),
 }
 
 private val ZapDebounceOptionsMs = listOf(100L, 200L, 350L, 500L)
 private val LanguageOptions = listOf("EN", "ES", "FR", "DE", "ALL")
+private val AudioLanguageOptions = listOf(
+    "en" to "en",
+    "es" to "es",
+    "fr" to "fr",
+    "de" to "de",
+    "" to "Original",
+)
+private val SubtitleLanguageOptions = listOf(
+    "" to "Off",
+    "en" to "en",
+    "es" to "es",
+    "fr" to "fr",
+)
 
 /**
- * Settings screen with SubNavBar (Playlists & QR · Playback & Audio · Catalog & Sync · About & Updates).
+ * Settings screen with SubNavBar (Playlists & QR · Playback & Audio · Profiles & Sync · About & Updates).
  */
 @Composable
 fun SettingsScreen(
     repository: SlateRepositoryContract,
     activePlaylist: PlaylistConfigEntity?,
+    allPlaylists: List<PlaylistConfigEntity>,
     playbackSettings: PlaybackSettings,
     syncProgress: SyncProgress,
+    activeProfile: ProfileModel?,
+    setupUrl: String,
     onOpenQrSetup: () -> Unit,
+    onOpenProfiles: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -81,6 +102,11 @@ fun SettingsScreen(
 
     val tabs = remember {
         SettingsSubTab.entries.map { SubNavTabItem(it, it.label) }
+    }
+
+    val displayedPlaylists = remember(allPlaylists, activePlaylist) {
+        val base = if (allPlaylists.isNotEmpty()) allPlaylists else listOfNotNull(activePlaylist)
+        base.sortedWith(compareByDescending<PlaylistConfigEntity> { it.priority }.thenBy { it.id })
     }
 
     LaunchedEffect(selectedTab, syncProgress.lastSyncMs) {
@@ -110,40 +136,22 @@ fun SettingsScreen(
         ) {
             when (selectedTab) {
                 SettingsSubTab.PLAYLISTS -> {
-                    item(key = "playlist_card") {
-                        SettingsSectionCard(title = "Active Playlist") {
-                            if (activePlaylist != null) {
-                                SettingsKeyValue("Name", activePlaylist.name)
-                                SettingsKeyValue("Protocol", activePlaylist.protocol)
-                                SettingsKeyValue(
-                                    "Endpoint",
-                                    activePlaylist.host.ifBlank { activePlaylist.m3uUrl },
-                                )
-                                SettingsKeyValue(
-                                    "Library Counts",
-                                    "${activePlaylist.vodCount} Movies · ${activePlaylist.seriesCount} Series · ${activePlaylist.liveCount} Live",
-                                )
-                                SettingsKeyValue(
-                                    "Last Sync",
-                                    formatEpochMs(activePlaylist.lastSyncEpochMs),
-                                )
-                            } else {
-                                Text(
-                                    text = "No playlist configured yet.",
-                                    style = SlateTheme.typography.bodySynopsis,
-                                    color = colors.inkSecondary,
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
+                    item(key = "playlist_actions") {
+                        SettingsSectionCard(title = "Manage Playlists") {
+                            Text(
+                                text = "Add multiple Xtream Codes or M3U playlists over Wi-Fi, set priority order for merged sources, or pause inactive providers.",
+                                style = SlateTheme.typography.bodySynopsis,
+                                color = colors.inkSecondary,
+                            )
 
                             Row(
+                                modifier = Modifier.focusGroup(),
                                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 SlateActionButton(onClick = onOpenQrSetup, primary = true) { ink ->
                                     Text(
-                                        text = if (activePlaylist == null) "Connect via Wi-Fi QR" else "Add / Replace via QR",
+                                        text = if (displayedPlaylists.isEmpty()) "Connect via Wi-Fi QR" else "Add Playlist via QR",
                                         style = SlateTheme.typography.cardTitle,
                                         color = ink,
                                     )
@@ -161,13 +169,118 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    if (displayedPlaylists.isEmpty()) {
+                        item(key = "no_playlists") {
+                            SettingsSectionCard(title = "Configured Playlists") {
+                                Text(
+                                    text = "No playlist configured yet.",
+                                    style = SlateTheme.typography.bodySynopsis,
+                                    color = colors.inkSecondary,
+                                )
+                            }
+                        }
+                    } else {
+                        items(displayedPlaylists, key = { "playlist_${it.id}" }) { playlist ->
+                            PlaylistItemCard(
+                                playlist = playlist,
+                                onToggleActive = {
+                                    scope.launch {
+                                        repository.setPlaylistEnabled(playlist.id, !playlist.isActive)
+                                    }
+                                },
+                                onBumpPriorityUp = {
+                                    scope.launch {
+                                        repository.setPlaylistPriority(playlist.id, playlist.priority + 1)
+                                    }
+                                },
+                                onBumpPriorityDown = {
+                                    scope.launch {
+                                        repository.setPlaylistPriority(playlist.id, playlist.priority - 1)
+                                    }
+                                },
+                                onDelete = {
+                                    scope.launch {
+                                        repository.deletePlaylist(playlist.id)
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
 
                 SettingsSubTab.PLAYBACK -> {
-                    item(key = "audio_mode") {
-                        SettingsSectionCard(title = "Audio Decoder Mode") {
+                    item(key = "audio_language") {
+                        SettingsSectionCard(title = "Audio Language") {
                             Text(
-                                text = "FFmpeg software decode handles AC-3, E-AC-3, DTS, and TrueHD reliably on TV sticks. Enable HDMI Passthrough only if your AVR/soundbar supports raw bitstreaming.",
+                                text = "Preferred audio track language selected automatically when playback starts.",
+                                style = SlateTheme.typography.bodySynopsis,
+                                color = colors.inkSecondary,
+                            )
+                            LazyRow(
+                                modifier = Modifier.focusGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                            ) {
+                                items(AudioLanguageOptions, key = { "audio_${it.second}" }) { (code, label) ->
+                                    val isSelected = if (code.isEmpty()) {
+                                        playbackSettings.preferredAudioLanguage.isBlank() ||
+                                            playbackSettings.preferredAudioLanguage.equals("original", ignoreCase = true)
+                                    } else {
+                                        playbackSettings.preferredAudioLanguage.equals(code, ignoreCase = true)
+                                    }
+                                    SlateFilterChip(
+                                        label = label,
+                                        selected = isSelected,
+                                        onClick = {
+                                            scope.launch {
+                                                repository.updatePlaybackSettings(
+                                                    playbackSettings.copy(preferredAudioLanguage = code),
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "subtitle_language") {
+                        SettingsSectionCard(title = "Subtitle Language") {
+                            Text(
+                                text = "Default subtitle track language (Off by default unless selected).",
+                                style = SlateTheme.typography.bodySynopsis,
+                                color = colors.inkSecondary,
+                            )
+                            LazyRow(
+                                modifier = Modifier.focusGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                            ) {
+                                items(SubtitleLanguageOptions, key = { "sub_${it.second}" }) { (code, label) ->
+                                    val isSelected = if (code.isEmpty()) {
+                                        playbackSettings.preferredSubtitleLanguage.isBlank()
+                                    } else {
+                                        playbackSettings.preferredSubtitleLanguage.equals(code, ignoreCase = true)
+                                    }
+                                    SlateFilterChip(
+                                        label = label,
+                                        selected = isSelected,
+                                        onClick = {
+                                            scope.launch {
+                                                repository.updatePlaybackSettings(
+                                                    playbackSettings.copy(preferredSubtitleLanguage = code),
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "audio_mode") {
+                        SettingsSectionCard(title = "Audio Passthrough & Loudness") {
+                            Text(
+                                text = "FFmpeg software decode handles AC-3, E-AC-3, DTS, and TrueHD reliably on TV sticks. Enable Audio Passthrough only if your AVR/soundbar supports raw bitstreaming.",
                                 style = SlateTheme.typography.bodySynopsis,
                                 color = colors.inkSecondary,
                             )
@@ -187,7 +300,7 @@ fun SettingsScreen(
                                     },
                                 )
                                 SlateFilterChip(
-                                    label = "HDMI Passthrough",
+                                    label = "Audio Passthrough",
                                     selected = playbackSettings.preferAudioPassthrough,
                                     onClick = {
                                         scope.launch {
@@ -196,6 +309,44 @@ fun SettingsScreen(
                                             )
                                         }
                                     },
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(SlateSpace.s4))
+
+                            val normalizationEnabled = !playbackSettings.preferAudioPassthrough
+                            Row(
+                                modifier = Modifier.focusGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SlateFilterChip(
+                                    label = if (playbackSettings.enableLoudnessNormalization && normalizationEnabled) {
+                                        "Loudness Normalization: ON"
+                                    } else {
+                                        "Loudness Normalization: OFF"
+                                    },
+                                    selected = normalizationEnabled && playbackSettings.enableLoudnessNormalization,
+                                    enabled = normalizationEnabled,
+                                    onClick = {
+                                        scope.launch {
+                                            repository.updatePlaybackSettings(
+                                                playbackSettings.copy(
+                                                    enableLoudnessNormalization = !playbackSettings.enableLoudnessNormalization,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+
+                                Text(
+                                    text = if (playbackSettings.preferAudioPassthrough) {
+                                        "Bypassed while Audio Passthrough is ON"
+                                    } else {
+                                        "Balances quiet dialogue and loud action peaks during software decode."
+                                    },
+                                    style = SlateTheme.typography.metaTabular,
+                                    color = colors.inkSecondary,
                                 )
                             }
                         }
@@ -253,9 +404,85 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsSubTab.CATALOG -> {
+                SettingsSubTab.PROFILES_SYNC -> {
+                    item(key = "profiles_card") {
+                        SettingsSectionCard(title = "Household Profiles") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                            ) {
+                                val accentColor = Color(activeProfile?.accentHex ?: 0xFF3B82F6L)
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(accentColor)
+                                        .border(1.dp, colors.inkPrimary.copy(alpha = 0.25f), CircleShape),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s2)) {
+                                    Text(
+                                        text = "Active Profile: ${activeProfile?.name ?: "Default"}",
+                                        style = SlateTheme.typography.cardTitle,
+                                        color = colors.inkPrimary,
+                                    )
+                                    Text(
+                                        text = if (activeProfile?.isKids == true) {
+                                            "Kids Mode · Strict G/PG/TV-Y Allowlist"
+                                        } else {
+                                            "Adult Profile · Full library access"
+                                        },
+                                        style = SlateTheme.typography.metaTabular,
+                                        color = colors.inkSecondary,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(SlateSpace.s4))
+
+                            SlateActionButton(onClick = onOpenProfiles, primary = true) { ink ->
+                                Text(
+                                    text = "Open Profiles & Kids Mode",
+                                    style = SlateTheme.typography.cardTitle,
+                                    color = ink,
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "wifi_backup_card") {
+                        SettingsSectionCard(title = "Encrypted Wi-Fi Backup & Restore") {
+                            Text(
+                                text = "Open this local address on your phone to export or restore an encrypted backup of your playlists, profiles, and watch history across Google TVs.",
+                                style = SlateTheme.typography.bodySynopsis,
+                                color = colors.inkSecondary,
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .clip(SlateShapes.md)
+                                    .background(colors.rail)
+                                    .border(1.dp, colors.hairlineRail, SlateShapes.md)
+                                    .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s10),
+                            ) {
+                                Text(
+                                    text = setupUrl.ifBlank { "http://<tv-ip>:8765/setup" },
+                                    style = SlateTheme.typography.rowHeading,
+                                    color = colors.inkPrimary,
+                                )
+                            }
+
+                            SlateActionButton(onClick = onOpenQrSetup, primary = false) { ink ->
+                                Text(
+                                    text = "Show Wi-Fi Setup QR Code",
+                                    style = SlateTheme.typography.cardTitle,
+                                    color = ink,
+                                )
+                            }
+                        }
+                    }
+
                     item(key = "catalog_stats") {
-                        SettingsSectionCard(title = "TMDB Catalog & Matching") {
+                        SettingsSectionCard(title = "Catalog & Sync") {
                             SettingsKeyValue("TMDB Snapshot Titles", snapshotCatalogCount.toString())
                             SettingsKeyValue("Snapshot Updated", formatEpochMs(snapshotUpdatedAtMs))
                             SettingsKeyValue(
@@ -285,13 +512,16 @@ fun SettingsScreen(
                                 Text(
                                     text = "Last sync error: ${syncProgress.error}",
                                     style = SlateTheme.typography.metaTabular,
-                                    color = colors.stateLive,
+                                    color = colors.inkPrimary,
                                 )
                             }
 
                             Spacer(modifier = Modifier.height(6.dp))
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12)) {
+                            Row(
+                                modifier = Modifier.focusGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                            ) {
                                 SlateActionButton(
                                     onClick = {
                                         scope.launch { repository.syncAll(forceSnapshotRefresh = false) }
@@ -332,6 +562,135 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistItemCard(
+    playlist: PlaylistConfigEntity,
+    onToggleActive: () -> Unit,
+    onBumpPriorityUp: () -> Unit,
+    onBumpPriorityDown: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = SlateTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(SlateShapes.lg)
+            .background(colors.card)
+            .border(1.dp, colors.hairlineCard, SlateShapes.lg)
+            .padding(SlateSpace.s24),
+        verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = playlist.name,
+                    style = SlateTheme.typography.rowHeading,
+                    color = colors.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(SlateShapes.sm)
+                        .background(if (playlist.isActive) colors.ctaPrimaryBg else colors.cardElevated)
+                        .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                        .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                ) {
+                    Text(
+                        text = if (playlist.isActive) "ACTIVE" else "INACTIVE",
+                        style = SlateTheme.typography.techReadout.copy(fontWeight = FontWeight.Bold),
+                        color = if (playlist.isActive) colors.ctaPrimaryInk else colors.inkMuted,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(SlateShapes.sm)
+                        .background(colors.rail)
+                        .border(1.dp, colors.hairlineRail, SlateShapes.sm)
+                        .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                ) {
+                    Text(
+                        text = playlist.protocol,
+                        style = SlateTheme.typography.techReadout,
+                        color = colors.inkSecondary,
+                    )
+                }
+            }
+
+            Text(
+                text = "Priority ${playlist.priority}",
+                style = SlateTheme.typography.metaTabular,
+                color = colors.inkSecondary,
+            )
+        }
+
+        SettingsKeyValue("Endpoint", playlist.host.ifBlank { playlist.m3uUrl })
+        SettingsKeyValue(
+            "Library Counts",
+            "${playlist.vodCount} Movies · ${playlist.seriesCount} Series · ${playlist.liveCount} Live",
+        )
+        SettingsKeyValue("Last Sync", formatEpochMs(playlist.lastSyncEpochMs))
+
+        Row(
+            modifier = Modifier.focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SlateFilterChip(
+                label = if (playlist.isActive) "Active: ON" else "Active: OFF",
+                selected = playlist.isActive,
+                onClick = onToggleActive,
+            )
+
+            SlateActionButton(
+                onClick = onBumpPriorityUp,
+                primary = false,
+                contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+            ) { ink ->
+                Text(
+                    text = "▲ Priority",
+                    style = SlateTheme.typography.metaTabular,
+                    color = ink,
+                )
+            }
+
+            SlateActionButton(
+                onClick = onBumpPriorityDown,
+                primary = false,
+                contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+            ) { ink ->
+                Text(
+                    text = "▼ Priority",
+                    style = SlateTheme.typography.metaTabular,
+                    color = ink,
+                )
+            }
+
+            SlateActionButton(
+                onClick = onDelete,
+                primary = false,
+                contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+            ) { ink ->
+                Text(
+                    text = "Delete",
+                    style = SlateTheme.typography.metaTabular,
+                    color = ink,
+                )
             }
         }
     }

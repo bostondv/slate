@@ -1,6 +1,7 @@
 package com.slate.tv.player
 
 import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -82,6 +83,7 @@ data class PlayerUiState(
     val showNextEpisodePrompt: Boolean = false,
     val nextEpisodeCountdownSec: Int = 0,
     val episodeEnded: Boolean = false,
+    val liveChannelUnreachable: Boolean = false,
 )
 
 /**
@@ -96,6 +98,7 @@ class SlatePlayerManager(
     context: Context,
     initialSettings: PlaybackSettings = PlaybackSettings(),
     private val onSourceFailed: ((sourceId: String, errorCode: Int) -> Unit)? = null,
+    private val onLiveChannelDead: ((channelKey: String) -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -129,6 +132,9 @@ class SlatePlayerManager(
     private var lastKnownPositionMs: Long = 0L
     private var observedVideoSize: VideoSize = VideoSize.UNKNOWN
     private val failedSourceIndices = mutableSetOf<Int>()
+    private var liveDeadReportedForCurrentStream: Boolean = false
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -156,6 +162,7 @@ class SlatePlayerManager(
                         reconnectAttempts = 0
                         clearReconnectingStatus()
                     }
+                    syncLoudnessEnhancer(player)
                     syncPositionsFromPlayer(player)
                     _uiState.update {
                         it.copy(
@@ -163,13 +170,14 @@ class SlatePlayerManager(
                             isPlaying = player.isPlaying,
                             errorMessage = null,
                             episodeEnded = false,
+                            liveChannelUnreachable = false,
                         )
                     }
                     startPositionTicker()
                 }
                 Player.STATE_ENDED -> {
                     stopPositionTicker()
-                    val hasNext = request?.mediaType == MediaType.SERIES && request.nextEpisode != null
+                    val hasNext = request?.mediaType != MediaType.LIVE_TV && request?.nextEpisode != null
                     _uiState.update {
                         it.copy(
                             isPlaying = false,
@@ -189,12 +197,22 @@ class SlatePlayerManager(
                 reconnectAttempts = 0
                 clearReconnectingStatus()
             }
-            _uiState.update { it.copy(isPlaying = isPlaying) }
+            _uiState.update {
+                it.copy(
+                    isPlaying = isPlaying,
+                    liveChannelUnreachable = if (isPlaying) false else it.liveChannelUnreachable,
+                )
+            }
             if (isPlaying) {
                 startPositionTicker()
             } else {
                 syncPositionsFromPlayer(player)
             }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            val player = exoPlayer ?: return
+            syncLoudnessEnhancer(player, audioSessionId)
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -214,13 +232,19 @@ class SlatePlayerManager(
     }
 
     /**
-     * Updates playback settings (passthrough mode, zap debounce, preferred audio language).
-     * Rebuilds the underlying [ExoPlayer] if audio passthrough mode changes.
+     * Updates playback settings (passthrough mode, zap debounce, preferred audio/subtitle languages,
+     * and loudness normalization). Rebuilds the underlying [ExoPlayer] if audio passthrough mode changes.
      */
     fun updateSettings(newSettings: PlaybackSettings) {
         runOnMain {
             val passthroughChanged = newSettings.preferAudioPassthrough != currentPassthroughMode
-            val languageChanged = !newSettings.preferredLanguage.equals(settings.preferredLanguage, ignoreCase = true)
+            val audioLanguageChanged =
+                !newSettings.preferredAudioLanguage.equals(settings.preferredAudioLanguage, ignoreCase = true) ||
+                    !newSettings.preferredLanguage.equals(settings.preferredLanguage, ignoreCase = true)
+            val subtitleLanguageChanged =
+                !newSettings.preferredSubtitleLanguage.equals(settings.preferredSubtitleLanguage, ignoreCase = true)
+            val loudnessChanged =
+                newSettings.enableLoudnessNormalization != settings.enableLoudnessNormalization
             settings = newSettings
 
             val existing = exoPlayer
@@ -238,8 +262,26 @@ class SlatePlayerManager(
                         )
                         play(updatedRequest)
                     }
-                } else if (languageChanged) {
-                    applyPreferredAudioLanguage(existing, newSettings.preferredLanguage)
+                } else {
+                    if (audioLanguageChanged || subtitleLanguageChanged) {
+                        applyTrackLanguagePreferences(existing, newSettings)
+                        if (subtitleLanguageChanged) {
+                            val subEnabled = newSettings.preferredSubtitleLanguage.isNotBlank()
+                            _uiState.update { state ->
+                                state.copy(
+                                    subtitlesEnabled = subEnabled,
+                                    subtitleTracks = if (subEnabled) {
+                                        state.subtitleTracks
+                                    } else {
+                                        state.subtitleTracks.map { it.copy(isSelected = false) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (loudnessChanged) {
+                        syncLoudnessEnhancer(existing)
+                    }
                 }
             }
         }
@@ -269,6 +311,7 @@ class SlatePlayerManager(
             currentRequest = request
             reconnectAttempts = 0
             failedSourceIndices.clear()
+            liveDeadReportedForCurrentStream = false
             observedVideoSize = VideoSize.UNKNOWN
 
             if (request.sources.isEmpty()) {
@@ -408,6 +451,7 @@ class SlatePlayerManager(
             player.stop()
             player.clearMediaItems()
 
+            liveDeadReportedForCurrentStream = false
             _uiState.update {
                 it.copy(
                     isBuffering = true,
@@ -416,6 +460,7 @@ class SlatePlayerManager(
                     activeSourceLabel = targetSource.label,
                     videoQualityLabel = "",
                     errorMessage = null,
+                    liveChannelUnreachable = false,
                 )
             }
             showTransientStatus("Switched to ${targetSource.label}")
@@ -438,11 +483,13 @@ class SlatePlayerManager(
             player.clearMediaItems()
 
             val resumePos = if (request.mediaType == MediaType.LIVE_TV) 0L else lastKnownPositionMs
+            liveDeadReportedForCurrentStream = false
             _uiState.update {
                 it.copy(
                     isBuffering = true,
                     errorMessage = null,
                     statusMessage = null,
+                    liveChannelUnreachable = false,
                 )
             }
             prepareSource(source, resumePos)
@@ -523,9 +570,11 @@ class SlatePlayerManager(
             stopPositionTicker()
 
             teardownPlayerSync()
+            releaseLoudnessEnhancer()
             currentRequest = null
             reconnectAttempts = 0
             failedSourceIndices.clear()
+            liveDeadReportedForCurrentStream = false
             _uiState.value = PlayerUiState()
         }
     }
@@ -574,14 +623,16 @@ class SlatePlayerManager(
             .setHandleAudioBecomingNoisy(true)
             .build()
             .also { created ->
-                applyPreferredAudioLanguage(created, settings.preferredLanguage)
+                applyTrackLanguagePreferences(created, settings)
                 created.addListener(playerListener)
                 exoPlayer = created
                 _playerFlow.value = created
+                syncLoudnessEnhancer(created)
             }
     }
 
     private fun teardownPlayerSync() {
+        releaseLoudnessEnhancer()
         val player = exoPlayer ?: return
         player.removeListener(playerListener)
         player.stop()
@@ -611,7 +662,9 @@ class SlatePlayerManager(
         val player = exoPlayer ?: return
 
         if (request.mediaType == MediaType.LIVE_TV) {
-            if (isTransientLiveError(error) && reconnectAttempts < RECONNECT_BACKOFF_MS.size) {
+            val httpStatus = extractHttpStatusCode(error.cause)
+            val isPermanentHttp = httpStatus != null && httpStatus in PERMANENT_DEAD_HTTP_CODES
+            if (!isPermanentHttp && isTransientLiveError(error) && reconnectAttempts < RECONNECT_BACKOFF_MS.size) {
                 val attempt = reconnectAttempts + 1
                 reconnectAttempts = attempt
                 val delayMs = RECONNECT_BACKOFF_MS[attempt - 1]
@@ -645,12 +698,21 @@ class SlatePlayerManager(
                     }
                 }
             } else {
+                val exhaustedReconnects = reconnectAttempts >= RECONNECT_BACKOFF_MS.size
+                val isDeadChannel = isPermanentHttp || exhaustedReconnects
+                if (isDeadChannel && !liveDeadReportedForCurrentStream) {
+                    liveDeadReportedForCurrentStream = true
+                    request.liveChannel?.channelKey
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { channelKey -> onLiveChannelDead?.invoke(channelKey) }
+                }
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
                         isBuffering = false,
                         statusMessage = null,
                         errorMessage = formatPlaybackError(error),
+                        liveChannelUnreachable = isDeadChannel,
                     )
                 }
             }
@@ -731,7 +793,7 @@ class SlatePlayerManager(
             PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
             PlaybackException.ERROR_CODE_TIMEOUT -> true
             PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
-                val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: 0
+                val code = extractHttpStatusCode(error.cause) ?: 0
                 code in 500..599 || code == 429 || code == 408
             }
             else -> hasTransientCause(error.cause)
@@ -746,7 +808,7 @@ class SlatePlayerManager(
                 return true
             }
             if (cursor is HttpDataSource.InvalidResponseCodeException) {
-                return cursor.responseCode in 500..599 || cursor.responseCode == 429
+                return cursor.responseCode in 500..599 || cursor.responseCode == 429 || cursor.responseCode == 408
             }
             if (cursor is IOException && cursor !is HttpDataSource.InvalidResponseCodeException) {
                 return true
@@ -757,15 +819,27 @@ class SlatePlayerManager(
         return false
     }
 
+    private fun extractHttpStatusCode(throwable: Throwable?): Int? {
+        var cursor = throwable
+        var depth = 0
+        while (cursor != null && depth < 6) {
+            if (cursor is HttpDataSource.InvalidResponseCodeException) {
+                return cursor.responseCode
+            }
+            cursor = cursor.cause
+            depth++
+        }
+        return null
+    }
+
     private fun extractErrorCode(error: PlaybackException): Int {
-        val httpCause = error.cause as? HttpDataSource.InvalidResponseCodeException
-        return httpCause?.responseCode ?: error.errorCode
+        return extractHttpStatusCode(error.cause) ?: error.errorCode
     }
 
     private fun formatPlaybackError(error: PlaybackException): String {
-        val httpCause = error.cause as? HttpDataSource.InvalidResponseCodeException
-        return if (httpCause != null) {
-            "Stream unavailable (HTTP ${httpCause.responseCode})."
+        val httpCode = extractHttpStatusCode(error.cause)
+        return if (httpCode != null) {
+            "Stream unavailable (HTTP $httpCode)."
         } else {
             when (error.errorCode) {
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
@@ -822,7 +896,7 @@ class SlatePlayerManager(
         positionMs: Long,
         durationMs: Long,
     ): Pair<Boolean, Int> {
-        if (request.mediaType != MediaType.SERIES || request.nextEpisode == null) {
+        if (request.mediaType == MediaType.LIVE_TV || request.nextEpisode == null) {
             return false to 0
         }
         if (durationMs <= MIN_EPISODE_DURATION_FOR_NEXT_MS) {
@@ -830,7 +904,7 @@ class SlatePlayerManager(
         }
         val remainingMs = durationMs - positionMs
         return if (remainingMs in 1L..NEXT_EPISODE_WINDOW_MS) {
-            val sec = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 35)
+            val sec = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 15)
             true to sec
         } else {
             false to 0
@@ -1033,11 +1107,73 @@ class SlatePlayerManager(
         }
     }
 
-    private fun applyPreferredAudioLanguage(player: ExoPlayer, preferredLanguage: String) {
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setPreferredAudioLanguages(*preferredLanguageCodes(preferredLanguage))
-            .build()
+    private fun applyTrackLanguagePreferences(player: ExoPlayer, currentSettings: PlaybackSettings) {
+        val audioLang = currentSettings.preferredAudioLanguage.trim()
+        val subtitleLang = currentSettings.preferredSubtitleLanguage.trim()
+        val builder = player.trackSelectionParameters.buildUpon()
+
+        if (audioLang.isNotEmpty()) {
+            builder.setPreferredAudioLanguage(audioLang)
+        } else if (currentSettings.preferredLanguage.isNotBlank()) {
+            builder.setPreferredAudioLanguages(*preferredLanguageCodes(currentSettings.preferredLanguage))
+        } else {
+            builder.setPreferredAudioLanguage(null)
+        }
+
+        if (subtitleLang.isEmpty()) {
+            builder
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .setPreferredTextLanguage(null)
+        } else {
+            builder
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setPreferredTextLanguage(subtitleLang)
+        }
+
+        player.trackSelectionParameters = builder.build()
+    }
+
+    private fun syncLoudnessEnhancer(
+        player: ExoPlayer,
+        sessionIdOverride: Int = player.audioSessionId,
+    ) {
+        // Bypass LoudnessEnhancer automatically whenever HDMI audio passthrough is enabled.
+        if (!settings.enableLoudnessNormalization || settings.preferAudioPassthrough) {
+            releaseLoudnessEnhancer()
+            return
+        }
+        if (sessionIdOverride == C.AUDIO_SESSION_ID_UNSET || sessionIdOverride <= 0) {
+            return
+        }
+        if (loudnessEnhancer != null && loudnessSessionId == sessionIdOverride) {
+            runCatching {
+                loudnessEnhancer?.setTargetGain(LOUDNESS_TARGET_GAIN_MB)
+                loudnessEnhancer?.enabled = true
+            }
+            return
+        }
+        releaseLoudnessEnhancer()
+        runCatching {
+            LoudnessEnhancer(sessionIdOverride).apply {
+                setTargetGain(LOUDNESS_TARGET_GAIN_MB)
+                enabled = true
+            }
+        }.onSuccess { enhancer ->
+            loudnessEnhancer = enhancer
+            loudnessSessionId = sessionIdOverride
+        }.onFailure {
+            loudnessEnhancer = null
+            loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
+        }
+    }
+
+    private fun releaseLoudnessEnhancer() {
+        val enhancer = loudnessEnhancer ?: return
+        loudnessEnhancer = null
+        loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
+        runCatching { enhancer.enabled = false }
+        runCatching { enhancer.release() }
     }
 
     private fun preferredLanguageCodes(code: String): Array<String> {
@@ -1096,9 +1232,11 @@ class SlatePlayerManager(
 
         private const val POSITION_TICK_MS = 500L
         private const val STATUS_BANNER_DURATION_MS = 3_500L
-        private const val NEXT_EPISODE_WINDOW_MS = 35_000L
+        private const val NEXT_EPISODE_WINDOW_MS = 15_000L
         private const val MIN_EPISODE_DURATION_FOR_NEXT_MS = 60_000L
+        private const val LOUDNESS_TARGET_GAIN_MB = 450
 
+        private val PERMANENT_DEAD_HTTP_CODES = setOf(401, 403, 404, 410)
         private val RECONNECT_BACKOFF_MS = longArrayOf(500L, 1_500L, 3_000L)
     }
 }

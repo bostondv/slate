@@ -30,6 +30,7 @@ import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.LiveCuration
 import com.slate.tv.domain.LiveSubTab
+import com.slate.tv.domain.MatchedVodResult
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
@@ -102,6 +103,431 @@ internal class CatalogSyncer(
             prefs.edit().putLong(KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis()).apply()
         }
         return tmdbCatalogDao.getCount()
+    }
+
+    internal data class MultiPlaylistSyncResult(
+        val totalVodCount: Int,
+        val matchedVodCount: Int,
+        val totalLiveCount: Int,
+    )
+
+    internal suspend fun syncAllActivePlaylists(
+        playlists: List<PlaylistConfigEntity>,
+        defaultPreferredLanguage: String,
+        snapshotCount: Int,
+        nowMs: Long,
+    ): MultiPlaylistSyncResult {
+        val movieMatcher = CatalogMatcher(tmdbCatalogDao.getByMediaType("MOVIE"))
+        val seriesMatcher = CatalogMatcher(tmdbCatalogDao.getByMediaType("SERIES"))
+
+        val mergedMovies = LinkedHashMap<String, VodItemEntity>()
+        val mergedMovieSources = ArrayList<VodSourceEntity>()
+        val movieRankOffsets = HashMap<String, Int>()
+
+        val mergedSeries = LinkedHashMap<String, VodItemEntity>()
+        val mergedSeriesSources = ArrayList<VodSourceEntity>()
+        val seriesRankOffsets = HashMap<String, Int>()
+
+        val allVodCategories = ArrayList<VodCategoryEntity>()
+        val syncedStats = ArrayList<Triple<Long, Triple<Int, Int, Int>, Long>>()
+
+        var totalLiveCount = 0
+        var lastError: Exception? = null
+        var succeededCount = 0
+
+        for ((idx, playlist) in playlists.withIndex()) {
+            val prefLang = playlist.preferredLanguage.ifBlank { defaultPreferredLanguage }
+            val prefix = if (playlists.size > 1) "[${idx + 1}/${playlists.size} ${playlist.name}] " else ""
+            try {
+                val liveCount: Int
+                val movieCats: List<VodCategoryEntity>
+                val matchedMovies: MatchedVodResult
+                val seriesCats: List<VodCategoryEntity>
+                val matchedSeries: MatchedVodResult
+
+                if (playlist.protocol == "M3U") {
+                    _syncProgress.value = _syncProgress.value.copy(
+                        stage = "M3U Playlist",
+                        detail = "${prefix}Streaming M3U playlist...",
+                        snapshotCount = snapshotCount,
+                    )
+                    val m3u = fetchAndMatchM3u(playlist, prefLang, movieMatcher, seriesMatcher, nowMs)
+                    liveCount = m3u.liveCount
+                    movieCats = m3u.movieCategories
+                    matchedMovies = m3u.movies
+                    seriesCats = m3u.seriesCategories
+                    matchedSeries = m3u.series
+                } else {
+                    _syncProgress.value = _syncProgress.value.copy(
+                        stage = "Live TV",
+                        detail = "${prefix}Syncing live channels...",
+                        snapshotCount = snapshotCount,
+                    )
+                    liveCount = syncXtreamLive(playlist, snapshotCount)
+
+                    _syncProgress.value = _syncProgress.value.copy(
+                        stage = "Movies",
+                        detail = "${prefix}Matching movies with TMDB catalog...",
+                        snapshotCount = snapshotCount,
+                        liveCount = totalLiveCount + liveCount,
+                    )
+                    val mov = fetchAndMatchXtreamMovies(playlist, prefLang, movieMatcher, nowMs)
+                    movieCats = mov.first
+                    matchedMovies = mov.second
+
+                    _syncProgress.value = _syncProgress.value.copy(
+                        stage = "Series",
+                        detail = "${prefix}Matching series with TMDB catalog...",
+                        snapshotCount = snapshotCount,
+                        liveCount = totalLiveCount + liveCount,
+                        totalVodCount = mergedMovies.size + matchedMovies.items.size,
+                    )
+                    val ser = fetchAndMatchXtreamSeries(playlist, prefLang, seriesMatcher, nowMs)
+                    seriesCats = ser.first
+                    matchedSeries = ser.second
+                }
+
+                totalLiveCount += liveCount
+                allVodCategories.addAll(movieCats)
+                allVodCategories.addAll(seriesCats)
+
+                mergeMatchedVod(
+                    playlistId = playlist.id,
+                    matched = matchedMovies,
+                    mergedItems = mergedMovies,
+                    mergedSources = mergedMovieSources,
+                    rankOffsets = movieRankOffsets,
+                )
+                mergeMatchedVod(
+                    playlistId = playlist.id,
+                    matched = matchedSeries,
+                    mergedItems = mergedSeries,
+                    mergedSources = mergedSeriesSources,
+                    rankOffsets = seriesRankOffsets,
+                )
+
+                syncedStats.add(
+                    Triple(
+                        playlist.id,
+                        Triple(matchedMovies.items.size, matchedSeries.items.size, liveCount),
+                        System.currentTimeMillis(),
+                    ),
+                )
+                succeededCount++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "Playlist sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+                if (playlists.size == 1) throw e
+            }
+        }
+
+        if (succeededCount == 0 && lastError != null) {
+            throw lastError
+        }
+
+        val combinedItems = ArrayList<VodItemEntity>(mergedMovies.size + mergedSeries.size).apply {
+            addAll(mergedMovies.values)
+            addAll(mergedSeries.values)
+        }
+        val combinedSources = ArrayList<VodSourceEntity>(mergedMovieSources.size + mergedSeriesSources.size).apply {
+            addAll(mergedMovieSources)
+            addAll(mergedSeriesSources)
+        }
+        vodDao.replaceAllVodData(allVodCategories, combinedItems, combinedSources)
+
+        for ((plId, counts, finishedMs) in syncedStats) {
+            playlistDao.updateSyncStats(
+                playlistId = plId,
+                lastSyncEpochMs = finishedMs,
+                vodCount = counts.first,
+                seriesCount = counts.second,
+                liveCount = counts.third,
+            )
+        }
+
+        val matchedCount = vodDao.countAllActiveMatchedVod()
+        val totalVod = vodDao.countAllActiveTotalVod()
+        return MultiPlaylistSyncResult(
+            totalVodCount = totalVod,
+            matchedVodCount = matchedCount,
+            totalLiveCount = totalLiveCount,
+        )
+    }
+
+    private fun mergeMatchedVod(
+        playlistId: Long,
+        matched: MatchedVodResult,
+        mergedItems: MutableMap<String, VodItemEntity>,
+        mergedSources: MutableList<VodSourceEntity>,
+        rankOffsets: MutableMap<String, Int>,
+    ) {
+        val remappedKeys = HashMap<String, String>()
+        for (item in matched.items) {
+            val existing = mergedItems[item.itemKey]
+            if (existing == null) {
+                mergedItems[item.itemKey] = item
+                rankOffsets[item.itemKey] = item.sourceCount
+            } else if (existing.tmdbId == null && existing.playlistId != playlistId) {
+                // Keep unmatched items from different playlists distinct so stream IDs don't collide
+                val scopedKey = "${item.mediaType}:raw:$playlistId:${item.bestSourceId.substringAfterLast(':')}"
+                remappedKeys[item.itemKey] = scopedKey
+                mergedItems[scopedKey] = item.copy(itemKey = scopedKey)
+                rankOffsets[scopedKey] = item.sourceCount
+            } else {
+                // Higher-priority playlist (already in mergedItems) retains primary ownership
+                mergedItems[item.itemKey] = existing.copy(
+                    sourceCount = existing.sourceCount + item.sourceCount,
+                    allSourcesAreCam = existing.allSourcesAreCam && item.allSourcesAreCam,
+                    addedEpochSec = maxOf(existing.addedEpochSec, item.addedEpochSec),
+                )
+            }
+        }
+
+        for (source in matched.sources) {
+            val finalKey = remappedKeys[source.itemKey] ?: source.itemKey
+            val ownerId = mergedItems[finalKey]?.playlistId
+            val offset = if (ownerId != null && ownerId != playlistId) {
+                rankOffsets[finalKey] ?: 0
+            } else {
+                0
+            }
+            mergedSources.add(
+                source.copy(
+                    itemKey = finalKey,
+                    sourceRank = source.sourceRank + offset,
+                ),
+            )
+        }
+
+        for (item in matched.items) {
+            val finalKey = remappedKeys[item.itemKey] ?: item.itemKey
+            if (mergedItems[finalKey]?.playlistId != playlistId) {
+                rankOffsets[finalKey] = (rankOffsets[finalKey] ?: 0) + item.sourceCount
+            }
+        }
+    }
+
+    private data class MatchedM3uBundle(
+        val liveCount: Int,
+        val movieCategories: List<VodCategoryEntity>,
+        val movies: MatchedVodResult,
+        val seriesCategories: List<VodCategoryEntity>,
+        val series: MatchedVodResult,
+    )
+
+    private suspend fun fetchAndMatchXtreamMovies(
+        playlist: PlaylistConfigEntity,
+        preferredLanguage: String,
+        matcher: CatalogMatcher,
+        nowMs: Long,
+    ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
+        val categories = xtreamClient.getVodCategories(playlist.host, playlist.username, playlist.password)
+        val categoryNameById = categories.associate { it.categoryId to it.categoryName }
+        val categoryEntities = categories.mapIndexed { index, c ->
+            VodCategoryEntity(
+                playlistId = playlist.id,
+                mediaType = "MOVIE",
+                categoryId = c.categoryId,
+                name = c.categoryName,
+                sortOrder = index,
+            )
+        }
+
+        val rawMovies = ArrayList<RawProviderVodEntry>()
+        xtreamClient.streamVodStreams(
+            host = playlist.host,
+            username = playlist.username,
+            password = playlist.password,
+            batchSize = BATCH_SIZE,
+        ) { batch ->
+            batch.forEach { s ->
+                rawMovies.add(
+                    RawProviderVodEntry(
+                        streamId = s.streamId,
+                        mediaType = "MOVIE",
+                        rawTitle = s.name,
+                        containerExtension = s.containerExtension,
+                        streamUrl = s.streamUrl,
+                        streamIcon = s.streamIcon,
+                        categoryId = s.categoryId,
+                        categoryName = categoryNameById[s.categoryId] ?: "Movies",
+                        providerTmdbId = s.tmdbId,
+                        addedEpochSec = s.addedEpochSec,
+                        providerRating = s.rating,
+                        providerYear = s.year,
+                    ),
+                )
+            }
+        }
+
+        val matched = matcher.matchAndCollapse(
+            playlistId = playlist.id,
+            entries = rawMovies,
+            preferredLanguage = preferredLanguage,
+            nowEpochMs = nowMs,
+        )
+        rawMovies.clear()
+        return categoryEntities to matched
+    }
+
+    private suspend fun fetchAndMatchXtreamSeries(
+        playlist: PlaylistConfigEntity,
+        preferredLanguage: String,
+        matcher: CatalogMatcher,
+        nowMs: Long,
+    ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
+        val categories = xtreamClient.getSeriesCategories(playlist.host, playlist.username, playlist.password)
+        val categoryNameById = categories.associate { it.categoryId to it.categoryName }
+        val categoryEntities = categories.mapIndexed { index, c ->
+            VodCategoryEntity(
+                playlistId = playlist.id,
+                mediaType = "SERIES",
+                categoryId = c.categoryId,
+                name = c.categoryName,
+                sortOrder = index,
+            )
+        }
+
+        val rawSeries = ArrayList<RawProviderVodEntry>()
+        xtreamClient.streamSeries(
+            host = playlist.host,
+            username = playlist.username,
+            password = playlist.password,
+            batchSize = BATCH_SIZE,
+        ) { batch ->
+            batch.forEach { s ->
+                rawSeries.add(
+                    RawProviderVodEntry(
+                        streamId = s.seriesId,
+                        mediaType = "SERIES",
+                        rawTitle = s.name,
+                        containerExtension = "",
+                        streamUrl = "xtream://series/${s.seriesId}",
+                        streamIcon = s.coverUrl,
+                        categoryId = s.categoryId,
+                        categoryName = categoryNameById[s.categoryId] ?: "Series",
+                        providerTmdbId = s.tmdbId,
+                        addedEpochSec = s.lastModifiedEpochSec,
+                        providerRating = s.rating,
+                        providerYear = s.releaseYear,
+                    ),
+                )
+            }
+        }
+
+        val matched = matcher.matchAndCollapse(
+            playlistId = playlist.id,
+            entries = rawSeries,
+            preferredLanguage = preferredLanguage,
+            nowEpochMs = nowMs,
+        )
+        rawSeries.clear()
+        return categoryEntities to matched
+    }
+
+    private suspend fun fetchAndMatchM3u(
+        playlist: PlaylistConfigEntity,
+        preferredLanguage: String,
+        movieMatcher: CatalogMatcher,
+        seriesMatcher: CatalogMatcher,
+        nowMs: Long,
+    ): MatchedM3uBundle {
+        val existingLive = liveDao.getRawChannels(playlist.id).associateBy { it.channelKey }
+        val liveCatNames = LinkedHashSet<String>()
+        val movieCatNames = LinkedHashSet<String>()
+        val seriesCatNames = LinkedHashSet<String>()
+
+        val liveChannels = ArrayList<LiveChannelEntity>()
+        val rawMovies = ArrayList<RawProviderVodEntry>()
+        val rawSeries = ArrayList<RawProviderVodEntry>()
+        var chNum = 1
+
+        xtreamClient.streamM3u(playlist.m3uUrl, batchSize = BATCH_SIZE) { batch: List<M3uEntry> ->
+            for (entry in batch) {
+                when (entry.mediaKind) {
+                    "MOVIE" -> {
+                        movieCatNames.add(entry.groupTitle)
+                        rawMovies.add(
+                            RawProviderVodEntry(
+                                streamId = entry.streamId,
+                                mediaType = "MOVIE",
+                                rawTitle = entry.title,
+                                containerExtension = entry.streamUrl.substringAfterLast('.', "mp4"),
+                                streamUrl = entry.streamUrl,
+                                streamIcon = entry.logoUrl,
+                                categoryId = entry.groupTitle,
+                                categoryName = entry.groupTitle,
+                            ),
+                        )
+                    }
+                    "SERIES" -> {
+                        seriesCatNames.add(entry.groupTitle)
+                        rawSeries.add(
+                            RawProviderVodEntry(
+                                streamId = entry.streamId,
+                                mediaType = "SERIES",
+                                rawTitle = entry.title,
+                                containerExtension = entry.streamUrl.substringAfterLast('.', "mp4"),
+                                streamUrl = entry.streamUrl,
+                                streamIcon = entry.logoUrl,
+                                categoryId = entry.groupTitle,
+                                categoryName = entry.groupTitle,
+                            ),
+                        )
+                    }
+                    else -> {
+                        liveCatNames.add(entry.groupTitle)
+                        val key = "${playlist.id}:live:${entry.streamId}"
+                        val prev = existingLive[key]
+                        liveChannels.add(
+                            LiveChannelEntity(
+                                channelKey = key,
+                                playlistId = playlist.id,
+                                streamId = entry.streamId,
+                                channelNum = chNum++,
+                                name = entry.title,
+                                categoryId = entry.groupTitle,
+                                categoryName = entry.groupTitle,
+                                logoUrl = entry.logoUrl,
+                                epgChannelId = entry.tvgId,
+                                streamUrl = entry.streamUrl,
+                                observedQuality = prev?.observedQuality.orEmpty(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+        val liveCats = liveCatNames.mapIndexed { idx, name ->
+            LiveCategoryEntity(playlist.id, name, name, idx)
+        }
+        liveDao.replaceLiveData(playlist.id, liveCats, liveChannels)
+
+        val matchedMovies = movieMatcher.matchAndCollapse(playlist.id, rawMovies, preferredLanguage, nowMs)
+        val movieCats = movieCatNames.mapIndexed { idx, name ->
+            VodCategoryEntity(playlist.id, "MOVIE", name, name, idx)
+        }
+        val matchedSeries = seriesMatcher.matchAndCollapse(playlist.id, rawSeries, preferredLanguage, nowMs)
+        val seriesCats = seriesCatNames.mapIndexed { idx, name ->
+            VodCategoryEntity(playlist.id, "SERIES", name, name, idx)
+        }
+        return MatchedM3uBundle(liveChannels.size, movieCats, matchedMovies, seriesCats, matchedSeries)
+    }
+
+    internal suspend fun syncAllXmltvEpg(playlists: List<PlaylistConfigEntity>, nowMs: Long) {
+        val movieCatalog = tmdbCatalogDao.getByMediaType("MOVIE")
+        val movieMatcher = CatalogMatcher(movieCatalog)
+        val previousMaxId = epgDao.getMaxId()
+        var totalInserted = 0
+        for (playlist in playlists) {
+            totalInserted += syncXmltvEpgInternal(playlist, nowMs, movieMatcher, deletePrevious = false)
+        }
+        if (totalInserted > 0) {
+            epgDao.deleteUpToId(previousMaxId)
+        }
     }
 
     internal suspend fun syncXtreamLive(
@@ -415,6 +841,17 @@ internal class CatalogSyncer(
     }
 
     internal suspend fun syncXmltvEpg(playlist: PlaylistConfigEntity, nowMs: Long) {
+        val movieCatalog = tmdbCatalogDao.getByMediaType("MOVIE")
+        val movieMatcher = CatalogMatcher(movieCatalog)
+        syncXmltvEpgInternal(playlist, nowMs, movieMatcher, deletePrevious = true)
+    }
+
+    private suspend fun syncXmltvEpgInternal(
+        playlist: PlaylistConfigEntity,
+        nowMs: Long,
+        movieMatcher: CatalogMatcher,
+        deletePrevious: Boolean,
+    ): Int {
         val xmltvUrl = playlist.xmltvUrl.ifBlank {
             if (playlist.protocol == "XTREAM" && playlist.host.isNotBlank()) {
                 XtreamClient.buildXmltvUrl(playlist.host, playlist.username, playlist.password)
@@ -422,18 +859,14 @@ internal class CatalogSyncer(
                 ""
             }
         }
-        if (xmltvUrl.isBlank()) return
+        if (xmltvUrl.isBlank()) return 0
 
         val activeIds = liveDao.getActiveEpgChannelIds(playlist.id).toSet()
-        if (activeIds.isEmpty()) return
+        if (activeIds.isEmpty()) return 0
         val catchUpIds = liveDao.getCatchUpEpgChannelIds(playlist.id).toSet()
 
-        // Lightweight title -> (tmdbId, backdropUrl) map for EPG movie matching
-        val movieCatalog = tmdbCatalogDao.getByMediaType("MOVIE")
-        val movieMatcher = CatalogMatcher(movieCatalog)
-
         try {
-            val previousMaxId = epgDao.getMaxId()
+            val previousMaxId = if (deletePrevious) epgDao.getMaxId() else 0L
             var inserted = 0
             xmltvParser.fetchAndParse(
                 xmltvUrl = xmltvUrl,
@@ -458,16 +891,18 @@ internal class CatalogSyncer(
                 inserted += batch.size
             }
             // Only drop the old guide once the new one has fully arrived
-            if (inserted > 0) epgDao.deleteUpToId(previousMaxId)
+            if (deletePrevious && inserted > 0) epgDao.deleteUpToId(previousMaxId)
+            return inserted
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // Non-fatal: Live TV remains usable with the previous (or no) EPG
             Log.w(TAG, "EPG refresh failed: ${e.javaClass.simpleName}")
+            return 0
         }
     }
 
-    internal suspend fun rebuildSearchIndex(playlistId: Long) {
+    internal suspend fun rebuildSearchIndex(playlistId: Long? = null) {
         database.withTransaction {
             searchDao.clearAll()
         }
@@ -483,7 +918,11 @@ internal class CatalogSyncer(
             }
         }
 
-        val movies = vodDao.getItemsByMediaType(playlistId, "MOVIE")
+        val movies = if (playlistId != null) {
+            vodDao.getItemsByMediaType(playlistId, "MOVIE")
+        } else {
+            vodDao.getAllActiveItemsByMediaType("MOVIE")
+        }
         for (m in movies) {
             val sub = listOfNotNull(
                 m.releaseYear.takeIf { it > 0 }?.toString(),
@@ -494,7 +933,11 @@ internal class CatalogSyncer(
             if (buffer.size >= BATCH_SIZE) flush()
         }
 
-        val series = vodDao.getItemsByMediaType(playlistId, "SERIES")
+        val series = if (playlistId != null) {
+            vodDao.getItemsByMediaType(playlistId, "SERIES")
+        } else {
+            vodDao.getAllActiveItemsByMediaType("SERIES")
+        }
         for (s in series) {
             val sub = listOfNotNull(
                 s.releaseYear.takeIf { it > 0 }?.toString(),
@@ -505,7 +948,11 @@ internal class CatalogSyncer(
             if (buffer.size >= BATCH_SIZE) flush()
         }
 
-        val channels = liveDao.getRawChannels(playlistId).filterNot { it.isDead }
+        val channels = (if (playlistId != null) {
+            liveDao.getRawChannels(playlistId)
+        } else {
+            liveDao.getAllActiveRawChannels()
+        }).filterNot { it.isDead }
         for (c in channels) {
             val sub = listOf("Live TV", c.categoryName).filter { it.isNotBlank() }.joinToString(" · ")
             buffer.add(SearchIndexFts(c.channelKey, "LIVE_TV", c.name, sub))

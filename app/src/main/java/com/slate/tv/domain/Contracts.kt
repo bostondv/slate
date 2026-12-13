@@ -11,8 +11,11 @@ import kotlinx.coroutines.flow.StateFlow
 interface SlateRepositoryContract {
     val syncProgress: StateFlow<SyncProgress>
     val activePlaylist: StateFlow<PlaylistConfigEntity?>
+    val allPlaylists: StateFlow<List<PlaylistConfigEntity>>
     val playbackSettings: StateFlow<PlaybackSettings>
     val activeProfileId: StateFlow<Long>
+    val activeProfile: StateFlow<ProfileModel?>
+    val allProfiles: StateFlow<List<ProfileModel>>
 
     suspend fun bootstrapInitialState()
     suspend fun saveXtreamPlaylist(
@@ -83,7 +86,25 @@ interface SlateRepositoryContract {
     )
     suspend fun recordLiveWatch(channelKey: String, observedQuality: String = "")
     suspend fun markSourceFailed(sourceId: String, errorCode: Int)
+    suspend fun markLiveChannelDead(channelKey: String, isDead: Boolean) {}
     suspend fun updatePlaybackSettings(settings: PlaybackSettings)
     suspend fun getSnapshotStats(): Pair<Int, Long> // (catalogCount, lastUpdatedEpochMs)
     suspend fun getSavedCount(mediaType: MediaType): Int
+
+    // Phase 3: Multi-Playlist Management
+    suspend fun setPlaylistEnabled(playlistId: Long, enabled: Boolean) {}
+    suspend fun setPlaylistPriority(playlistId: Long, priority: Int) {}
+    suspend fun deletePlaylist(playlistId: Long) {}
+
+    // Phase 3: Profiles & Kids Mode
+    suspend fun switchProfile(profileId: Long, pin: String? = null): Boolean = false
+    suspend fun verifyProfilePin(profileId: Long, pin: String): Boolean = true
+    suspend fun createProfile(name: String, isKids: Boolean, pin: String? = null, accentHex: Long = 0xFF3B82F6L): ProfileModel? = null
+    suspend fun deleteProfile(profileId: Long): Boolean = false
+    suspend fun setProfilePin(profileId: Long, pin: String?) {}
+    suspend fun setKidsChannelApproved(profileId: Long, channelKey: String, approved: Boolean) {}
+
+    // Phase 3: User-Owned Sync / Backup
+    suspend fun exportEncryptedBackup(passphrase: String): String = ""
+    suspend fun importEncryptedBackup(payload: String, passphrase: String): Boolean = false
 }

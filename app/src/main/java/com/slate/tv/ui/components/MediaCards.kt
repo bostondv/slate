@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,12 +128,15 @@ fun PosterCard2x3(
             .aspectRatio(2f / 3f),
     ) {
         if (card.posterUrl.isNotBlank() && !imageFailed) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val posterRequest = remember(card.posterUrl) {
+                ImageRequest.Builder(context)
                     .data(card.posterUrl)
                     .size(342, 513)
                     .crossfade(false)
-                    .build(),
+                    .build()
+            }
+            AsyncImage(
+                model = posterRequest,
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 onError = { imageFailed = true },
@@ -213,6 +217,28 @@ fun PosterCard2x3(
             }
         }
 
+        // Phase 2: crisp compact NEW EP pill at bottom-left
+        if (card.hasNewEpisode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(
+                        start = SlateSpace.s6,
+                        bottom = if (card.progressFraction > 0f) SlateSpace.s8 else SlateSpace.s6,
+                    )
+                    .clip(SlateShapes.sm)
+                    .background(colors.ctaPrimaryBg)
+                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+            ) {
+                Text(
+                    text = "NEW EP",
+                    style = SlateTheme.typography.techReadout.copy(fontWeight = FontWeight.Bold),
+                    color = colors.ctaPrimaryInk,
+                    maxLines = 1,
+                )
+            }
+        }
+
         if (card.progressFraction > 0f) {
             Box(
                 modifier = Modifier
@@ -255,122 +281,173 @@ fun LiveTvCard16x9(
             .width(256.dp)
             .aspectRatio(16f / 9f),
     ) {
-        // Optional 32% opacity dark-scrimmed TMDB backdrop ONLY when matched backdropUrl is non-empty
-        if (liveCard.backdropUrl.isNotBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(liveCard.backdropUrl)
-                    .size(480, 270)
-                    .crossfade(false)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(0.32f),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to colors.card.copy(alpha = 0.50f),
-                            1.0f to colors.card.copy(alpha = 0.92f),
-                        ),
-                    ),
-            )
-        }
-
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = SlateSpace.s12, end = SlateSpace.s12, top = SlateSpace.s10, bottom = SlateSpace.s10),
-            verticalArrangement = Arrangement.SpaceBetween,
+                .alpha(if (liveCard.isDead) 0.55f else 1f),
         ) {
-            // Top row: auto-padded channel logo (or crisp text fallback) + ● LIVE badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                ChannelLogoBadge(
-                    channelName = liveCard.channelName,
-                    channelNum = liveCard.channelNum,
-                    logoUrl = liveCard.logoUrl,
-                    logoFailed = logoFailed,
-                    onLogoError = { logoFailed = true },
-                )
-
-                Row(
+            // Optional 32% opacity dark-scrimmed TMDB backdrop ONLY when matched backdropUrl is non-empty
+            if (liveCard.backdropUrl.isNotBlank()) {
+                val backdropRequest = remember(liveCard.backdropUrl) {
+                    ImageRequest.Builder(context)
+                        .data(liveCard.backdropUrl)
+                        .size(480, 270)
+                        .crossfade(false)
+                        .build()
+                }
+                AsyncImage(
+                    model = backdropRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .clip(SlateShapes.sm)
-                        .background(colors.stateLive.copy(alpha = 0.16f))
-                        .border(1.dp, colors.stateLive.copy(alpha = 0.45f), SlateShapes.sm)
-                        .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                        .fillMaxSize()
+                        .alpha(0.32f),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to colors.card.copy(alpha = 0.50f),
+                                1.0f to colors.card.copy(alpha = 0.92f),
+                            ),
+                        ),
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = SlateSpace.s12, end = SlateSpace.s12, top = SlateSpace.s10, bottom = SlateSpace.s10),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                // Top row: auto-padded channel logo + quality badge + ● LIVE / OFFLINE tag
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(
+                    ChannelLogoBadge(
+                        channelName = liveCard.channelName,
+                        channelNum = liveCard.channelNum,
+                        logoUrl = liveCard.logoUrl,
+                        logoFailed = logoFailed,
+                        onLogoError = { logoFailed = true },
                         modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(colors.stateLive),
+                            .weight(1f, fill = false)
+                            .padding(end = SlateSpace.s8),
                     )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
+                    ) {
+                        if (!liveCard.isDead && liveCard.qualityLabel.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(SlateShapes.sm)
+                                    .background(colors.canvas.copy(alpha = 0.84f))
+                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                            ) {
+                                Text(
+                                    text = liveCard.qualityLabel,
+                                    style = SlateTheme.typography.techReadout,
+                                    color = colors.inkPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+
+                        if (liveCard.isDead) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(SlateShapes.sm)
+                                    .background(colors.cardElevated)
+                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                            ) {
+                                Text(
+                                    text = "OFFLINE",
+                                    style = SlateTheme.typography.techReadout,
+                                    color = colors.inkMuted,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .clip(SlateShapes.sm)
+                                    .background(colors.stateLive.copy(alpha = 0.16f))
+                                    .border(1.dp, colors.stateLive.copy(alpha = 0.45f), SlateShapes.sm)
+                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.stateLive),
+                                )
+                                Text(
+                                    text = "LIVE",
+                                    style = SlateTheme.typography.techReadout,
+                                    color = colors.stateLive,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom content: Bold current show title + tabular metadata
+                Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s3)) {
                     Text(
-                        text = "LIVE",
-                        style = SlateTheme.typography.techReadout,
-                        color = colors.stateLive,
+                        text = liveCard.nowTitle.ifBlank { liveCard.channelName },
+                        style = SlateTheme.typography.cardTitle,
+                        color = colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    val subParts = buildList {
+                        if (liveCard.remainingLabel.isNotBlank()) add(liveCard.remainingLabel)
+                        if (liveCard.nextTitle.isNotBlank()) add("Next: ${liveCard.nextTitle}")
+                        if (!liveCard.isDead && liveCard.qualityLabel.isNotBlank()) add(liveCard.qualityLabel)
+                    }.joinToString(" · ")
+
+                    Text(
+                        text = subParts.ifBlank {
+                            buildString {
+                                if (liveCard.channelNum > 0) append("${liveCard.channelNum} · ")
+                                append(liveCard.categoryName.ifBlank { liveCard.channelName })
+                            }
+                        },
+                        style = SlateTheme.typography.metaTabular,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            // Bottom content: Bold current show title + tabular metadata
-            Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s3)) {
-                Text(
-                    text = liveCard.nowTitle.ifBlank { liveCard.channelName },
-                    style = SlateTheme.typography.cardTitle,
-                    color = colors.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                val subParts = buildList {
-                    if (liveCard.remainingLabel.isNotBlank()) add(liveCard.remainingLabel)
-                    if (liveCard.nextTitle.isNotBlank()) add("Next: ${liveCard.nextTitle}")
-                    if (liveCard.qualityLabel.isNotBlank()) add(liveCard.qualityLabel)
-                }.joinToString(" · ")
-
-                Text(
-                    text = subParts.ifBlank {
-                        buildString {
-                            if (liveCard.channelNum > 0) append("${liveCard.channelNum} · ")
-                            append(liveCard.categoryName.ifBlank { liveCard.channelName })
-                        }
-                    },
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        // Flush 2dp flat #E5483B live progress bar at bottom edge
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(colors.hairlineCard),
-        ) {
-            val fill = liveCard.progressFraction.coerceIn(0f, 1f)
-            if (fill > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fill)
-                        .fillMaxHeight()
-                        .background(colors.stateLive),
-                )
+            // Flush 2dp flat #E5483B live progress bar at bottom edge (omitted when channel is dead)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(colors.hairlineCard),
+            ) {
+                val fill = if (liveCard.isDead) 0f else liveCard.progressFraction.coerceIn(0f, 1f)
+                if (fill > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fill)
+                            .fillMaxHeight()
+                            .background(colors.stateLive),
+                    )
+                }
             }
         }
     }

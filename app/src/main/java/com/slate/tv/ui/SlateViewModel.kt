@@ -12,6 +12,7 @@ import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.PlaybackSettings
+import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,11 +21,35 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+sealed interface PinPromptState {
+    val title: String
+    val subtitle: String
+
+    data class SwitchProfile(
+        val target: ProfileModel,
+        val verifyProfileId: Long,
+        val verifyViaSwitch: Boolean,
+        override val title: String,
+        override val subtitle: String,
+    ) : PinPromptState
+
+    data class OpenSettings(
+        val verifyProfileId: Long,
+        override val title: String,
+        override val subtitle: String,
+    ) : PinPromptState
+}
+
 data class SlateUiState(
     val activeDestination: NavDestination = NavDestination.HOME,
     val detailStack: List<String> = emptyList(),
     val activePlayback: PlaybackRequest? = null,
+    val lastPlayedKey: String? = null,
     val showQrSetup: Boolean = false,
+    val showProfiles: Boolean = false,
+    val pinPrompt: PinPromptState? = null,
+    val pinErrorMessage: String? = null,
+    val pinErrorNonce: Int = 0,
     val isBootstrapping: Boolean = true,
     val refreshNonce: Int = 0,
     val bannerMessage: String? = null,
@@ -36,7 +61,10 @@ class SlateViewModel(
 
     val syncProgress: StateFlow<SyncProgress> = repository.syncProgress
     val activePlaylist: StateFlow<PlaylistConfigEntity?> = repository.activePlaylist
+    val allPlaylists: StateFlow<List<PlaylistConfigEntity>> = repository.allPlaylists
     val playbackSettings: StateFlow<PlaybackSettings> = repository.playbackSettings
+    val activeProfile: StateFlow<ProfileModel?> = repository.activeProfile
+    val allProfiles: StateFlow<List<ProfileModel>> = repository.allProfiles
 
     private val _uiState = MutableStateFlow(SlateUiState())
     val uiState: StateFlow<SlateUiState> = _uiState.asStateFlow()
@@ -78,11 +106,212 @@ class SlateViewModel(
     }
 
     fun selectDestination(destination: NavDestination) {
+        val currentProfile = activeProfile.value
+        if (destination == NavDestination.SETTINGS && currentProfile?.isKids == true) {
+            val pinHolder = if (currentProfile.hasPin) {
+                currentProfile
+            } else {
+                allProfiles.value.firstOrNull { !it.isKids && it.hasPin }
+            }
+            if (pinHolder != null) {
+                _uiState.update {
+                    it.copy(
+                        pinPrompt = PinPromptState.OpenSettings(
+                            verifyProfileId = pinHolder.id,
+                            title = "Parental PIN Required",
+                            subtitle = "Enter ${pinHolder.name}'s 4-digit PIN to open Settings",
+                        ),
+                        pinErrorMessage = null,
+                    )
+                }
+                return
+            }
+        }
+
         _uiState.update {
             it.copy(
                 activeDestination = destination,
                 detailStack = emptyList(),
+                showProfiles = false,
             )
+        }
+    }
+
+    fun openProfiles() {
+        _uiState.update { it.copy(showProfiles = true) }
+    }
+
+    fun closeProfiles() {
+        _uiState.update { it.copy(showProfiles = false) }
+    }
+
+    fun requestSwitchProfile(target: ProfileModel) {
+        val current = activeProfile.value
+        if (target.id == current?.id) {
+            _uiState.update { it.copy(showProfiles = false) }
+            return
+        }
+
+        if (target.hasPin) {
+            _uiState.update {
+                it.copy(
+                    pinPrompt = PinPromptState.SwitchProfile(
+                        target = target,
+                        verifyProfileId = target.id,
+                        verifyViaSwitch = true,
+                        title = "Enter PIN for ${target.name}",
+                        subtitle = "4-digit profile PIN required",
+                    ),
+                    pinErrorMessage = null,
+                )
+            }
+            return
+        }
+
+        if (current?.isKids == true && !target.isKids) {
+            val guardian = if (current.hasPin) {
+                current
+            } else {
+                allProfiles.value.firstOrNull { !it.isKids && it.hasPin }
+            }
+            if (guardian != null) {
+                _uiState.update {
+                    it.copy(
+                        pinPrompt = PinPromptState.SwitchProfile(
+                            target = target,
+                            verifyProfileId = guardian.id,
+                            verifyViaSwitch = false,
+                            title = "Parental PIN Required",
+                            subtitle = "Enter ${guardian.name}'s 4-digit PIN to switch to ${target.name}",
+                        ),
+                        pinErrorMessage = null,
+                    )
+                }
+                return
+            }
+        }
+
+        viewModelScope.launch {
+            val switched = repository.switchProfile(target.id, null)
+            if (switched) {
+                applyProfileSwitched(target)
+            } else {
+                _uiState.update { it.copy(bannerMessage = "Unable to switch profile") }
+            }
+        }
+    }
+
+    fun submitPinPrompt(pin: String) {
+        val prompt = _uiState.value.pinPrompt ?: return
+        viewModelScope.launch {
+            when (prompt) {
+                is PinPromptState.SwitchProfile -> {
+                    val ok = if (prompt.verifyViaSwitch) {
+                        repository.switchProfile(prompt.target.id, pin)
+                    } else {
+                        repository.verifyProfilePin(prompt.verifyProfileId, pin) &&
+                            repository.switchProfile(prompt.target.id, null)
+                    }
+                    if (ok) {
+                        applyProfileSwitched(prompt.target)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                pinErrorMessage = "Incorrect PIN. Try again.",
+                                pinErrorNonce = it.pinErrorNonce + 1,
+                            )
+                        }
+                    }
+                }
+
+                is PinPromptState.OpenSettings -> {
+                    val ok = repository.verifyProfilePin(prompt.verifyProfileId, pin)
+                    if (ok) {
+                        _uiState.update {
+                            it.copy(
+                                pinPrompt = null,
+                                pinErrorMessage = null,
+                                showProfiles = false,
+                                activeDestination = NavDestination.SETTINGS,
+                                detailStack = emptyList(),
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                pinErrorMessage = "Incorrect PIN. Try again.",
+                                pinErrorNonce = it.pinErrorNonce + 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun dismissPinPrompt() {
+        _uiState.update { it.copy(pinPrompt = null, pinErrorMessage = null) }
+    }
+
+    private fun applyProfileSwitched(target: ProfileModel) {
+        cachedLiveChannels = emptyList()
+        _uiState.update { state ->
+            val nextDestination = if (target.isKids && state.activeDestination == NavDestination.SETTINGS) {
+                NavDestination.HOME
+            } else {
+                state.activeDestination
+            }
+            state.copy(
+                activeDestination = nextDestination,
+                detailStack = emptyList(),
+                lastPlayedKey = null,
+                showProfiles = false,
+                pinPrompt = null,
+                pinErrorMessage = null,
+                refreshNonce = state.refreshNonce + 1,
+                bannerMessage = "Switched to ${target.name}",
+            )
+        }
+    }
+
+    fun createProfile(
+        name: String,
+        isKids: Boolean,
+        pin: String?,
+        accentHex: Long,
+    ) {
+        viewModelScope.launch {
+            val created = repository.createProfile(name, isKids, pin, accentHex)
+            _uiState.update {
+                it.copy(
+                    bannerMessage = if (created != null) {
+                        "Created profile ${created.name}"
+                    } else {
+                        "Unable to create profile"
+                    },
+                )
+            }
+        }
+    }
+
+    fun deleteProfile(profile: ProfileModel) {
+        viewModelScope.launch {
+            val wasActive = profile.id == activeProfile.value?.id
+            val deleted = repository.deleteProfile(profile.id)
+            if (deleted) {
+                if (wasActive) {
+                    repository.switchProfile(1L, null)
+                    cachedLiveChannels = emptyList()
+                }
+                _uiState.update {
+                    it.copy(
+                        refreshNonce = if (wasActive) it.refreshNonce + 1 else it.refreshNonce,
+                        bannerMessage = "Deleted profile ${profile.name}",
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(bannerMessage = "Default profile cannot be deleted") }
+            }
         }
     }
 
@@ -112,6 +341,10 @@ class SlateViewModel(
 
     fun clearBanner() {
         _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    fun clearLastPlayedKey() {
+        _uiState.update { it.copy(lastPlayedKey = null) }
     }
 
     fun updateCachedLiveChannels(channels: List<LiveCardModel>) {
@@ -151,16 +384,49 @@ class SlateViewModel(
                 episode = episode,
             )
             if (request != null) {
-                _uiState.update { it.copy(activePlayback = request) }
+                _uiState.update {
+                    it.copy(
+                        activePlayback = request,
+                        lastPlayedKey = request.itemKey,
+                    )
+                }
             } else {
                 _uiState.update { it.copy(bannerMessage = "No playable stream found for this title") }
             }
         }
     }
 
+    /** Handoff from Live TV to VOD: plays the matched VOD title from 0ms. */
+    fun playVodFromBeginning(itemKey: String) {
+        if (itemKey.isBlank()) return
+        viewModelScope.launch {
+            val request = repository.buildPlaybackRequestForItem(
+                itemKey = itemKey,
+                sourceIndex = 0,
+                episode = null,
+            )
+            if (request != null) {
+                _uiState.update {
+                    it.copy(
+                        activePlayback = request.copy(startPositionMs = 0L),
+                        lastPlayedKey = request.itemKey,
+                    )
+                }
+            } else {
+                _uiState.update { it.copy(bannerMessage = "No playable VOD stream found") }
+            }
+        }
+    }
+
     /** Plays a request built elsewhere (e.g. a catch-up replay from the Guide). */
     fun playRequest(request: PlaybackRequest) {
-        _uiState.update { it.copy(activePlayback = request) }
+        val playedKey = request.liveChannel?.channelKey ?: request.itemKey
+        _uiState.update {
+            it.copy(
+                activePlayback = request,
+                lastPlayedKey = playedKey,
+            )
+        }
     }
 
     fun playLive(channelKey: String) {
@@ -170,11 +436,26 @@ class SlateViewModel(
             }
             val request = repository.buildPlaybackRequestForLive(channelKey)
             if (request != null) {
-                _uiState.update { it.copy(activePlayback = request) }
+                _uiState.update {
+                    it.copy(
+                        activePlayback = request,
+                        lastPlayedKey = request.liveChannel?.channelKey ?: channelKey,
+                    )
+                }
                 repository.recordLiveWatch(channelKey)
             } else {
                 _uiState.update { it.copy(bannerMessage = "Unable to open Live stream") }
             }
+        }
+    }
+
+    fun markLiveChannelDead(channelKey: String) {
+        if (channelKey.isBlank()) return
+        cachedLiveChannels = cachedLiveChannels.map { channel ->
+            if (channel.channelKey == channelKey) channel.copy(isDead = true) else channel
+        }
+        viewModelScope.launch {
+            repository.markLiveChannelDead(channelKey, true)
         }
     }
 
@@ -225,7 +506,12 @@ class SlateViewModel(
             val targetChannel = cachedLiveChannels[nextIdx]
             val nextRequest = repository.buildPlaybackRequestForLive(targetChannel.channelKey)
             if (nextRequest != null) {
-                _uiState.update { it.copy(activePlayback = nextRequest) }
+                _uiState.update {
+                    it.copy(
+                        activePlayback = nextRequest,
+                        lastPlayedKey = targetChannel.channelKey,
+                    )
+                }
                 repository.recordLiveWatch(targetChannel.channelKey)
             }
         }
@@ -239,7 +525,7 @@ class SlateViewModel(
 
     fun exitPlayback() {
         _uiState.update {
-            // VOD exits refresh Continue Watching; live exits would only reorder the row under focus
+            // VOD exits refresh Continue Watching; live exits must NOT nuke/reorder Home's Live row
             val wasLive = it.activePlayback?.mediaType == MediaType.LIVE_TV
             it.copy(
                 activePlayback = null,

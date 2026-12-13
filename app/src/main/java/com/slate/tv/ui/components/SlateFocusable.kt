@@ -29,6 +29,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -102,34 +103,31 @@ fun SlateFocusableCard(
         onFocusChanged?.invoke(isFocused)
     }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isFocused) focusScale else 1f,
         animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else 160,
+            durationMillis = if (reducedMotion) 0 else 140,
             easing = FastOutSlowInEasing,
         ),
         label = "SlateCardScale",
     )
 
-    val borderStroke = if (isFocused) {
-        BorderStroke(2.dp, colors.focusBorder)
-    } else {
-        BorderStroke(1.dp, unfocusedBorderColor)
+    val borderStroke = remember(isFocused, colors.focusBorder, unfocusedBorderColor) {
+        if (isFocused) {
+            BorderStroke(2.dp, colors.focusBorder)
+        } else {
+            BorderStroke(1.dp, unfocusedBorderColor)
+        }
     }
 
     Box(
         modifier = modifier
             .zIndex(if (isFocused) 1f else 0f)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
-            .shadow(
-                elevation = if (isFocused) 18.dp else 0.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.65f),
-                spotColor = Color.Black.copy(alpha = 0.65f),
-            )
             .clip(shape)
             .background(containerColor)
             .border(borderStroke, shape)
@@ -228,6 +226,7 @@ fun SlateFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     accentHex: Long? = null,
     horizontalPadding: Dp = 14.dp,
 ) {
@@ -241,19 +240,21 @@ fun SlateFilterChip(
         else -> colors.card
     }
     val borderColor = when {
-        isFocused -> colors.focusBorder
+        isFocused && enabled -> colors.focusBorder
         selected -> colors.inkSecondary
         else -> colors.hairlineCard
     }
-    val borderWidth = if (isFocused) 2.dp else 1.dp
+    val borderWidth = if (isFocused && enabled) 2.dp else 1.dp
 
     Row(
         modifier = modifier
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(shape)
             .background(bg)
             .border(borderWidth, borderColor, shape)
-            .rememberAsLastFocused()
+            .then(if (enabled) Modifier.rememberAsLastFocused() else Modifier)
             .clickable(
+                enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,

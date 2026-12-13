@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
@@ -50,6 +51,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -64,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.slate.tv.domain.NavDestination
+import com.slate.tv.domain.ProfileModel
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateTheme
 
@@ -147,6 +150,9 @@ fun SlateSidebarOverlay(
     onMoveFocusToContent: () -> Unit,
     railFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    activeProfile: ProfileModel? = null,
+    isProfilesActive: Boolean = false,
+    onOpenProfiles: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     val reducedMotion = SlateTheme.isReducedMotion
@@ -240,13 +246,27 @@ fun SlateSidebarOverlay(
 
                 Spacer(modifier = Modifier.weight(1f))
 
+                SidebarProfileItem(
+                    profile = activeProfile,
+                    isActive = isProfilesActive,
+                    expanded = isRailFocused,
+                    onClick = onOpenProfiles,
+                    modifier = if (isProfilesActive) {
+                        Modifier.focusRequester(railFocusRequester)
+                    } else {
+                        Modifier
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(SlateSpace.s4))
+
                 SidebarNavItem(
                     destination = NavDestination.SETTINGS,
                     icon = Icons.Outlined.Settings,
-                    isActive = activeDestination == NavDestination.SETTINGS,
+                    isActive = !isProfilesActive && activeDestination == NavDestination.SETTINGS,
                     expanded = isRailFocused,
                     onClick = { onSelectDestination(NavDestination.SETTINGS) },
-                    modifier = if (activeDestination == NavDestination.SETTINGS) {
+                    modifier = if (!isProfilesActive && activeDestination == NavDestination.SETTINGS) {
                         Modifier.focusRequester(railFocusRequester)
                     } else {
                         Modifier
@@ -345,6 +365,151 @@ private fun SidebarNavItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SidebarProfileItem(
+    profile: ProfileModel?,
+    isActive: Boolean,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = SlateTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val shape = SlateShapes.md
+
+    val accentColor = Color(profile?.accentHex ?: 0xFF3B82F6L)
+    val initialColor = if (accentColor.luminance() > 0.45f) colors.ctaPrimaryInk else colors.inkPrimary
+    val initialChar = profile?.name?.trim()?.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+    val displayName = profile?.name?.ifBlank { "Profiles" } ?: "Profiles"
+    val isKids = profile?.isKids == true
+
+    val tileColor = when {
+        isFocused || isActive -> colors.cardElevated
+        else -> Color.Transparent
+    }
+    val contentColor = when {
+        isFocused || isActive -> colors.inkPrimary
+        else -> colors.inkSecondary
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .padding(horizontal = SlateSpace.s10),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (isActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(3.dp)
+                    .height(22.dp)
+                    .background(colors.inkPrimary, SlateShapes.hairline),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = if (isActive) 4.dp else 0.dp)
+                .clip(shape)
+                .background(tileColor)
+                .then(
+                    if (isFocused) {
+                        Modifier.border(2.dp, colors.focusBorder, shape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                )
+                .padding(horizontal = SlateSpace.s10),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (expanded) Arrangement.spacedBy(SlateSpace.s12) else Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier.size(width = 30.dp, height = 30.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                        .border(1.dp, colors.inkPrimary.copy(alpha = 0.25f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = initialChar,
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = initialColor,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+
+                if (isKids && !expanded) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .clip(SlateShapes.xs)
+                            .background(colors.cardElevated)
+                            .border(1.dp, colors.hairlineCard, SlateShapes.xs)
+                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = "KIDS",
+                            style = TextStyle(
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 7.sp,
+                                letterSpacing = 0.04.em,
+                                color = colors.inkPrimary,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            if (expanded) {
+                Text(
+                    text = displayName,
+                    style = SlateTheme.typography.cardTitle,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isKids) {
+                    Box(
+                        modifier = Modifier
+                            .clip(SlateShapes.sm)
+                            .background(colors.card)
+                            .border(1.dp, colors.hairlineCard, SlateShapes.sm)
+                            .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
+                    ) {
+                        Text(
+                            text = "KIDS",
+                            style = SlateTheme.typography.techReadout,
+                            color = colors.inkPrimary,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

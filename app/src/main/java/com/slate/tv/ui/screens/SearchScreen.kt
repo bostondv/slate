@@ -42,6 +42,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -90,6 +92,11 @@ fun SearchScreen(
     var isSearching by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf(SearchResultsModel()) }
     var isInputFocused by remember { mutableStateOf(false) }
+    val searchInputFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { searchInputFocusRequester.requestFocus() }
+    }
 
     val subNavTabs = remember {
         listOf(SubNavTabItem(SearchFilter.ALL, "Instant FTS Search"))
@@ -218,6 +225,7 @@ fun SearchScreen(
                             keyboardActions = KeyboardActions(onSearch = { focusManager.moveFocus(FocusDirection.Down) }),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .focusRequester(searchInputFocusRequester)
                                 .onFocusChanged { isInputFocused = it.isFocused }
                                 // D-pad must be able to leave the field: Up/Down always, Left/Right at the text edges
                                 .onPreviewKeyEvent { event ->

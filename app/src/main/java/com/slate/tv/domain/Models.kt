@@ -59,6 +59,8 @@ data class MediaCardModel(
     val techReadout: String = "",
     val progressFraction: Float = 0f,
     val episodeLabel: String = "",
+    val hasNewEpisode: Boolean = false,
+    val certification: String = "",
 )
 
 data class LiveCardModel(
@@ -80,6 +82,7 @@ data class LiveCardModel(
     val backdropUrl: String = "", // populated ONLY when EPG high-confidence matches TMDB
     val matchedVodItemKey: String? = null,
     val hasGuide: Boolean = false, // a real (non-placeholder) programme is on now
+    val isDead: Boolean = false,
 )
 
 enum class ShelfCardStyle {
@@ -219,4 +222,23 @@ data class PlaybackSettings(
     val preferAudioPassthrough: Boolean = false,
     val zapDebounceMs: Long = 200L,
     val preferredLanguage: String = "EN",
+    val preferredAudioLanguage: String = "en",
+    val preferredSubtitleLanguage: String = "", // "" = Off by default
+    val enableLoudnessNormalization: Boolean = false,
+)
+
+data class ProfileModel(
+    val id: Long,
+    val name: String,
+    val isKids: Boolean,
+    val hasPin: Boolean,
+    val accentHex: Long,
+)
+
+data class TraktStatus(
+    val isConfigured: Boolean = false,
+    val isLinked: Boolean = false,
+    val username: String = "",
+    val pendingUserCode: String = "",
+    val verificationUrl: String = "",
 )

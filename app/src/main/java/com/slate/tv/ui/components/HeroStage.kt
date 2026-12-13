@@ -69,11 +69,15 @@ fun HeroStage(
                 .background(colors.canvas),
         ) {
             if (hero.backdropUrl.isNotBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
+                val backdropRequest = androidx.compose.runtime.remember(hero.backdropUrl) {
+                    ImageRequest.Builder(context)
                         .data(hero.backdropUrl)
+                        .size(1280, 720)
                         .crossfade(false)
-                        .build(),
+                        .build()
+                }
+                AsyncImage(
+                    model = backdropRequest,
                     contentDescription = hero.title,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.CenterEnd,

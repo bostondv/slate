@@ -1,25 +1,26 @@
 package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.background
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.focus.FocusRequester
 import com.slate.tv.domain.HeroStageModel
-import com.slate.tv.domain.ShelfRowModel
+import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.HeroStage
@@ -28,8 +29,11 @@ import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SlateSyncStatusStrip
 import com.slate.tv.ui.components.toHeroStageModel
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Blended Netflix-style Row Engine feed with NO top app bar.
@@ -45,29 +49,102 @@ fun HomeScreen(
     onPlayLive: (String) -> Unit,
     onOpenQrSetup: () -> Unit,
     modifier: Modifier = Modifier,
+    lastPlayedKey: String? = null,
+    isReturnTarget: Boolean = true,
+    onConsumeLastPlayedKey: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     val cached = remember { repository.cachedHomeFeed }
     var isLoading by remember { mutableStateOf(cached == null) }
+    var isRefreshing by remember { mutableStateOf(false) }
     var activeHero by remember { mutableStateOf(cached?.first) }
-    var pendingHero by remember { mutableStateOf<HeroStageModel?>(null) }
+    val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf(cached?.second.orEmpty()) }
+
+    val columnListState = rememberLazyListState()
+    val rowListStates = remember { mutableMapOf<String, LazyListState>() }
+    val cardFocusRequesters = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
+
+    fun rowStateFor(rowId: String): LazyListState =
+        rowListStates.getOrPut(rowId) { LazyListState() }
+
+    fun requesterFor(rowId: String, key: String): FocusRequester =
+        cardFocusRequesters.getOrPut(rowId to key) { FocusRequester() }
 
     LaunchedEffect(syncProgress.lastSyncMs, syncProgress.isRunning, refreshNonce) {
         if (rows.isEmpty()) isLoading = true
-        val (hero, feedRows) = repository.buildHomeFeed()
-        rows = feedRows
-        if (activeHero == null || hero != null && pendingHero == null) {
-            activeHero = hero
+        isRefreshing = true
+        try {
+            val (hero, feedRows) = repository.buildHomeFeed()
+            rows = feedRows
+            if (activeHero == null || (hero != null && pendingHeroFlow.value == null)) {
+                activeHero = hero
+            }
+            isLoading = false
+        } finally {
+            isRefreshing = false
         }
-        isLoading = false
     }
 
-    // 180ms D-pad focus settle debounce before swapping HeroStage backdrop/metadata
-    LaunchedEffect(pendingHero) {
-        val target = pendingHero ?: return@LaunchedEffect
-        delay(180)
-        activeHero = target
+    // 180ms D-pad focus settle debounce without recomposing HomeScreen on every focus tap
+    LaunchedEffect(pendingHeroFlow) {
+        pendingHeroFlow.collectLatest { target ->
+            if (target == null) return@collectLatest
+            delay(180)
+            // Skip off-screen hero swaps while scrolling deep rows so no unused backdrop decodes occur
+            if (columnListState.firstVisibleItemIndex == 0) {
+                activeHero = target
+            }
+        }
+    }
+
+    // Restore D-pad focus directly to the played card/channel by key after exiting playback
+    LaunchedEffect(isReturnTarget, lastPlayedKey, rows, isRefreshing) {
+        val targetKey = lastPlayedKey
+        if (!isReturnTarget || targetKey.isNullOrBlank() || rows.isEmpty()) return@LaunchedEffect
+
+        var matchedRowIndex = -1
+        var matchedRowId: String? = null
+        var matchedItemIndex = -1
+        for (idx in rows.indices) {
+            val row = rows[idx]
+            val itemIdx = if (row.cardStyle == ShelfCardStyle.LIVE_16_9) {
+                row.liveItems.indexOfFirst { it.channelKey == targetKey }
+            } else {
+                row.vodItems.indexOfFirst { it.itemKey == targetKey }
+            }
+            if (itemIdx >= 0) {
+                matchedRowIndex = idx
+                matchedRowId = row.id
+                matchedItemIndex = itemIdx
+                break
+            }
+        }
+
+        if (matchedRowId == null) {
+            if (!isRefreshing) onConsumeLastPlayedKey()
+            return@LaunchedEffect
+        }
+
+        val requester = requesterFor(matchedRowId, targetKey)
+        withFrameNanos { }
+        val immediateOk = runCatching { requester.requestFocus() }.isSuccess
+        if (!immediateOk) {
+            val hasHero = activeHero != null
+            val hasSyncStrip = syncProgress.isRunning || !syncProgress.error.isNullOrBlank()
+            val columnIndex = matchedRowIndex + (if (hasHero) 1 else 0) + (if (hasSyncStrip) 1 else 0)
+            runCatching { columnListState.scrollToItem(columnIndex) }
+            runCatching { rowStateFor(matchedRowId).scrollToItem(matchedItemIndex) }
+            for (attempt in 0 until 6) {
+                withFrameNanos { }
+                if (runCatching { requester.requestFocus() }.isSuccess) break
+                delay(24)
+            }
+        }
+
+        if (!isRefreshing) {
+            onConsumeLastPlayedKey()
+        }
     }
 
     Box(
@@ -104,6 +181,7 @@ fun HomeScreen(
 
             else -> {
                 LazyColumn(
+                    state = columnListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = SlateSpace.s44),
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
@@ -131,13 +209,15 @@ fun HomeScreen(
                         }
                     }
 
-                    items(rows, key = { it.id }) { row ->
+                    items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
                         ShelfRowSection(
                             row = row,
                             onVodClick = { card -> onOpenDetail(card.itemKey) },
                             onLiveClick = { live -> onPlayLive(live.channelKey) },
-                            onVodFocus = { card -> pendingHero = card.toHeroStageModel() },
-                            onLiveFocus = { live -> pendingHero = live.toHeroStageModel() },
+                            onVodFocus = { card -> pendingHeroFlow.value = card.toHeroStageModel() },
+                            onLiveFocus = { live -> pendingHeroFlow.value = live.toHeroStageModel() },
+                            rowListState = rowStateFor(row.id),
+                            cardFocusRequesterForKey = { key -> requesterFor(row.id, key) },
                         )
                     }
                 }

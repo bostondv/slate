@@ -47,8 +47,17 @@ interface ChannelPrefsDao {
     @Query("SELECT * FROM channel_prefs WHERE profileId = :profileId")
     suspend fun getAll(profileId: Long): List<ChannelPrefsEntity>
 
+    @Query("SELECT channelKey FROM channel_prefs WHERE profileId = :profileId AND isFavorite = 1")
+    suspend fun getApprovedChannelKeys(profileId: Long): List<String>
+
+    @Query("SELECT * FROM channel_prefs")
+    suspend fun getAllEntries(): List<ChannelPrefsEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(prefs: ChannelPrefsEntity)
+
+    @Query("DELETE FROM channel_prefs WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: Long)
 
     @Transaction
     suspend fun setFavorite(profileId: Long, channelKey: String, isFavorite: Boolean) {
@@ -65,14 +74,35 @@ interface ChannelPrefsDao {
 
 @Dao
 interface PlaylistDao {
-    @Query("SELECT * FROM playlists WHERE isActive = 1 LIMIT 1")
+    @Query("SELECT * FROM playlists WHERE isActive = 1 ORDER BY priority DESC, id ASC LIMIT 1")
     fun observeActivePlaylist(): Flow<PlaylistConfigEntity?>
 
-    @Query("SELECT * FROM playlists WHERE isActive = 1 LIMIT 1")
+    @Query("SELECT * FROM playlists WHERE isActive = 1 ORDER BY priority DESC, id ASC")
+    fun observeActivePlaylists(): Flow<List<PlaylistConfigEntity>>
+
+    @Query("SELECT * FROM playlists ORDER BY priority DESC, id ASC")
+    fun observeAll(): Flow<List<PlaylistConfigEntity>>
+
+    @Query("SELECT * FROM playlists WHERE isActive = 1 ORDER BY priority DESC, id ASC LIMIT 1")
     suspend fun getActivePlaylist(): PlaylistConfigEntity?
 
-    @Query("SELECT * FROM playlists ORDER BY id DESC")
+    @Query("SELECT * FROM playlists WHERE isActive = 1 ORDER BY priority DESC, id ASC")
+    suspend fun getActivePlaylists(): List<PlaylistConfigEntity>
+
+    @Query("SELECT * FROM playlists WHERE id = :playlistId LIMIT 1")
+    suspend fun getById(playlistId: Long): PlaylistConfigEntity?
+
+    @Query("SELECT * FROM playlists ORDER BY priority DESC, id ASC")
     suspend fun getAll(): List<PlaylistConfigEntity>
+
+    @Query("UPDATE playlists SET isActive = :enabled WHERE id = :playlistId")
+    suspend fun setEnabled(playlistId: Long, enabled: Boolean)
+
+    @Query("UPDATE playlists SET priority = :priority WHERE id = :playlistId")
+    suspend fun setPriority(playlistId: Long, priority: Int)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deleteById(playlistId: Long)
 
     @Query("UPDATE playlists SET isActive = 0")
     suspend fun deactivateAll()
@@ -176,6 +206,29 @@ interface VodDao {
     @Query("DELETE FROM vod_categories WHERE playlistId = :playlistId AND mediaType = :mediaType")
     suspend fun deleteCategoriesForPlaylistAndType(playlistId: Long, mediaType: String)
 
+    @Query("DELETE FROM vod_items")
+    suspend fun deleteAllItems()
+
+    @Query("DELETE FROM vod_sources")
+    suspend fun deleteAllSources()
+
+    @Query("DELETE FROM vod_categories")
+    suspend fun deleteAllCategories()
+
+    @Transaction
+    suspend fun replaceAllVodData(
+        categories: List<VodCategoryEntity>,
+        items: List<VodItemEntity>,
+        sources: List<VodSourceEntity>,
+    ) {
+        deleteAllSources()
+        deleteAllItems()
+        deleteAllCategories()
+        categories.chunked(500).forEach { insertCategories(it) }
+        items.chunked(500).forEach { insertItems(it) }
+        sources.chunked(500).forEach { insertSources(it) }
+    }
+
     @Transaction
     suspend fun replaceVodTypeData(
         playlistId: Long,
@@ -255,9 +308,53 @@ interface VodDao {
 
     @Query(
         """
-        SELECT * FROM vod_sources
-        WHERE itemKey = :itemKey
-        ORDER BY CASE WHEN lastErrorCode = 0 THEN 0 ELSE 1 END ASC, sourceRank ASC
+        SELECT c.* FROM vod_categories c
+        INNER JOIN playlists p ON p.id = c.playlistId
+        WHERE p.isActive = 1 AND c.mediaType = :mediaType
+        ORDER BY p.priority DESC, c.sortOrder ASC
+        """,
+    )
+    suspend fun getAllActiveCategories(mediaType: String): List<VodCategoryEntity>
+
+    @Query(
+        """
+        SELECT v.* FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1 AND v.mediaType = :mediaType
+        ORDER BY v.qualityScore DESC
+        """,
+    )
+    suspend fun getAllActiveItemsByMediaType(mediaType: String): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT v.* FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1 AND v.mediaType = :mediaType AND v.matchConfidence > 0
+        ORDER BY v.qualityScore DESC
+        """,
+    )
+    suspend fun getAllActiveMatchedItemsByMediaType(mediaType: String): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT v.* FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1 AND v.mediaType = :mediaType AND v.tmdbId IN (:tmdbIds)
+        ORDER BY v.qualityScore DESC
+        """,
+    )
+    suspend fun getAllActiveMatchedItemsByTmdbIds(
+        mediaType: String,
+        tmdbIds: List<Int>,
+    ): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT s.* FROM vod_sources s
+        LEFT JOIN playlists p ON p.id = s.playlistId
+        WHERE s.itemKey = :itemKey AND (p.id IS NULL OR p.isActive = 1)
+        ORDER BY CASE WHEN s.lastErrorCode = 0 THEN 0 ELSE 1 END ASC, COALESCE(p.priority, 0) DESC, s.sourceRank ASC
         """,
     )
     suspend fun getSourcesForItem(itemKey: String): List<VodSourceEntity>
@@ -270,6 +367,24 @@ interface VodDao {
 
     @Query("SELECT COUNT(*) FROM vod_items WHERE playlistId = :playlistId")
     suspend fun countTotalVod(playlistId: Long): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1 AND v.matchConfidence > 0
+        """,
+    )
+    suspend fun countAllActiveMatchedVod(): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1
+        """,
+    )
+    suspend fun countAllActiveTotalVod(): Int
 
     @Query("SELECT COUNT(*) FROM vod_items WHERE playlistId = :playlistId AND mediaType = :mediaType")
     suspend fun countByMediaType(playlistId: Long, mediaType: String): Int
@@ -304,13 +419,33 @@ interface LiveDao {
     @Query("SELECT * FROM live_categories WHERE playlistId = :playlistId ORDER BY sortOrder ASC")
     suspend fun getCategories(playlistId: Long): List<LiveCategoryEntity>
 
-    @Query("SELECT $CHANNEL_SELECT WHERE c.playlistId = :playlistId AND c.isDead = 0 ORDER BY c.channelNum ASC")
+    @Query(
+        """
+        SELECT cat.* FROM live_categories cat
+        INNER JOIN playlists p ON p.id = cat.playlistId
+        WHERE p.isActive = 1
+        ORDER BY p.priority DESC, cat.sortOrder ASC
+        """,
+    )
+    suspend fun getAllActiveCategories(): List<LiveCategoryEntity>
+
+    @Query("SELECT $CHANNEL_SELECT WHERE c.playlistId = :playlistId ORDER BY c.channelNum ASC")
     suspend fun getAllChannels(playlistId: Long, profileId: Long): List<LiveChannelEntity>
 
     @Query(
         """
         SELECT $CHANNEL_SELECT
-        WHERE c.playlistId = :playlistId AND p.isFavorite = 1 AND c.isDead = 0
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1
+        ORDER BY pl.priority DESC, c.channelNum ASC
+        """,
+    )
+    suspend fun getAllActiveChannels(profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        WHERE c.playlistId = :playlistId AND p.isFavorite = 1
         ORDER BY p.lastWatchedAtMs DESC, c.channelNum ASC
         """,
     )
@@ -319,7 +454,17 @@ interface LiveDao {
     @Query(
         """
         SELECT $CHANNEL_SELECT
-        WHERE c.playlistId = :playlistId AND p.lastWatchedAtMs > 0 AND c.isDead = 0
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1 AND p.isFavorite = 1
+        ORDER BY p.lastWatchedAtMs DESC, pl.priority DESC, c.channelNum ASC
+        """,
+    )
+    suspend fun getActiveFavoriteChannels(profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        WHERE c.playlistId = :playlistId AND p.lastWatchedAtMs > 0
         ORDER BY p.lastWatchedAtMs DESC
         LIMIT :limit
         """,
@@ -329,11 +474,32 @@ interface LiveDao {
     @Query(
         """
         SELECT $CHANNEL_SELECT
-        WHERE c.playlistId = :playlistId AND c.categoryId = :categoryId AND c.isDead = 0
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1 AND p.lastWatchedAtMs > 0
+        ORDER BY p.lastWatchedAtMs DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getActiveRecentChannels(profileId: Long, limit: Int = 50): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        WHERE c.playlistId = :playlistId AND c.categoryId = :categoryId
         ORDER BY c.channelNum ASC
         """,
     )
     suspend fun getChannelsByCategory(playlistId: Long, profileId: Long, categoryId: String): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1 AND c.categoryId = :categoryId
+        ORDER BY pl.priority DESC, c.channelNum ASC
+        """,
+    )
+    suspend fun getActiveChannelsByCategory(profileId: Long, categoryId: String): List<LiveChannelEntity>
 
     @Query("SELECT $CHANNEL_SELECT WHERE c.channelKey = :channelKey LIMIT 1")
     suspend fun getChannel(channelKey: String, profileId: Long): LiveChannelEntity?
@@ -344,6 +510,15 @@ interface LiveDao {
     /** Raw rows without the profile overlay, for sync merges. */
     @Query("SELECT * FROM live_channels WHERE playlistId = :playlistId")
     suspend fun getRawChannels(playlistId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT c.* FROM live_channels c
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1
+        """,
+    )
+    suspend fun getAllActiveRawChannels(): List<LiveChannelEntity>
 
     @Query("SELECT DISTINCT epgChannelId FROM live_channels WHERE playlistId = :playlistId AND epgChannelId != ''")
     suspend fun getActiveEpgChannelIds(playlistId: Long): List<String>
@@ -367,12 +542,27 @@ interface LiveDao {
 
     @Query(
         """
+        SELECT $CHANNEL_SELECT
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1 AND c.isDead = 0 AND c.epgChannelId != ''
+          AND EXISTS (SELECT 1 FROM epg_programmes e WHERE e.epgChannelId = c.epgChannelId)
+        ORDER BY COALESCE(p.isFavorite, 0) DESC, pl.priority DESC, c.channelNum ASC
+        """,
+    )
+    suspend fun getActiveGuideChannels(profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
         UPDATE live_channels
-        SET observedQuality = CASE WHEN :observedQuality != '' THEN :observedQuality ELSE observedQuality END
+        SET isDead = 0,
+            observedQuality = CASE WHEN :observedQuality != '' THEN :observedQuality ELSE observedQuality END
         WHERE channelKey = :channelKey
         """,
     )
     suspend fun recordObservedQuality(channelKey: String, observedQuality: String)
+
+    @Query("UPDATE live_channels SET isDead = :isDead WHERE channelKey = :channelKey")
+    suspend fun markDead(channelKey: String, isDead: Boolean)
 
     @Query("SELECT COUNT(*) FROM live_channels WHERE playlistId = :playlistId")
     suspend fun countChannels(playlistId: Long): Int
@@ -458,6 +648,12 @@ interface WatchHistoryDao {
 
     @Query("SELECT * FROM watch_history WHERE profileId = :profileId")
     suspend fun getAllForProfile(profileId: Long): List<WatchHistoryEntity>
+
+    @Query("SELECT * FROM watch_history")
+    suspend fun getAllEntries(): List<WatchHistoryEntity>
+
+    @Query("DELETE FROM watch_history WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: Long)
 }
 
 @Dao
@@ -479,6 +675,12 @@ interface SavedItemDao {
 
     @Query("SELECT COUNT(*) FROM saved_items WHERE profileId = :profileId AND mediaType = :mediaType")
     suspend fun countByMediaType(profileId: Long, mediaType: String): Int
+
+    @Query("SELECT * FROM saved_items")
+    suspend fun getAllEntries(): List<SavedItemEntity>
+
+    @Query("DELETE FROM saved_items WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: Long)
 }
 
 @Dao
@@ -491,6 +693,12 @@ interface UserAffinityDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: UserAffinityEntity)
+
+    @Query("SELECT * FROM user_affinity")
+    suspend fun getAllEntries(): List<UserAffinityEntity>
+
+    @Query("DELETE FROM user_affinity WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: Long)
 }
 
 @Dao
