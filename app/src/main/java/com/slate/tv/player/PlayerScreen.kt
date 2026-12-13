@@ -78,6 +78,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import org.videolan.libvlc.util.VLCVideoLayout
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
@@ -542,26 +543,45 @@ fun PlayerScreen(
                 }
             },
     ) {
-        // Media3 Video Surface (controller disabled; SLATE owns 10-foot OSD)
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setKeepContentOnPlayerReset(false)
-                    setShutterBackgroundColor(android.graphics.Color.parseColor("#0C0C0E"))
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                    player = exoPlayer
-                }
-            },
-            update = { playerView ->
-                if (playerView.player !== exoPlayer) {
-                    playerView.player = exoPlayer
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        // Video Surface: Media3 PlayerView by default, or LibVLC VLCVideoLayout when fallback is active
+        if (uiState.usingVlcFallback) {
+            AndroidView(
+                factory = { ctx ->
+                    VLCVideoLayout(ctx).apply {
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        playerManager.vlcEngine.attachLayout(this)
+                    }
+                },
+                update = { vlcLayout ->
+                    playerManager.vlcEngine.attachLayout(vlcLayout)
+                },
+                onRelease = {
+                    playerManager.vlcEngine.detachLayout()
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setKeepContentOnPlayerReset(false)
+                        setShutterBackgroundColor(android.graphics.Color.parseColor("#0C0C0E"))
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        player = exoPlayer
+                    }
+                },
+                update = { playerView ->
+                    if (playerView.player !== exoPlayer) {
+                        playerView.player = exoPlayer
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // OSD Scrims + Top/Bottom Bars
         AnimatedVisibility(
@@ -628,6 +648,10 @@ fun PlayerScreen(
                     onZapChannel = onZapChannel,
                     onOpenDrawer = { drawer ->
                         activeDrawer = drawer
+                        bumpInteraction()
+                    },
+                    onToggleEngine = {
+                        playerManager.togglePlaybackEngine()
                         bumpInteraction()
                     },
                     onPlayNextEpisode = {
@@ -763,8 +787,10 @@ fun PlayerScreen(
             PlaybackErrorOverlay(
                 message = errorMsg,
                 hasMultipleSources = request.sources.size > 1,
+                usingVlcFallback = uiState.usingVlcFallback,
                 retryFocusRequester = retryFocusRequester,
                 onRetry = { playerManager.retryCurrentSource() },
+                onTryVlc = { playerManager.togglePlaybackEngine() },
                 onOpenSources = {
                     activeDrawer = PlayerDrawer.SOURCES
                 },

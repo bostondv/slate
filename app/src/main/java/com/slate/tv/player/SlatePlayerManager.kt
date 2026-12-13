@@ -84,6 +84,7 @@ data class PlayerUiState(
     val nextEpisodeCountdownSec: Int = 0,
     val episodeEnded: Boolean = false,
     val liveChannelUnreachable: Boolean = false,
+    val usingVlcFallback: Boolean = false,
 )
 
 /**
@@ -133,8 +134,79 @@ class SlatePlayerManager(
     private var observedVideoSize: VideoSize = VideoSize.UNKNOWN
     private val failedSourceIndices = mutableSetOf<Int>()
     private var liveDeadReportedForCurrentStream: Boolean = false
+    private var vlcFallbackAttemptedForCurrentSource: Boolean = false
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+
+    val vlcEngine: VlcFallbackEngine = VlcFallbackEngine(
+        context = appContext,
+        onPlayingChanged = { playing ->
+            if (_uiState.value.usingVlcFallback) {
+                _uiState.update { it.copy(isPlaying = playing, isBuffering = if (playing) false else it.isBuffering) }
+            }
+        },
+        onBufferingChanged = { buffering ->
+            if (_uiState.value.usingVlcFallback) {
+                _uiState.update { it.copy(isBuffering = buffering) }
+            }
+        },
+        onTimeChanged = { posMs, durMs ->
+            if (_uiState.value.usingVlcFallback) {
+                val request = currentRequest
+                if (request != null && request.mediaType != MediaType.LIVE_TV && posMs > 0L) {
+                    lastKnownPositionMs = posMs
+                }
+                _uiState.update { state ->
+                    val (showNext, countdown) = if (request != null) {
+                        computeNextEpisodeState(request, posMs, durMs)
+                    } else {
+                        false to 0
+                    }
+                    state.copy(
+                        positionMs = posMs,
+                        durationMs = durMs,
+                        showNextEpisodePrompt = showNext,
+                        nextEpisodeCountdownSec = countdown,
+                    )
+                }
+            }
+        },
+        onTracksChanged = { audio, subtitles ->
+            if (_uiState.value.usingVlcFallback) {
+                _uiState.update {
+                    it.copy(
+                        audioTracks = audio,
+                        subtitleTracks = subtitles,
+                        subtitlesEnabled = subtitles.any { t -> t.isSelected },
+                    )
+                }
+            }
+        },
+        onEnded = {
+            if (_uiState.value.usingVlcFallback) {
+                val request = currentRequest
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        episodeEnded = request?.mediaType == MediaType.SERIES && request.nextEpisode != null,
+                    )
+                }
+            }
+        },
+        onError = { msg ->
+            if (_uiState.value.usingVlcFallback) {
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        statusMessage = null,
+                        errorMessage = msg,
+                    )
+                }
+            }
+        },
+    )
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -304,7 +376,8 @@ class SlatePlayerManager(
             stopPositionTicker()
 
             val player = ensurePlayer()
-            // Strict single-connection IPTV safety: close active socket synchronously first.
+            // Strict single-connection IPTV safety: close active sockets synchronously first.
+            vlcEngine.stopAndRelease()
             player.stop()
             player.clearMediaItems()
 
@@ -312,6 +385,7 @@ class SlatePlayerManager(
             reconnectAttempts = 0
             failedSourceIndices.clear()
             liveDeadReportedForCurrentStream = false
+            vlcFallbackAttemptedForCurrentSource = false
             observedVideoSize = VideoSize.UNKNOWN
 
             if (request.sources.isEmpty()) {
@@ -372,6 +446,10 @@ class SlatePlayerManager(
     /** Toggles play/pause on the active player instance. */
     fun togglePlayPause() {
         runOnMain {
+            if (_uiState.value.usingVlcFallback) {
+                vlcEngine.togglePlayPause()
+                return@runOnMain
+            }
             val player = exoPlayer ?: return@runOnMain
             if (player.playbackState == Player.STATE_ENDED) {
                 player.seekTo(0L)
@@ -390,8 +468,13 @@ class SlatePlayerManager(
     /** Seeks relative to the current playback position by [deltaMs]. */
     fun seekBy(deltaMs: Long) {
         runOnMain {
-            val player = exoPlayer ?: return@runOnMain
             val request = currentRequest ?: return@runOnMain
+            if (_uiState.value.usingVlcFallback) {
+                if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp) return@runOnMain
+                vlcEngine.seekBy(deltaMs)
+                return@runOnMain
+            }
+            val player = exoPlayer ?: return@runOnMain
             if (request.mediaType == MediaType.LIVE_TV && !player.isCurrentMediaItemSeekable) {
                 return@runOnMain
             }
@@ -403,8 +486,13 @@ class SlatePlayerManager(
     /** Seeks to an absolute position [posMs], clamped to `[0, durationMs]`. */
     fun seekTo(posMs: Long) {
         runOnMain {
-            val player = exoPlayer ?: return@runOnMain
             val request = currentRequest ?: return@runOnMain
+            if (_uiState.value.usingVlcFallback) {
+                if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp) return@runOnMain
+                vlcEngine.seekTo(posMs)
+                return@runOnMain
+            }
+            val player = exoPlayer ?: return@runOnMain
             if (request.mediaType == MediaType.LIVE_TV && !player.isCurrentMediaItemSeekable) {
                 return@runOnMain
             }
@@ -448,10 +536,12 @@ class SlatePlayerManager(
                 maxOf(player.currentPosition.coerceAtLeast(0L), lastKnownPositionMs)
             }
 
+            vlcEngine.stopAndRelease()
             player.stop()
             player.clearMediaItems()
 
             liveDeadReportedForCurrentStream = false
+            vlcFallbackAttemptedForCurrentSource = false
             _uiState.update {
                 it.copy(
                     isBuffering = true,
@@ -461,6 +551,7 @@ class SlatePlayerManager(
                     videoQualityLabel = "",
                     errorMessage = null,
                     liveChannelUnreachable = false,
+                    usingVlcFallback = false,
                 )
             }
             showTransientStatus("Switched to ${targetSource.label}")
@@ -478,27 +569,105 @@ class SlatePlayerManager(
             reconnectJob = null
             reconnectAttempts = 0
 
+            val resumePos = if (request.mediaType == MediaType.LIVE_TV) 0L else lastKnownPositionMs
+            if (_uiState.value.usingVlcFallback) {
+                startVlcForSource(source, resumePos, "Retrying with VLC engine")
+                return@runOnMain
+            }
+
             val player = ensurePlayer()
+            vlcEngine.stopAndRelease()
             player.stop()
             player.clearMediaItems()
 
-            val resumePos = if (request.mediaType == MediaType.LIVE_TV) 0L else lastKnownPositionMs
             liveDeadReportedForCurrentStream = false
+            vlcFallbackAttemptedForCurrentSource = false
             _uiState.update {
                 it.copy(
                     isBuffering = true,
                     errorMessage = null,
                     statusMessage = null,
                     liveChannelUnreachable = false,
+                    usingVlcFallback = false,
                 )
             }
             prepareSource(source, resumePos)
         }
     }
 
+    /** Manually toggles between Media3 and LibVLC for the current stream. */
+    fun togglePlaybackEngine() {
+        runOnMain {
+            val request = currentRequest ?: return@runOnMain
+            val source = request.sources.getOrNull(_uiState.value.activeSourceIndex) ?: return@runOnMain
+            if (source.streamUrl.isBlank()) return@runOnMain
+
+            val resumePos = if (request.mediaType == MediaType.LIVE_TV && !request.isCatchUp) {
+                0L
+            } else {
+                lastKnownPositionMs
+            }
+
+            if (_uiState.value.usingVlcFallback) {
+                vlcEngine.stopAndRelease()
+                val player = ensurePlayer()
+                player.stop()
+                player.clearMediaItems()
+                vlcFallbackAttemptedForCurrentSource = false
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = true,
+                        errorMessage = null,
+                        usingVlcFallback = false,
+                        audioTracks = emptyList(),
+                        subtitleTracks = emptyList(),
+                    )
+                }
+                showTransientStatus("Switched to Media3 engine")
+                prepareSource(source, resumePos)
+            } else {
+                startVlcForSource(source, resumePos, "Switched to VLC engine")
+            }
+        }
+    }
+
+    private fun startVlcForSource(source: SourceOption, startPositionMs: Long, bannerMessage: String) {
+        zapJob?.cancel()
+        zapJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        stopPositionTicker()
+
+        // Strict single-connection IPTV safety: synchronously close Media3 socket before opening VLC
+        exoPlayer?.let {
+            runCatching { it.stop() }
+            runCatching { it.clearMediaItems() }
+        }
+        vlcFallbackAttemptedForCurrentSource = true
+        _uiState.update {
+            it.copy(
+                isPlaying = false,
+                isBuffering = true,
+                errorMessage = null,
+                liveChannelUnreachable = false,
+                usingVlcFallback = true,
+                videoQualityLabel = "VLC",
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+            )
+        }
+        showTransientStatus(bannerMessage)
+        vlcEngine.play(source.streamUrl, startPositionMs)
+    }
+
     /** Selects a specific audio track from [PlayerUiState.audioTracks]. */
     fun selectAudioTrack(groupIndex: Int, trackIndex: Int) {
         runOnMain {
+            if (_uiState.value.usingVlcFallback || groupIndex == VlcFallbackEngine.VLC_TRACK_GROUP) {
+                vlcEngine.selectAudioTrack(trackIndex)
+                return@runOnMain
+            }
             val player = exoPlayer ?: return@runOnMain
             val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return@runOnMain
             if (group.type != C.TRACK_TYPE_AUDIO || trackIndex !in 0 until group.length) return@runOnMain
@@ -519,6 +688,10 @@ class SlatePlayerManager(
      */
     fun selectSubtitleTrack(groupIndex: Int, trackIndex: Int) {
         runOnMain {
+            if (_uiState.value.usingVlcFallback || groupIndex == VlcFallbackEngine.VLC_TRACK_GROUP) {
+                if (trackIndex < 0) vlcEngine.disableSubtitles() else vlcEngine.selectSubtitleTrack(trackIndex)
+                return@runOnMain
+            }
             if (groupIndex < 0 || trackIndex < 0) {
                 disableSubtitles()
                 return@runOnMain
@@ -542,6 +715,10 @@ class SlatePlayerManager(
     /** Disables all text/subtitle track rendering. */
     fun disableSubtitles() {
         runOnMain {
+            if (_uiState.value.usingVlcFallback) {
+                vlcEngine.disableSubtitles()
+                return@runOnMain
+            }
             val player = exoPlayer ?: return@runOnMain
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
@@ -569,12 +746,14 @@ class SlatePlayerManager(
             statusBannerJob = null
             stopPositionTicker()
 
+            vlcEngine.stopAndRelease()
             teardownPlayerSync()
             releaseLoudnessEnhancer()
             currentRequest = null
             reconnectAttempts = 0
             failedSourceIndices.clear()
             liveDeadReportedForCurrentStream = false
+            vlcFallbackAttemptedForCurrentSource = false
             _uiState.value = PlayerUiState()
         }
     }
@@ -698,6 +877,11 @@ class SlatePlayerManager(
                     }
                 }
             } else {
+                val activeSource = request.sources.getOrNull(_uiState.value.activeSourceIndex)
+                if (!isPermanentHttp && !vlcFallbackAttemptedForCurrentSource && activeSource != null && activeSource.streamUrl.isNotBlank() && isDecoderOrParsingError(error)) {
+                    startVlcForSource(activeSource, 0L, "Codec fallback · Switched to VLC")
+                    return
+                }
                 val exhaustedReconnects = reconnectAttempts >= RECONNECT_BACKOFF_MS.size
                 val isDeadChannel = isPermanentHttp || exhaustedReconnects
                 if (isDeadChannel && !liveDeadReportedForCurrentStream) {
@@ -747,6 +931,14 @@ class SlatePlayerManager(
             showTransientStatus("Switched to backup source")
             prepareSource(backup, resumePos)
         } else {
+            val activeSource = request.sources.getOrNull(currentIdx)
+            val httpCode = extractHttpStatusCode(error.cause)
+            val isPermanentHttp = httpCode == 401 || httpCode == 403 || httpCode == 404 || httpCode == 410
+            if (!isPermanentHttp && !vlcFallbackAttemptedForCurrentSource && activeSource != null && activeSource.streamUrl.isNotBlank()) {
+                val resumePos = maxOf(lastKnownPositionMs, request.startPositionMs)
+                startVlcForSource(activeSource, resumePos, "Codec fallback · Switched to VLC")
+                return
+            }
             _uiState.update {
                 it.copy(
                     isPlaying = false,
@@ -755,6 +947,23 @@ class SlatePlayerManager(
                     errorMessage = formatPlaybackError(error),
                 )
             }
+        }
+    }
+
+    private fun isDecoderOrParsingError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> true
+            else -> false
         }
     }
 

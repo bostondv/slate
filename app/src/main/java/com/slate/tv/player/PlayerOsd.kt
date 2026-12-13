@@ -140,7 +140,10 @@ internal fun PlayerTopBar(
             if (request.mediaType == MediaType.LIVE_TV) {
                 LiveBadgePill()
             }
-            if (uiState.videoQualityLabel.isNotBlank()) {
+            if (uiState.usingVlcFallback) {
+                ArchivalTechPill(text = "VLC ENGINE")
+            }
+            if (uiState.videoQualityLabel.isNotBlank() && uiState.videoQualityLabel != "VLC") {
                 ArchivalTechPill(text = uiState.videoQualityLabel)
             }
             if (uiState.activeSourceLabel.isNotBlank() && request.sources.size > 1) {
@@ -164,6 +167,7 @@ internal fun PlayerBottomBar(
     onSeekDelta: (Long) -> Unit,
     onZapChannel: ((Int) -> Unit)?,
     onOpenDrawer: (PlayerDrawer) -> Unit,
+    onToggleEngine: () -> Unit,
     onPlayNextEpisode: () -> Unit,
     onWatchFromBeginningVod: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -237,6 +241,12 @@ internal fun PlayerBottomBar(
                 label = "Subtitles",
                 icon = Icons.Rounded.ClosedCaption,
                 onClick = { onOpenDrawer(PlayerDrawer.SUBTITLES) },
+            )
+
+            OsdActionButton(
+                label = if (uiState.usingVlcFallback) "Use Media3" else "Use VLC",
+                icon = Icons.Rounded.Replay,
+                onClick = onToggleEngine,
             )
 
             val hasMatchedVod = request.mediaType == MediaType.LIVE_TV &&
@@ -753,8 +763,10 @@ internal fun NextEpisodeCard(
 internal fun PlaybackErrorOverlay(
     message: String,
     hasMultipleSources: Boolean,
+    usingVlcFallback: Boolean,
     retryFocusRequester: FocusRequester,
     onRetry: () -> Unit,
+    onTryVlc: () -> Unit,
     onOpenSources: () -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -788,6 +800,11 @@ internal fun PlaybackErrorOverlay(
                 isPrimary = true,
                 modifier = Modifier.focusRequester(retryFocusRequester),
                 onClick = onRetry,
+            )
+            OsdActionButton(
+                label = if (usingVlcFallback) "Try Media3" else "Try VLC",
+                icon = Icons.Rounded.Replay,
+                onClick = onTryVlc,
             )
             if (hasMultipleSources) {
                 OsdActionButton(
