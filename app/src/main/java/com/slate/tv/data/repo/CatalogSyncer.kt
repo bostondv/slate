@@ -181,10 +181,13 @@ internal class CatalogSyncer(
         val mergedSeriesSources = ArrayList<VodSourceEntity>()
         val seriesRankOffsets = HashMap<String, Int>()
 
-        val allVodCategories = ArrayList<VodCategoryEntity>()
+        val allMovieCategories = ArrayList<VodCategoryEntity>()
+        val allSeriesCategories = ArrayList<VodCategoryEntity>()
         val syncedStats = ArrayList<Triple<Long, Triple<Int, Int, Int>, Long>>()
 
         var totalLiveCount = 0
+        var anyMoviesSucceeded = false
+        var anySeriesSucceeded = false
         var lastError: Exception? = null
         var succeededCount = 0
 
@@ -197,6 +200,8 @@ internal class CatalogSyncer(
                 val matchedMovies: MatchedVodResult
                 val seriesCats: List<VodCategoryEntity>
                 val matchedSeries: MatchedVodResult
+                val moviesOk: Boolean
+                val seriesOk: Boolean
 
                 if (playlist.protocol == "M3U") {
                     _syncProgress.value = _syncProgress.value.copy(
@@ -210,6 +215,8 @@ internal class CatalogSyncer(
                     matchedMovies = m3u.movies
                     seriesCats = m3u.seriesCategories
                     matchedSeries = m3u.series
+                    moviesOk = true
+                    seriesOk = true
                 } else {
                     val sectionErrors = mutableListOf<Throwable>()
 
@@ -224,7 +231,7 @@ internal class CatalogSyncer(
                     liveCount = liveResult.getOrElse { e ->
                         sectionErrors.add(e)
                         Log.w(TAG, "Live TV sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
-                        0
+                        liveDao.countChannels(playlist.id)
                     }
 
                     _syncProgress.value = _syncProgress.value.copy(
@@ -236,6 +243,7 @@ internal class CatalogSyncer(
                     val movResult = runCatching {
                         fetchAndMatchXtreamMovies(playlist, prefLang, movieMatcher, nowMs)
                     }.onFailure { if (it is CancellationException) throw it }
+                    moviesOk = movResult.isSuccess
                     val mov = movResult.getOrElse { e ->
                         sectionErrors.add(e)
                         Log.w(TAG, "Movies sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
@@ -254,6 +262,7 @@ internal class CatalogSyncer(
                     val serResult = runCatching {
                         fetchAndMatchXtreamSeries(playlist, prefLang, seriesMatcher, nowMs)
                     }.onFailure { if (it is CancellationException) throw it }
+                    seriesOk = serResult.isSuccess
                     val ser = serResult.getOrElse { e ->
                         sectionErrors.add(e)
                         Log.w(TAG, "Series sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
@@ -269,28 +278,35 @@ internal class CatalogSyncer(
                 }
 
                 totalLiveCount += liveCount
-                allVodCategories.addAll(movieCats)
-                allVodCategories.addAll(seriesCats)
+                if (moviesOk) {
+                    anyMoviesSucceeded = true
+                    allMovieCategories.addAll(movieCats)
+                    mergeMatchedVod(
+                        playlistId = playlist.id,
+                        matched = matchedMovies,
+                        mergedItems = mergedMovies,
+                        mergedSources = mergedMovieSources,
+                        rankOffsets = movieRankOffsets,
+                    )
+                }
+                if (seriesOk) {
+                    anySeriesSucceeded = true
+                    allSeriesCategories.addAll(seriesCats)
+                    mergeMatchedVod(
+                        playlistId = playlist.id,
+                        matched = matchedSeries,
+                        mergedItems = mergedSeries,
+                        mergedSources = mergedSeriesSources,
+                        rankOffsets = seriesRankOffsets,
+                    )
+                }
 
-                mergeMatchedVod(
-                    playlistId = playlist.id,
-                    matched = matchedMovies,
-                    mergedItems = mergedMovies,
-                    mergedSources = mergedMovieSources,
-                    rankOffsets = movieRankOffsets,
-                )
-                mergeMatchedVod(
-                    playlistId = playlist.id,
-                    matched = matchedSeries,
-                    mergedItems = mergedSeries,
-                    mergedSources = mergedSeriesSources,
-                    rankOffsets = seriesRankOffsets,
-                )
-
+                val reportedMovies = if (moviesOk) matchedMovies.items.size else vodDao.countByMediaType(playlist.id, "MOVIE")
+                val reportedSeries = if (seriesOk) matchedSeries.items.size else vodDao.countByMediaType(playlist.id, "SERIES")
                 syncedStats.add(
                     Triple(
                         playlist.id,
-                        Triple(matchedMovies.items.size, matchedSeries.items.size, liveCount),
+                        Triple(reportedMovies, reportedSeries, liveCount),
                         System.currentTimeMillis(),
                     ),
                 )
@@ -308,15 +324,22 @@ internal class CatalogSyncer(
             throw lastError
         }
 
-        val combinedItems = ArrayList<VodItemEntity>(mergedMovies.size + mergedSeries.size).apply {
-            addAll(mergedMovies.values)
-            addAll(mergedSeries.values)
+        if (anyMoviesSucceeded) {
+            vodDao.replaceAllVodDataForType(
+                mediaType = "MOVIE",
+                categories = allMovieCategories,
+                items = mergedMovies.values.toList(),
+                sources = mergedMovieSources,
+            )
         }
-        val combinedSources = ArrayList<VodSourceEntity>(mergedMovieSources.size + mergedSeriesSources.size).apply {
-            addAll(mergedMovieSources)
-            addAll(mergedSeriesSources)
+        if (anySeriesSucceeded) {
+            vodDao.replaceAllVodDataForType(
+                mediaType = "SERIES",
+                categories = allSeriesCategories,
+                items = mergedSeries.values.toList(),
+                sources = mergedSeriesSources,
+            )
         }
-        vodDao.replaceAllVodData(allVodCategories, combinedItems, combinedSources)
 
         for ((plId, counts, finishedMs) in syncedStats) {
             playlistDao.updateSyncStats(
@@ -1037,40 +1060,30 @@ internal class CatalogSyncer(
     }
 
     internal suspend fun rebuildSearchIndex(playlistId: Long? = null) {
-        database.withTransaction {
-            searchDao.clearAll()
-        }
-
-        val buffer = ArrayList<SearchIndexFts>(BATCH_SIZE)
-        suspend fun flush() {
-            if (buffer.isNotEmpty()) {
-                val batch = buffer.toList()
-                buffer.clear()
-                database.withTransaction {
-                    searchDao.insertBatch(batch)
-                }
-            }
-        }
-
         val movies = if (playlistId != null) {
             vodDao.getItemsByMediaType(playlistId, "MOVIE")
         } else {
             vodDao.getAllActiveItemsByMediaType("MOVIE")
         }
+        val series = if (playlistId != null) {
+            vodDao.getItemsByMediaType(playlistId, "SERIES")
+        } else {
+            vodDao.getAllActiveItemsByMediaType("SERIES")
+        }
+        val channels = (if (playlistId != null) {
+            liveDao.getRawChannels(playlistId)
+        } else {
+            liveDao.getAllActiveRawChannels()
+        }).filterNot { it.isDead }
+
+        val allEntries = ArrayList<SearchIndexFts>(movies.size + series.size + channels.size)
         for (m in movies) {
             val sub = listOfNotNull(
                 m.releaseYear.takeIf { it > 0 }?.toString(),
                 "Movie",
                 m.bestQualityLabel.takeIf { it.isNotBlank() },
             ).joinToString(" · ")
-            buffer.add(SearchIndexFts(m.itemKey, "MOVIE", m.title, sub))
-            if (buffer.size >= BATCH_SIZE) flush()
-        }
-
-        val series = if (playlistId != null) {
-            vodDao.getItemsByMediaType(playlistId, "SERIES")
-        } else {
-            vodDao.getAllActiveItemsByMediaType("SERIES")
+            allEntries.add(SearchIndexFts(m.itemKey, "MOVIE", m.title, sub))
         }
         for (s in series) {
             val sub = listOfNotNull(
@@ -1078,22 +1091,20 @@ internal class CatalogSyncer(
                 "Series",
                 s.bestQualityLabel.takeIf { it.isNotBlank() },
             ).joinToString(" · ")
-            buffer.add(SearchIndexFts(s.itemKey, "SERIES", s.title, sub))
-            if (buffer.size >= BATCH_SIZE) flush()
+            allEntries.add(SearchIndexFts(s.itemKey, "SERIES", s.title, sub))
         }
-
-        val channels = (if (playlistId != null) {
-            liveDao.getRawChannels(playlistId)
-        } else {
-            liveDao.getAllActiveRawChannels()
-        }).filterNot { it.isDead }
         for (c in channels) {
             val sub = listOf("Live TV", c.categoryName).filter { it.isNotBlank() }.joinToString(" · ")
-            buffer.add(SearchIndexFts(c.channelKey, "LIVE_TV", c.name, sub))
-            if (buffer.size >= BATCH_SIZE) flush()
+            allEntries.add(SearchIndexFts(c.channelKey, "LIVE_TV", c.name, sub))
         }
 
-        flush()
+        // Atomic swap inside one transaction so search_index is never transiently empty during sync
+        database.withTransaction {
+            searchDao.clearAll()
+            allEntries.chunked(BATCH_SIZE).forEach { batch ->
+                searchDao.insertBatch(batch)
+            }
+        }
     }
 
     companion object {

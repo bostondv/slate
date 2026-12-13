@@ -215,6 +215,30 @@ interface VodDao {
     @Query("DELETE FROM vod_categories")
     suspend fun deleteAllCategories()
 
+    @Query("DELETE FROM vod_items WHERE mediaType = :mediaType")
+    suspend fun deleteAllItemsByType(mediaType: String)
+
+    @Query("DELETE FROM vod_sources WHERE sourceId LIKE ('%:' || :mediaType || ':%')")
+    suspend fun deleteAllSourcesByType(mediaType: String)
+
+    @Query("DELETE FROM vod_categories WHERE mediaType = :mediaType")
+    suspend fun deleteAllCategoriesByType(mediaType: String)
+
+    @Transaction
+    suspend fun replaceAllVodDataForType(
+        mediaType: String,
+        categories: List<VodCategoryEntity>,
+        items: List<VodItemEntity>,
+        sources: List<VodSourceEntity>,
+    ) {
+        deleteAllSourcesByType(mediaType)
+        deleteAllItemsByType(mediaType)
+        deleteAllCategoriesByType(mediaType)
+        categories.chunked(500).forEach { insertCategories(it) }
+        items.chunked(500).forEach { insertItems(it) }
+        sources.chunked(500).forEach { insertSources(it) }
+    }
+
     @Transaction
     suspend fun replaceAllVodData(
         categories: List<VodCategoryEntity>,
@@ -335,6 +359,17 @@ interface VodDao {
         """,
     )
     suspend fun getAllActiveMatchedItemsByMediaType(mediaType: String): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT v.* FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1 AND LOWER(v.title) LIKE :likePattern
+        ORDER BY v.popularity DESC, v.qualityScore DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchActiveItemsByTitle(likePattern: String, limit: Int = 150): List<VodItemEntity>
 
     @Query(
         """
@@ -506,6 +541,21 @@ interface LiveDao {
 
     @Query("SELECT $CHANNEL_SELECT WHERE c.channelKey IN (:keys)")
     suspend fun getChannelsByKeys(keys: List<String>, profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1 AND c.isDead = 0 AND LOWER(c.name) LIKE :likePattern
+        ORDER BY COALESCE(p.isFavorite, 0) DESC, pl.priority DESC, c.channelNum ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchActiveChannelsByName(
+        likePattern: String,
+        profileId: Long,
+        limit: Int = 80,
+    ): List<LiveChannelEntity>
 
     /** Raw rows without the profile overlay, for sync merges. */
     @Query("SELECT * FROM live_channels WHERE playlistId = :playlistId")

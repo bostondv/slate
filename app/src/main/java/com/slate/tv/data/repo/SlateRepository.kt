@@ -1043,56 +1043,75 @@ class SlateRepository(
     }
 
     override suspend fun search(query: String): SearchResultsModel = withContext(Dispatchers.IO) {
-        val ftsQuery = buildFtsPrefixQuery(query)
-        if (ftsQuery.isEmpty()) return@withContext SearchResultsModel(query = query)
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext SearchResultsModel(query = query)
 
-        val hits = searchDao.search(ftsQuery, limit = 300)
-        if (hits.isEmpty()) return@withContext SearchResultsModel(query = query)
+        val ftsQuery = buildFtsPrefixQuery(trimmed)
+        val hits = if (ftsQuery.isNotEmpty()) {
+            runCatching { searchDao.search(ftsQuery, limit = 300) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
 
-        val vodKeys = hits.filter { it.mediaType != "LIVE_TV" }.map { it.itemKey }
-        val liveKeys = hits.filter { it.mediaType == "LIVE_TV" }.map { it.itemKey }
+        val vodKeys = hits.filter { it.mediaType != "LIVE_TV" }.map { it.itemKey }.distinct()
+        val liveKeys = hits.filter { it.mediaType == "LIVE_TV" }.map { it.itemKey }.distinct()
 
         val isKids = isKidsProfileActive()
-        val approvedKeys = if (isKids && liveKeys.isNotEmpty()) {
+        val approvedKeys = if (isKids) {
             channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
         } else {
             emptySet()
         }
 
-        val vodByKey = if (vodKeys.isNotEmpty()) {
+        val vodMap = LinkedHashMap<String, VodItemEntity>()
+        if (vodKeys.isNotEmpty()) {
             vodDao.getItemsByKeys(vodKeys)
                 .let { if (isKids) it.filter { v -> KidsFilter.isSafeForKids(v) } else it }
-                .associateBy { it.itemKey }
-        } else {
-            emptyMap()
+                .forEach { vodMap[it.itemKey] = it }
         }
-        val liveByKey = if (liveKeys.isNotEmpty()) {
+        // Always augment/fallback with direct SQL LIKE so search works even if FTS is empty/mid-sync or query is a substring
+        val likePattern = "%${trimmed.lowercase(Locale.US)}%"
+        if (vodMap.size < 30) {
+            vodDao.searchActiveItemsByTitle(likePattern, limit = 150)
+                .let { if (isKids) it.filter { v -> KidsFilter.isSafeForKids(v) } else it }
+                .forEach { vodMap.putIfAbsent(it.itemKey, it) }
+        }
+
+        val liveMap = LinkedHashMap<String, LiveChannelEntity>()
+        if (liveKeys.isNotEmpty()) {
             liveDao.getChannelsByKeys(liveKeys, profileId)
                 .let { if (isKids) it.filter { ch -> KidsFilter.isSafeLiveForKids(ch, approvedKeys) } else it }
-                .associateBy { it.channelKey }
-        } else {
-            emptyMap()
+                .forEach { liveMap[it.channelKey] = it }
+        }
+        if (liveMap.size < 10) {
+            liveDao.searchActiveChannelsByName(likePattern, profileId, limit = 80)
+                .let { if (isKids) it.filter { ch -> KidsFilter.isSafeLiveForKids(ch, approvedKeys) } else it }
+                .forEach { liveMap.putIfAbsent(it.channelKey, it) }
+        }
+
+        if (vodMap.isEmpty() && liveMap.isEmpty()) {
+            return@withContext SearchResultsModel(query = query)
         }
 
         val nowMs = System.currentTimeMillis()
-        val epgMap = if (liveByKey.isNotEmpty()) loadCurrentAndNextEpgMap(nowMs) else emptyMap()
+        val epgMap = if (liveMap.isNotEmpty()) loadCurrentAndNextEpgMap(nowMs) else emptyMap()
 
         val movies = mutableListOf<MediaCardModel>()
         val series = mutableListOf<MediaCardModel>()
         val live = mutableListOf<LiveCardModel>()
 
-        for (hit in hits) {
-            when (hit.mediaType) {
-                "MOVIE" -> vodByKey[hit.itemKey]?.let { movies.add(RowEngine.toMediaCard(it)) }
-                "SERIES" -> vodByKey[hit.itemKey]?.let { series.add(RowEngine.toMediaCard(it)) }
-                "LIVE_TV" -> liveByKey[hit.itemKey]?.let { ch ->
-                    live.add(RowEngine.toLiveCard(ch, epgMap[ch.epgChannelId].orEmpty(), emptyMap(), nowMs))
-                }
+        for (vod in vodMap.values) {
+            when (vod.mediaType) {
+                "MOVIE" -> movies.add(RowEngine.toMediaCard(vod))
+                "SERIES" -> series.add(RowEngine.toMediaCard(vod))
             }
         }
+        for (ch in liveMap.values) {
+            live.add(RowEngine.toLiveCard(ch, epgMap[ch.epgChannelId].orEmpty(), emptyMap(), nowMs))
+        }
 
-        val normQuery = TitleNormalizer.normalizeTitle(query)
-        val popularity = vodByKey.mapValues { it.value.popularity }
+        val normQuery = TitleNormalizer.normalizeTitle(trimmed)
+        val popularity = vodMap.mapValues { it.value.popularity }
         val vodOrder = compareByDescending<MediaCardModel> { searchRelevance(normQuery, it.title) }
             .thenByDescending { popularity[it.itemKey] ?: 0f }
             .thenByDescending { it.rating }
