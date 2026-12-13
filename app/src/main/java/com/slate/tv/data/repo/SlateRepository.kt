@@ -191,9 +191,20 @@ class SlateRepository(
         }
         refreshProfiles()
 
+        var allStored = playlistDao.getAll()
+        if (allStored.isEmpty()) {
+            val mirrored = loadMirroredPlaylists()
+            if (mirrored.isNotEmpty()) {
+                database.withTransaction {
+                    mirrored.forEach { playlistDao.insertOrReplace(it.copy(id = 0)) }
+                }
+                allStored = playlistDao.getAll()
+            }
+        }
+
         var activePlaylists = playlistDao.getActivePlaylists()
         if (activePlaylists.isEmpty()) {
-            val existing = playlistDao.getAll().firstOrNull()
+            val existing = allStored.firstOrNull()
             if (existing != null) {
                 val enabled = existing.copy(isActive = true)
                 playlistDao.insertOrReplace(enabled)
@@ -1178,14 +1189,14 @@ class SlateRepository(
         withContext(Dispatchers.IO) {
             playlistDao.setEnabled(playlistId, enabled)
             cachedHomeFeed = null
-            refreshPlaylists()
+            refreshPlaylists(allowEmptyMirror = true)
         }
 
     override suspend fun setPlaylistPriority(playlistId: Long, priority: Int) =
         withContext(Dispatchers.IO) {
             playlistDao.setPriority(playlistId, priority)
             cachedHomeFeed = null
-            refreshPlaylists()
+            refreshPlaylists(allowEmptyMirror = true)
         }
 
     override suspend fun deletePlaylist(playlistId: Long) =
@@ -1199,7 +1210,7 @@ class SlateRepository(
                 playlistDao.deleteById(playlistId)
             }
             cachedHomeFeed = null
-            refreshPlaylists()
+            refreshPlaylists(allowEmptyMirror = true)
         }
 
     // Phase 3: Profiles & Kids Mode
@@ -1605,10 +1616,26 @@ class SlateRepository(
         return profileDao.get(profileId)?.isKids == true
     }
 
-    private suspend fun refreshPlaylists() {
+    private suspend fun refreshPlaylists(allowEmptyMirror: Boolean = false) {
         val all = playlistDao.getAll()
         _allPlaylists.value = all
         _activePlaylist.value = all.firstOrNull { it.isActive }
+        if (all.isNotEmpty() || allowEmptyMirror) {
+            persistPlaylistsMirror(all)
+        }
+    }
+
+    private fun persistPlaylistsMirror(playlists: List<PlaylistConfigEntity>) {
+        runCatching {
+            val json = encodePlaylistsMirror(playlists)
+            prefs.edit().putString(KEY_PLAYLISTS_MIRROR, json).commit()
+        }
+    }
+
+    private fun loadMirroredPlaylists(): List<PlaylistConfigEntity> {
+        val raw = prefs.getString(KEY_PLAYLISTS_MIRROR, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching { decodePlaylistsMirror(raw) }.getOrDefault(emptyList())
     }
 
     private suspend fun refreshProfiles() {
@@ -1733,8 +1760,58 @@ class SlateRepository(
         private const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_language"
         private const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_language"
         private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
+        private const val KEY_PLAYLISTS_MIRROR = "playlists_mirror_json"
         private const val SNAPSHOT_TTL_MS = CatalogSyncer.SNAPSHOT_TTL_MS
         private const val STARTUP_REFRESH_COOLDOWN_MS = 2L * 60L * 1000L
+
+        internal fun encodePlaylistsMirror(playlists: List<PlaylistConfigEntity>): String {
+            val arr = org.json.JSONArray()
+            for (p in playlists) {
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("name", p.name)
+                        put("protocol", p.protocol)
+                        put("host", p.host)
+                        put("username", p.username)
+                        put("password", p.password)
+                        put("m3uUrl", p.m3uUrl)
+                        put("xmltvUrl", p.xmltvUrl)
+                        put("preferredLanguage", p.preferredLanguage)
+                        put("isActive", p.isActive)
+                        put("priority", p.priority)
+                    },
+                )
+            }
+            return arr.toString()
+        }
+
+        internal fun decodePlaylistsMirror(raw: String): List<PlaylistConfigEntity> {
+            val arr = org.json.JSONArray(raw)
+            val result = ArrayList<PlaylistConfigEntity>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val protocol = o.optString("protocol", "XTREAM").ifBlank { "XTREAM" }
+                val host = o.optString("host", "")
+                val m3uUrl = o.optString("m3uUrl", "")
+                if (protocol == "M3U" && m3uUrl.isBlank()) continue
+                if (protocol != "M3U" && host.isBlank()) continue
+                result.add(
+                    PlaylistConfigEntity(
+                        name = o.optString("name", "My Playlist").ifBlank { "My Playlist" },
+                        protocol = protocol,
+                        host = host,
+                        username = o.optString("username", ""),
+                        password = o.optString("password", ""),
+                        m3uUrl = m3uUrl,
+                        xmltvUrl = o.optString("xmltvUrl", ""),
+                        preferredLanguage = o.optString("preferredLanguage", "EN").ifBlank { "EN" },
+                        isActive = o.optBoolean("isActive", true),
+                        priority = o.optInt("priority", 0),
+                    ),
+                )
+            }
+            return result
+        }
 
         private val FTS_TOKEN_REGEX = Regex("""[\p{L}\p{N}]+""")
 

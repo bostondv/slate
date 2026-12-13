@@ -74,7 +74,7 @@ class SlateViewModel(
     init {
         viewModelScope.launch {
             repository.bootstrapInitialState()
-            val hasPlaylist = repository.activePlaylist.value != null
+            val hasPlaylist = repository.activePlaylist.value != null || repository.allPlaylists.value.isNotEmpty()
             _uiState.update {
                 it.copy(
                     isBootstrapping = false,
@@ -83,11 +83,11 @@ class SlateViewModel(
             }
         }
 
-        // Auto-dismiss onboarding QR overlay as soon as a playlist arrives (e.g. via phone Wi-Fi push)
+        // Auto-dismiss onboarding QR overlay as soon as a playlist arrives (e.g. via phone Wi-Fi push or Room flow)
         viewModelScope.launch {
             var previousId: Long? = null
             repository.activePlaylist.collect { playlist ->
-                if (playlist != null && previousId == null) {
+                if (playlist != null) {
                     _uiState.update { state ->
                         if (state.showQrSetup) {
                             state.copy(
@@ -95,8 +95,10 @@ class SlateViewModel(
                                 activeDestination = NavDestination.HOME,
                                 refreshNonce = state.refreshNonce + 1,
                             )
-                        } else {
+                        } else if (previousId == null) {
                             state.copy(refreshNonce = state.refreshNonce + 1)
+                        } else {
+                            state
                         }
                     }
                 }
