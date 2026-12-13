@@ -1,0 +1,222 @@
+package com.slate.tv.domain
+
+enum class MediaType {
+    LIVE_TV,
+    MOVIE,
+    SERIES,
+}
+
+enum class NavDestination(val label: String) {
+    SEARCH("Search"),
+    HOME("Home"),
+    LIVE_TV("Live TV"),
+    MOVIES("Movies"),
+    SERIES("Series"),
+    PROVIDERS("Providers"),
+    LIBRARY("Library"),
+    SETTINGS("Settings"),
+}
+
+enum class CatalogSubTab(val label: String) {
+    DISCOVER("Discover"),
+    GENRES("Genres"),
+    PROVIDERS("Providers"),
+    SAVED("Saved"),
+    HISTORY("History"),
+    FOLDERS("Folders"),
+}
+
+enum class LiveSubTab(val label: String) {
+    GUIDE("Guide"),
+    FAVORITES("Favorites"),
+    RECENT("Recent"),
+    CATEGORIES("Categories"),
+    ALL("All Channels"),
+}
+
+enum class LibrarySubTab(val label: String) {
+    CONTINUE("Continue"),
+    SAVED("Saved"),
+    HISTORY("History"),
+    FAV_CHANNELS("Fav Channels"),
+}
+
+data class MediaCardModel(
+    val itemKey: String,
+    val mediaType: MediaType,
+    val tmdbId: Int?,
+    val title: String,
+    val year: Int,
+    val rating: Float,
+    val runtime: Int,
+    val posterUrl: String,
+    val backdropUrl: String,
+    val qualityBadge: String,
+    val sourceCount: Int,
+    val providerName: String = "",
+    val providerAccentHex: Long = 0xFF3B82F6,
+    val synopsis: String = "",
+    val techReadout: String = "",
+    val progressFraction: Float = 0f,
+    val episodeLabel: String = "",
+)
+
+data class LiveCardModel(
+    val channelKey: String,
+    val streamId: String,
+    val channelNum: Int,
+    val channelName: String,
+    val categoryId: String,
+    val categoryName: String,
+    val logoUrl: String,
+    val streamUrl: String,
+    val isFavorite: Boolean,
+    val nowTitle: String,
+    val nowDescription: String,
+    val nextTitle: String,
+    val remainingLabel: String,
+    val progressFraction: Float,
+    val qualityLabel: String,
+    val backdropUrl: String = "", // populated ONLY when EPG high-confidence matches TMDB
+    val matchedVodItemKey: String? = null,
+    val hasGuide: Boolean = false, // a real (non-placeholder) programme is on now
+)
+
+enum class ShelfCardStyle {
+    POSTER_2_3,
+    CONTINUE_16_9,
+    LIVE_16_9,
+}
+
+data class ShelfRowModel(
+    val id: String,
+    val title: String,
+    val mediaType: MediaType, // Strict purity: every row is exclusively LIVE_TV, MOVIE, or SERIES
+    val accentHex: Long,
+    val sortCue: String,
+    val cardStyle: ShelfCardStyle,
+    val vodItems: List<MediaCardModel> = emptyList(),
+    val liveItems: List<LiveCardModel> = emptyList(),
+)
+
+data class HeroStageModel(
+    val itemKey: String,
+    val mediaType: MediaType,
+    val title: String,
+    val providerLabel: String,
+    val providerAccentHex: Long,
+    val typeLabel: String,
+    val rating: Float,
+    val year: Int,
+    val lengthLabel: String,
+    val qualityBadge: String,
+    val synopsis: String,
+    val playLabel: String,
+    val sourceCount: Int,
+    val techReadout: String,
+    val backdropUrl: String,
+    val isLive: Boolean = false,
+    val liveChannel: LiveCardModel? = null,
+)
+
+/** A channel row in the Guide grid. */
+data class GuideChannelModel(
+    val channelKey: String,
+    val epgChannelId: String,
+    val channelNum: Int,
+    val name: String,
+    val logoUrl: String,
+    val isFavorite: Boolean,
+    /** Days of provider archive; 0 when the channel has no catch-up. */
+    val catchUpDays: Int,
+)
+
+data class GuideProgrammeModel(
+    val epgChannelId: String,
+    val title: String,
+    val description: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+data class SourceOption(
+    val sourceId: String,
+    val streamUrl: String,
+    val label: String,
+    val rawTitle: String,
+    val languageTag: String,
+    val qualityLabel: String,
+    val isCam: Boolean,
+    val isPrimary: Boolean,
+)
+
+data class EpisodeModel(
+    val episodeId: String,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val title: String,
+    val overview: String,
+    val durationLabel: String,
+    val stillUrl: String,
+    val streamUrl: String,
+    val progressFraction: Float = 0f,
+    val completed: Boolean = false,
+)
+
+data class TitleDetailModel(
+    val card: MediaCardModel,
+    val overview: String,
+    val cast: List<String>,
+    val genres: List<String>,
+    val certification: String,
+    val isSaved: Boolean,
+    val sources: List<SourceOption>,
+    val seasons: Map<Int, List<EpisodeModel>> = emptyMap(),
+    val relatedPlayable: List<MediaCardModel> = emptyList(),
+    val resumePositionMs: Long = 0L,
+    val resumeEpisodeId: String = "",
+)
+
+data class PlaybackRequest(
+    val itemKey: String,
+    val title: String,
+    val subtitle: String,
+    val mediaType: MediaType,
+    val sources: List<SourceOption>,
+    val initialSourceIndex: Int = 0,
+    val startPositionMs: Long = 0L,
+    val posterUrl: String = "",
+    val backdropUrl: String = "",
+    val seasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
+    val episodeId: String = "",
+    val nextEpisode: EpisodeModel? = null,
+    val liveChannel: LiveCardModel? = null,
+    /** Replay of a past programme from the provider archive: seekable, but never saved as history. */
+    val isCatchUp: Boolean = false,
+)
+
+data class SyncProgress(
+    val isRunning: Boolean = false,
+    val stage: String = "",
+    val detail: String = "",
+    val snapshotCount: Int = 0,
+    val matchedVodCount: Int = 0,
+    val totalVodCount: Int = 0,
+    val liveCount: Int = 0,
+    val lastSyncMs: Long = 0,
+    val error: String? = null,
+)
+
+data class SearchResultsModel(
+    val query: String = "",
+    val movies: List<MediaCardModel> = emptyList(),
+    val series: List<MediaCardModel> = emptyList(),
+    val liveChannels: List<LiveCardModel> = emptyList(),
+)
+
+data class PlaybackSettings(
+    val preferAudioPassthrough: Boolean = false,
+    val zapDebounceMs: Long = 200L,
+    val preferredLanguage: String = "EN",
+)

@@ -1,0 +1,282 @@
+package com.slate.tv.ui.components
+
+import androidx.compose.foundation.background
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSpace
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.slate.tv.domain.HeroStageModel
+import com.slate.tv.domain.LiveCardModel
+import com.slate.tv.domain.MediaCardModel
+import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.ShelfCardStyle
+import com.slate.tv.domain.ShelfRowModel
+import com.slate.tv.domain.SyncProgress
+import com.slate.tv.ui.theme.SlateTheme
+
+@Composable
+fun ShelfRowSection(
+    row: ShelfRowModel,
+    onVodClick: (MediaCardModel) -> Unit,
+    onLiveClick: (LiveCardModel) -> Unit,
+    onVodFocus: (MediaCardModel) -> Unit = {},
+    onLiveFocus: (LiveCardModel) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val isLive = row.cardStyle == ShelfCardStyle.LIVE_16_9
+    if ((isLive && row.liveItems.isEmpty()) || (!isLive && row.vodItems.isEmpty())) {
+        return
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .focusGroup(),
+        verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+    ) {
+        ShelfHeader(
+            title = row.title,
+            mediaType = row.mediaType,
+            accentHex = row.accentHex,
+            sortCue = row.sortCue,
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s6),
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+        ) {
+            when (row.cardStyle) {
+                ShelfCardStyle.LIVE_16_9 -> {
+                    items(row.liveItems, key = { it.channelKey }) { liveCard ->
+                        LiveTvCard16x9(
+                            liveCard = liveCard,
+                            onClick = { onLiveClick(liveCard) },
+                            onFocusChanged = { focused -> if (focused) onLiveFocus(liveCard) },
+                        )
+                    }
+                }
+
+                ShelfCardStyle.CONTINUE_16_9 -> {
+                    items(row.vodItems, key = { it.itemKey }) { card ->
+                        ContinueWatchingCard16x9(
+                            card = card,
+                            onClick = { onVodClick(card) },
+                            onFocusChanged = { focused -> if (focused) onVodFocus(card) },
+                        )
+                    }
+                }
+
+                ShelfCardStyle.POSTER_2_3 -> {
+                    items(row.vodItems, key = { it.itemKey }) { card ->
+                        PosterCard2x3(
+                            card = card,
+                            onClick = { onVodClick(card) },
+                            onFocusChanged = { focused -> if (focused) onVodFocus(card) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SlateSyncStatusStrip(
+    syncProgress: SyncProgress,
+    modifier: Modifier = Modifier,
+) {
+    if (!syncProgress.isRunning && syncProgress.error.isNullOrBlank()) return
+    val colors = SlateTheme.colors
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s8)
+            .clip(SlateShapes.md)
+            .background(colors.rail)
+            .border(1.dp, colors.hairlineRail, SlateShapes.md)
+            .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s10),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+    ) {
+        if (syncProgress.isRunning) {
+            CircularProgressIndicator(
+                color = colors.inkPrimary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = listOf(syncProgress.stage, syncProgress.detail)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · "),
+                style = SlateTheme.typography.metaTabular,
+                color = colors.inkPrimary,
+            )
+        } else if (!syncProgress.error.isNullOrBlank()) {
+            Text(
+                text = "Sync warning: ${syncProgress.error}",
+                style = SlateTheme.typography.metaTabular,
+                color = colors.stateLive,
+            )
+        }
+    }
+}
+
+@Composable
+fun SlateLoadingState(
+    message: String = "Loading catalog…",
+    modifier: Modifier = Modifier,
+) {
+    val colors = SlateTheme.colors
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+        ) {
+            CircularProgressIndicator(
+                color = colors.inkPrimary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(32.dp),
+            )
+            Text(
+                text = message,
+                style = SlateTheme.typography.metaTabular,
+                color = colors.inkSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+fun SlateEmptyState(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val colors = SlateTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = SlateSpace.s48, vertical = SlateSpace.s32),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .clip(SlateShapes.lg)
+                .background(colors.card)
+                .border(1.dp, colors.hairlineCard, SlateShapes.lg)
+                .padding(horizontal = SlateSpace.s32, vertical = SlateSpace.s28),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4)) {
+                Box(modifier = Modifier.size(8.dp).background(colors.rgbRed))
+                Box(modifier = Modifier.size(8.dp).background(colors.rgbGreen))
+                Box(modifier = Modifier.size(8.dp).background(colors.rgbBlue))
+            }
+            Text(
+                text = title,
+                style = SlateTheme.typography.rowHeading,
+                color = colors.inkPrimary,
+            )
+            Text(
+                text = subtitle,
+                style = SlateTheme.typography.bodySynopsis,
+                color = colors.inkSecondary,
+            )
+            if (!actionLabel.isNullOrBlank() && onAction != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                SlateActionButton(onClick = onAction, primary = true) { ink ->
+                    Text(
+                        text = actionLabel,
+                        style = SlateTheme.typography.cardTitle,
+                        color = ink,
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun MediaCardModel.toHeroStageModel(): HeroStageModel {
+    val typeLabel = if (mediaType == MediaType.SERIES) "Series" else "Movie"
+    val len = buildString {
+        if (episodeLabel.isNotBlank()) append(episodeLabel)
+        else if (runtime > 0) append("${runtime}m")
+    }
+    val readout = techReadout
+    return HeroStageModel(
+        itemKey = itemKey,
+        mediaType = mediaType,
+        title = title,
+        providerLabel = providerName,
+        providerAccentHex = providerAccentHex,
+        typeLabel = typeLabel,
+        rating = rating,
+        year = year,
+        lengthLabel = len,
+        qualityBadge = qualityBadge,
+        synopsis = synopsis,
+        playLabel = if (progressFraction > 0.02f) "Resume" else "Play",
+        sourceCount = sourceCount,
+        techReadout = readout,
+        backdropUrl = backdropUrl.ifBlank { posterUrl },
+        isLive = false,
+    )
+}
+
+fun LiveCardModel.toHeroStageModel(): HeroStageModel {
+    val readout = listOfNotNull(
+        if (channelNum > 0) "CH $channelNum" else null,
+        qualityLabel.ifBlank { null },
+        if (nextTitle.isNotBlank()) "NEXT: $nextTitle" else null,
+    ).joinToString(" · ")
+
+    return HeroStageModel(
+        itemKey = channelKey,
+        mediaType = MediaType.LIVE_TV,
+        title = nowTitle.ifBlank { channelName },
+        providerLabel = channelName,
+        providerAccentHex = 0xFFE5483B,
+        typeLabel = categoryName.ifBlank { "Live TV" },
+        rating = 0f,
+        year = 0,
+        lengthLabel = remainingLabel,
+        qualityBadge = qualityLabel,
+        synopsis = nowDescription.ifBlank {
+            if (nextTitle.isNotBlank()) "Up Next: $nextTitle" else ""
+        },
+        playLabel = "Watch Live",
+        sourceCount = 1,
+        techReadout = readout,
+        backdropUrl = backdropUrl,
+        isLive = true,
+        liveChannel = this,
+    )
+}

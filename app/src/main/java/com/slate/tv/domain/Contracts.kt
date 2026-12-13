@@ -1,0 +1,89 @@
+package com.slate.tv.domain
+
+import com.slate.tv.data.db.LiveCategoryEntity
+import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.data.db.VodCategoryEntity
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Architectural boundary between the Data/Domain Engine and the Compose TV UI + Player layers.
+ */
+interface SlateRepositoryContract {
+    val syncProgress: StateFlow<SyncProgress>
+    val activePlaylist: StateFlow<PlaylistConfigEntity?>
+    val playbackSettings: StateFlow<PlaybackSettings>
+    val activeProfileId: StateFlow<Long>
+
+    suspend fun bootstrapInitialState()
+    suspend fun saveXtreamPlaylist(
+        name: String,
+        host: String,
+        username: String,
+        password: String,
+        preferredLanguage: String = "EN",
+    ): PlaylistConfigEntity
+
+    suspend fun saveM3uPlaylist(
+        name: String,
+        m3uUrl: String,
+        xmltvUrl: String,
+        preferredLanguage: String = "EN",
+    ): PlaylistConfigEntity
+
+    suspend fun syncAll(forceSnapshotRefresh: Boolean = false)
+
+    // Discovery & Row Engine
+    suspend fun buildHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>>
+
+    /** Last feed built this process, so Home can paint instantly while it rebuilds. */
+    val cachedHomeFeed: Pair<HeroStageModel?, List<ShelfRowModel>>? get() = null
+    suspend fun buildCatalogSectionFeed(mediaType: MediaType, subTab: CatalogSubTab, genreId: Int? = null, providerBit: Long? = null, categoryId: String? = null): Pair<HeroStageModel?, List<ShelfRowModel>>
+    suspend fun buildProviderFeed(provider: StreamingProvider): Pair<HeroStageModel?, List<ShelfRowModel>>
+    suspend fun buildLibraryFeed(subTab: LibrarySubTab): List<ShelfRowModel>
+    suspend fun getVodCategories(mediaType: MediaType): List<VodCategoryEntity>
+    suspend fun getLiveCategories(): List<LiveCategoryEntity>
+    suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String? = null): List<LiveCardModel>
+
+    /** Channels that have guide data, favorites first. Adult channels are excluded. */
+    suspend fun getGuideChannels(): List<GuideChannelModel> = emptyList()
+
+    /** Guide entries overlapping [startMs, endMs) keyed by epgChannelId, in start order. */
+    suspend fun getGuideProgrammes(
+        epgChannelIds: List<String>,
+        startMs: Long,
+        endMs: Long,
+    ): Map<String, List<GuideProgrammeModel>> = emptyMap()
+
+    /** Provider timeshift stream for a past programme, or null when the channel has no archive. */
+    suspend fun buildCatchUpPlaybackRequest(
+        channelKey: String,
+        programme: GuideProgrammeModel,
+    ): PlaybackRequest? = null
+
+    // Detail, Search & Mutations
+    suspend fun getTitleDetail(itemKey: String): TitleDetailModel?
+    suspend fun buildPlaybackRequestForItem(itemKey: String, sourceIndex: Int = 0, episode: EpisodeModel? = null): PlaybackRequest?
+    suspend fun buildPlaybackRequestForLive(channelKey: String): PlaybackRequest?
+    suspend fun search(query: String): SearchResultsModel
+
+    suspend fun toggleSaved(itemKey: String, mediaType: MediaType): Boolean
+    suspend fun toggleFavoriteChannel(channelKey: String): Boolean
+    suspend fun recordVodProgress(
+        itemKey: String,
+        mediaType: MediaType,
+        title: String,
+        posterUrl: String,
+        backdropUrl: String,
+        positionMs: Long,
+        durationMs: Long,
+        seasonNumber: Int = 0,
+        episodeNumber: Int = 0,
+        episodeId: String = "",
+        episodeTitle: String = "",
+    )
+    suspend fun recordLiveWatch(channelKey: String, observedQuality: String = "")
+    suspend fun markSourceFailed(sourceId: String, errorCode: Int)
+    suspend fun updatePlaybackSettings(settings: PlaybackSettings)
+    suspend fun getSnapshotStats(): Pair<Int, Long> // (catalogCount, lastUpdatedEpochMs)
+    suspend fun getSavedCount(mediaType: MediaType): Int
+}

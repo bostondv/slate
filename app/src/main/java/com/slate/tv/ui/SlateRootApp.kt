@@ -1,0 +1,308 @@
+package com.slate.tv.ui
+
+import androidx.activity.compose.BackHandler
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSpace
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.dp
+import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.NavDestination
+import com.slate.tv.domain.SlateRepositoryContract
+import com.slate.tv.player.PlayerScreen
+import com.slate.tv.player.SlatePlayerManager
+import com.slate.tv.ui.components.FocusMemory
+import com.slate.tv.ui.components.LocalFocusMemory
+import com.slate.tv.ui.components.QrSetupOverlay
+import com.slate.tv.ui.components.SlateLoadingState
+import com.slate.tv.ui.components.SlateSidebarOverlay
+import com.slate.tv.ui.components.trapFocus
+import com.slate.tv.ui.screens.CatalogSectionScreen
+import com.slate.tv.ui.screens.DetailScreen
+import com.slate.tv.ui.screens.HomeScreen
+import com.slate.tv.ui.screens.LibraryScreen
+import com.slate.tv.ui.screens.LiveTvScreen
+import com.slate.tv.ui.screens.ProvidersScreen
+import com.slate.tv.ui.screens.SearchScreen
+import com.slate.tv.ui.screens.SettingsScreen
+import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateTheme
+import kotlinx.coroutines.delay
+
+// ~6s of eager retries (may pull focus out of the rail after a destination switch);
+// after that keep polling, but only while nothing at all is focused (e.g. first sync).
+private const val FOCUS_RETRY_COUNT = 120
+private const val FOCUS_RETRY_MS = 50L
+
+@Composable
+fun SlateRootApp(
+    viewModel: SlateViewModel,
+    repository: SlateRepositoryContract,
+    playerManager: SlatePlayerManager,
+    setupUrl: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = SlateTheme.colors
+    val uiState by viewModel.uiState.collectAsState()
+    val syncProgress by viewModel.syncProgress.collectAsState()
+    val activePlaylist by viewModel.activePlaylist.collectAsState()
+    val playbackSettings by viewModel.playbackSettings.collectAsState()
+
+    val railFocusRequester = remember { FocusRequester() }
+    val contentFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(playbackSettings) {
+        playerManager.updateSettings(playbackSettings)
+    }
+
+    LaunchedEffect(uiState.bannerMessage) {
+        if (uiState.bannerMessage != null) {
+            delay(3500)
+            viewModel.clearBanner()
+        }
+    }
+
+    val activePlayback = uiState.activePlayback
+    val activeDetailKey = uiState.detailStack.lastOrNull()
+    val shellFocus = remember { FocusMemory() }
+    val detailFocus = remember { FocusMemory() }
+    var contentFocused by remember { mutableStateOf(false) }
+    var railFocused by remember { mutableStateOf(false) }
+
+    // Hand focus back to whichever layer is on top. Retries because screens load asynchronously
+    // and have nothing focusable until their first rows arrive.
+    LaunchedEffect(
+        uiState.isBootstrapping,
+        uiState.activeDestination,
+        activeDetailKey == null,
+        activePlayback == null,
+        uiState.showQrSetup,
+    ) {
+        if (uiState.isBootstrapping || activePlayback != null || uiState.showQrSetup) return@LaunchedEffect
+        if (activeDetailKey != null) {
+            detailFocus.restore()
+            return@LaunchedEffect
+        }
+        var attempt = 0
+        while (!contentFocused) {
+            if (attempt++ < FOCUS_RETRY_COUNT || !railFocused) {
+                if (!shellFocus.restore()) runCatching { contentFocusRequester.requestFocus() }
+            }
+            delay(FOCUS_RETRY_MS)
+        }
+    }
+
+    // D-pad Back handling across overlays, Detail stack, and destinations
+    BackHandler(enabled = uiState.showQrSetup && activePlaylist != null) {
+        viewModel.closeQrSetup()
+    }
+    BackHandler(enabled = !uiState.showQrSetup && uiState.detailStack.isNotEmpty()) {
+        viewModel.popDetail()
+    }
+    BackHandler(
+        enabled = !uiState.showQrSetup &&
+            uiState.detailStack.isEmpty() &&
+            uiState.activeDestination != NavDestination.HOME,
+    ) {
+        shellFocus.clear()
+        viewModel.selectDestination(NavDestination.HOME)
+    }
+
+    val moveFocusToContent: () -> Unit = {
+        if (!shellFocus.restore()) runCatching { contentFocusRequester.requestFocus() }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.canvas),
+    ) {
+        if (uiState.isBootstrapping) {
+            SlateLoadingState(message = "Starting SLATE…")
+        } else {
+            // Main content anchored cleanly after the 72dp collapsed rail
+            CompositionLocalProvider(LocalFocusMemory provides shellFocus) { Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = SlateSize.railCollapsed)
+                    .onFocusChanged { contentFocused = it.hasFocus }
+                    .focusRequester(contentFocusRequester)
+                    .focusGroup(),
+            ) {
+                when (uiState.activeDestination) {
+                    NavDestination.SEARCH -> SearchScreen(
+                        repository = repository,
+                        onOpenDetail = viewModel::openDetail,
+                        onPlayLive = viewModel::playLive,
+                    )
+
+                    NavDestination.HOME -> HomeScreen(
+                        repository = repository,
+                        syncProgress = syncProgress,
+                        refreshNonce = uiState.refreshNonce,
+                        onOpenDetail = viewModel::openDetail,
+                        onPlayVod = { key -> viewModel.playVod(key) },
+                        onPlayLive = viewModel::playLive,
+                        onOpenQrSetup = viewModel::openQrSetup,
+                    )
+
+                    NavDestination.LIVE_TV -> LiveTvScreen(
+                        repository = repository,
+                        syncProgress = syncProgress,
+                        refreshNonce = uiState.refreshNonce,
+                        onPlayLive = viewModel::playLive,
+                        onOpenVod = viewModel::openDetail,
+                        onChannelsUpdated = viewModel::updateCachedLiveChannels,
+                        onPlayRequest = viewModel::playRequest,
+                    )
+
+                    NavDestination.MOVIES -> CatalogSectionScreen(
+                        mediaType = MediaType.MOVIE,
+                        repository = repository,
+                        syncProgress = syncProgress,
+                        refreshNonce = uiState.refreshNonce,
+                        onOpenDetail = viewModel::openDetail,
+                        onPlayVod = { key -> viewModel.playVod(key) },
+                        onPlayLive = viewModel::playLive,
+                    )
+
+                    NavDestination.SERIES -> CatalogSectionScreen(
+                        mediaType = MediaType.SERIES,
+                        repository = repository,
+                        syncProgress = syncProgress,
+                        refreshNonce = uiState.refreshNonce,
+                        onOpenDetail = viewModel::openDetail,
+                        onPlayVod = { key -> viewModel.playVod(key) },
+                        onPlayLive = viewModel::playLive,
+                    )
+
+                    NavDestination.PROVIDERS -> ProvidersScreen(
+                        repository = repository,
+                        syncProgress = syncProgress,
+                        refreshNonce = uiState.refreshNonce,
+                        onOpenDetail = viewModel::openDetail,
+                        onPlayVod = { key -> viewModel.playVod(key) },
+                        onPlayLive = viewModel::playLive,
+                    )
+
+                    NavDestination.LIBRARY -> LibraryScreen(
+                        repository = repository,
+                        syncProgress = syncProgress,
+                        refreshNonce = uiState.refreshNonce,
+                        onOpenDetail = viewModel::openDetail,
+                        onPlayLive = viewModel::playLive,
+                    )
+
+                    NavDestination.SETTINGS -> SettingsScreen(
+                        repository = repository,
+                        activePlaylist = activePlaylist,
+                        playbackSettings = playbackSettings,
+                        syncProgress = syncProgress,
+                        onOpenQrSetup = viewModel::openQrSetup,
+                        onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                    )
+                }
+            } }
+
+            // Slim 72dp rail expanding to 216dp modal overlay when focused
+            SlateSidebarOverlay(
+                activeDestination = uiState.activeDestination,
+                onSelectDestination = { dest ->
+                    if (dest == uiState.activeDestination) {
+                        moveFocusToContent()
+                    } else {
+                        shellFocus.clear()
+                        viewModel.selectDestination(dest)
+                    }
+                },
+                onMoveFocusToContent = moveFocusToContent,
+                railFocusRequester = railFocusRequester,
+                modifier = Modifier.onFocusChanged { railFocused = it.hasFocus },
+            )
+
+            // Full-bleed Title Detail view (sits cleanly over main shell when open)
+            if (activeDetailKey != null) {
+                CompositionLocalProvider(LocalFocusMemory provides detailFocus) {
+                    DetailScreen(
+                        itemKey = activeDetailKey,
+                        repository = repository,
+                        refreshNonce = uiState.refreshNonce,
+                        onBack = viewModel::popDetail,
+                        onPlayItem = { key, sourceIndex, episode ->
+                            viewModel.playVod(key, sourceIndex, episode)
+                        },
+                        onOpenRelated = viewModel::openDetail,
+                        modifier = Modifier.trapFocus(),
+                    )
+                }
+            }
+
+            // Local Wi-Fi QR Setup screen
+            if (uiState.showQrSetup) {
+                QrSetupOverlay(
+                    setupUrl = setupUrl,
+                    syncProgress = syncProgress,
+                    canDismiss = activePlaylist != null,
+                    onDismiss = viewModel::closeQrSetup,
+                    onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                )
+            }
+        }
+
+        // Player sits above the shell, which stays composed so scroll and focus survive playback
+        if (activePlayback != null) {
+            PlayerScreen(
+                request = activePlayback,
+                playerManager = playerManager,
+                onExit = { viewModel.exitPlayback() },
+                onSaveProgress = { posMs, durMs -> viewModel.savePlaybackProgress(posMs, durMs) },
+                onPlayNextEpisode = { nextEpisode -> viewModel.playNextEpisode(nextEpisode) },
+                onZapChannel = { delta -> viewModel.zapLiveChannel(delta) },
+                onLiveWatchObserved = { channelKey, quality ->
+                    viewModel.recordLiveWatchObserved(channelKey, quality)
+                },
+                modifier = Modifier.trapFocus(),
+            )
+        }
+
+        // Transient status banner
+        val banner = uiState.bannerMessage
+        if (!banner.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = SlateSpace.s28)
+                    .clip(SlateShapes.md)
+                    .background(colors.cardElevated)
+                    .border(1.dp, colors.hairlineCard, SlateShapes.md)
+                    .padding(horizontal = SlateSpace.s18, vertical = SlateSpace.s10),
+            ) {
+                Text(
+                    text = banner,
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkPrimary,
+                )
+            }
+        }
+    }
+}

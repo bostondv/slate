@@ -1,0 +1,154 @@
+package com.slate.tv.ui.theme
+
+import android.provider.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+
+/**
+ * Exact SLATE color palette from DESIGN.md (Factory Records / Saville Archival Discipline).
+ */
+@Immutable
+data class SlateColorTokens(
+    val canvas: Color = Color(0xFF0C0C0E),
+    val rail: Color = Color(0xFF141417),
+    val card: Color = Color(0xFF111114),
+    val cardElevated: Color = Color(0xFF1C1C21),
+    val hairlineSubtle: Color = Color(0xFF222228),
+    val hairlineCard: Color = Color(0xFF27272E),
+    val hairlineRail: Color = Color(0xFF2A2A31),
+    val inkPrimary: Color = Color(0xFFF4F2EC),
+    val inkSecondary: Color = Color(0xFFA1A1AA),
+    val inkMuted: Color = Color(0xFF868692),
+    val focusBorder: Color = Color(0xFFF4F2EC),
+    val ctaPrimaryBg: Color = Color(0xFFF4F2EC),
+    val ctaPrimaryInk: Color = Color(0xFF0C0C0E),
+    val stateLive: Color = Color(0xFFE5483B),
+    val stateRating: Color = Color(0xFFF2C14E),
+    val rgbRed: Color = Color(0xFFE5483B),
+    val rgbGreen: Color = Color(0xFF22C55E),
+    val rgbBlue: Color = Color(0xFF3B82F6),
+    val accentMovie: Color = Color(0xFF3B82F6),
+    val accentSeries: Color = Color(0xFF8B5CF6),
+)
+
+@Immutable
+data class SlateTypographyRamp(
+    val displayHero: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 36.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.03).em,
+    ),
+    val rowHeading: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.01).em,
+    ),
+    val cardTitle: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.em,
+    ),
+    val bodySynopsis: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 21.sp,
+        letterSpacing = 0.em,
+    ),
+    val metaTabular: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.01.em,
+        fontFeatureSettings = "tnum",
+    ),
+    val techReadout: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.06.em,
+        fontFeatureSettings = "tnum",
+    ),
+)
+
+val LocalSlateColors = staticCompositionLocalOf { SlateColorTokens() }
+val LocalSlateTypography = staticCompositionLocalOf { SlateTypographyRamp() }
+val LocalSlateReducedMotion = staticCompositionLocalOf { false }
+
+private val SlateMaterialColorScheme = darkColorScheme(
+    primary = Color(0xFFF4F2EC),
+    onPrimary = Color(0xFF0C0C0E),
+    secondary = Color(0xFF3B82F6),
+    onSecondary = Color(0xFFF4F2EC),
+    background = Color(0xFF0C0C0E),
+    onBackground = Color(0xFFF4F2EC),
+    surface = Color(0xFF111114),
+    onSurface = Color(0xFFF4F2EC),
+    surfaceVariant = Color(0xFF1C1C21),
+    onSurfaceVariant = Color(0xFFA1A1AA),
+    outline = Color(0xFF27272E),
+    outlineVariant = Color(0xFF222228),
+    error = Color(0xFFE5483B),
+    onError = Color(0xFFF4F2EC),
+)
+
+object SlateTheme {
+    val colors: SlateColorTokens
+        @Composable get() = LocalSlateColors.current
+
+    val typography: SlateTypographyRamp
+        @Composable get() = LocalSlateTypography.current
+
+    val isReducedMotion: Boolean
+        @Composable get() = LocalSlateReducedMotion.current
+}
+
+@Composable
+fun SlateTheme(
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val reducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+
+    val colors = remember { SlateColorTokens() }
+    val typography = remember { SlateTypographyRamp() }
+
+    CompositionLocalProvider(
+        LocalSlateColors provides colors,
+        LocalSlateTypography provides typography,
+        LocalSlateReducedMotion provides reducedMotion,
+    ) {
+        MaterialTheme(
+            colorScheme = SlateMaterialColorScheme,
+            content = content,
+        )
+    }
+}

@@ -1,0 +1,70 @@
+name: Build Daily TMDB Catalog Snapshot
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Snapshot build mode"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - full
+          - quick
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tmdb-snapshot-build
+  cancel-in-progress: true
+
+jobs:
+  build-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run snapshot-builder unit tests
+        run: python3 -m unittest discover -s snapshot-builder -p "test_*.py" -v
+
+      - name: Build TMDB catalog snapshot
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          MODE="${{ inputs.mode || 'full' }}"
+          python3 snapshot-builder/build_snapshot.py --mode "$MODE" --out catalog.json.gz
+
+      - name: Verify snapshot outputs
+        run: |
+          test -s catalog.json.gz
+          test -s manifest.json
+          cat manifest.json
+
+      - name: Upload snapshot to catalog-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES=$(python3 -c '
+          import json
+          m = json.load(open("manifest.json"))
+          print(f"SLATE Daily TMDB Catalog Snapshot\n\n- **Generated:** {m[\"generated_at_iso\"]}\n- **Mode:** `{m[\"mode\"]}`\n- **Total Items:** {m[\"count\"]} ({m[\"movie_count\"]} movies, {m[\"series_count\"]} series)\n- **Gzipped Size:** {m[\"size_bytes\"]} bytes\n- **SHA-256:** `{m[\"sha256\"]}`")
+          ')
+          if gh release view catalog-latest >/dev/null 2>&1; then
+            gh release upload catalog-latest catalog.json.gz manifest.json --clobber
+            gh release edit catalog-latest --notes "$NOTES"
+          else
+            gh release create catalog-latest catalog.json.gz manifest.json \
+              --title "SLATE TMDB Catalog Snapshot (Latest)" \
+              --notes "$NOTES"
+          fi

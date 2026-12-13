@@ -1,0 +1,144 @@
+import java.util.Properties
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+}
+
+// Load optional local .env for internal dogfooding builds (never committed to git)
+val dotEnv = Properties().apply {
+    val envFile = rootProject.file(".env")
+    if (envFile.exists()) {
+        envFile.readLines().forEach { raw ->
+            val line = raw.trim()
+            if (line.isNotEmpty() && !line.startsWith("#") && line.contains("=")) {
+                val idx = line.indexOf("=")
+                val k = line.substring(0, idx).trim()
+                val v = line.substring(idx + 1).trim().trim('"', '\'')
+                setProperty(k, v)
+            }
+        }
+    }
+}
+
+fun envQuoted(key: String, default: String = ""): String {
+    val value = (dotEnv.getProperty(key) ?: System.getenv(key) ?: default)
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+    return "\"$value\""
+}
+
+android {
+    namespace = "com.slate.tv"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.slate.tv"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "0.1.0-poc"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "TMDB_API_KEY", envQuoted("TMDB_API_KEY"))
+        buildConfigField("String", "SNAPSHOT_URL", envQuoted("SNAPSHOT_URL", "https://github.com/bostondv/slate/releases/download/catalog-latest/catalog.json.gz"))
+        // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
+        buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))
+        buildConfigField("String", "DEV_XTREAM_USER", envQuoted("XTREME_USER"))
+        buildConfigField("String", "DEV_XTREAM_PASS", envQuoted("XTREME_PASSWORD"))
+    }
+
+    // Exported Room schemas feed MigrationTestHelper in instrumented tests
+    sourceSets {
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // POC sideload: signed with the local debug key so it installs without a separate keystore
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "DEV_XTREAM_HOST", "\"\"")
+            buildConfigField("String", "DEV_XTREAM_USER", "\"\"")
+            buildConfigField("String", "DEV_XTREAM_PASS", "\"\"")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.generateKotlin", "true")
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.activity.compose)
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+
+    implementation(libs.androidx.tv.foundation)
+    implementation(libs.androidx.tv.material)
+
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.androidx.media3.exoplayer.dash)
+    implementation(libs.androidx.media3.datasource.okhttp)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.jellyfin.media3.ffmpeg)
+
+    implementation(libs.okhttp)
+    implementation(libs.coil.compose)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.nanohttpd)
+    implementation(libs.zxing.core)
+    implementation(libs.androidx.work.runtime.ktx)
+
+    testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.room.testing)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.org.json)
+    testImplementation("net.sf.kxml:kxml2:2.3.0") {
+        exclude(group = "xmlpull", module = "xmlpull")
+    }
+}

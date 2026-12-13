@@ -1,0 +1,513 @@
+package com.slate.tv.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Live channel columns with the active profile's favorites/recency overlaid from channel_prefs.
+ * Every profile-aware channel query selects through this so LiveChannelEntity stays one shape.
+ */
+private const val CHANNEL_SELECT = """
+    c.channelKey, c.playlistId, c.streamId, c.channelNum, c.name, c.categoryId, c.categoryName,
+    c.logoUrl, c.epgChannelId, c.streamUrl, c.observedQuality, c.isDead, c.tvArchive, c.tvArchiveDays,
+    COALESCE(p.isFavorite, 0) AS isFavorite,
+    COALESCE(p.lastWatchedAtMs, 0) AS lastWatchedAtMs,
+    COALESCE(p.watchCount, 0) AS watchCount
+    FROM live_channels c
+    LEFT JOIN channel_prefs p ON p.channelKey = c.channelKey AND p.profileId = :profileId
+"""
+
+@Dao
+interface ProfileDao {
+    @Query("SELECT * FROM profiles ORDER BY id ASC")
+    fun observeAll(): Flow<List<ProfileEntity>>
+
+    @Query("SELECT * FROM profiles ORDER BY id ASC")
+    suspend fun getAll(): List<ProfileEntity>
+
+    @Query("SELECT * FROM profiles WHERE id = :id LIMIT 1")
+    suspend fun get(id: Long): ProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: ProfileEntity): Long
+
+    @Query("DELETE FROM profiles WHERE id = :id AND id != 1")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface ChannelPrefsDao {
+    @Query("SELECT * FROM channel_prefs WHERE profileId = :profileId AND channelKey = :channelKey LIMIT 1")
+    suspend fun get(profileId: Long, channelKey: String): ChannelPrefsEntity?
+
+    @Query("SELECT * FROM channel_prefs WHERE profileId = :profileId")
+    suspend fun getAll(profileId: Long): List<ChannelPrefsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(prefs: ChannelPrefsEntity)
+
+    @Transaction
+    suspend fun setFavorite(profileId: Long, channelKey: String, isFavorite: Boolean) {
+        val prev = get(profileId, channelKey) ?: ChannelPrefsEntity(profileId, channelKey)
+        upsert(prev.copy(isFavorite = isFavorite))
+    }
+
+    @Transaction
+    suspend fun recordWatch(profileId: Long, channelKey: String, watchedAtMs: Long) {
+        val prev = get(profileId, channelKey) ?: ChannelPrefsEntity(profileId, channelKey)
+        upsert(prev.copy(lastWatchedAtMs = watchedAtMs, watchCount = prev.watchCount + 1))
+    }
+}
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists WHERE isActive = 1 LIMIT 1")
+    fun observeActivePlaylist(): Flow<PlaylistConfigEntity?>
+
+    @Query("SELECT * FROM playlists WHERE isActive = 1 LIMIT 1")
+    suspend fun getActivePlaylist(): PlaylistConfigEntity?
+
+    @Query("SELECT * FROM playlists ORDER BY id DESC")
+    suspend fun getAll(): List<PlaylistConfigEntity>
+
+    @Query("UPDATE playlists SET isActive = 0")
+    suspend fun deactivateAll()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrReplace(playlist: PlaylistConfigEntity): Long
+
+    @Query(
+        """
+        UPDATE playlists
+        SET lastSyncEpochMs = :lastSyncEpochMs,
+            vodCount = :vodCount,
+            seriesCount = :seriesCount,
+            liveCount = :liveCount
+        WHERE id = :playlistId
+        """,
+    )
+    suspend fun updateSyncStats(
+        playlistId: Long,
+        lastSyncEpochMs: Long,
+        vodCount: Int,
+        seriesCount: Int,
+        liveCount: Int,
+    )
+}
+
+@Dao
+interface TmdbCatalogDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBatch(items: List<TmdbCatalogEntity>)
+
+    @Query("SELECT COUNT(*) FROM tmdb_catalog")
+    suspend fun getCount(): Int
+
+    @Query("SELECT MAX(detailFetchedAtMs) FROM tmdb_catalog")
+    suspend fun getLatestDetailTimestamp(): Long?
+
+    @Query("SELECT * FROM tmdb_catalog WHERE mediaType = :mediaType")
+    suspend fun getByMediaType(mediaType: String): List<TmdbCatalogEntity>
+
+    @Query("SELECT * FROM tmdb_catalog WHERE tmdbId = :tmdbId AND mediaType = :mediaType LIMIT 1")
+    suspend fun getById(tmdbId: Int, mediaType: String): TmdbCatalogEntity?
+
+    @Query(
+        """
+        UPDATE tmdb_catalog
+        SET overview = :overview,
+            castCsv = :castCsv,
+            certification = CASE WHEN :certification != '' THEN :certification ELSE certification END,
+            runtime = CASE WHEN :runtime > 0 THEN :runtime ELSE runtime END,
+            detailFetchedAtMs = :detailFetchedAtMs
+        WHERE tmdbId = :tmdbId AND mediaType = :mediaType
+        """,
+    )
+    suspend fun updateDetail(
+        tmdbId: Int,
+        mediaType: String,
+        overview: String,
+        castCsv: String,
+        certification: String,
+        runtime: Int,
+        detailFetchedAtMs: Long,
+    )
+
+    @Query("DELETE FROM tmdb_catalog")
+    suspend fun clearAll()
+}
+
+@Dao
+interface VodDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItems(items: List<VodItemEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSources(sources: List<VodSourceEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategories(categories: List<VodCategoryEntity>)
+
+    @Query("DELETE FROM vod_items WHERE playlistId = :playlistId")
+    suspend fun deleteItemsForPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM vod_sources WHERE playlistId = :playlistId")
+    suspend fun deleteSourcesForPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM vod_categories WHERE playlistId = :playlistId")
+    suspend fun deleteCategoriesForPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM vod_items WHERE playlistId = :playlistId AND mediaType = :mediaType")
+    suspend fun deleteItemsForPlaylistAndType(playlistId: Long, mediaType: String)
+
+    @Query(
+        """
+        DELETE FROM vod_sources
+        WHERE playlistId = :playlistId
+          AND sourceId LIKE (:playlistId || ':' || :mediaType || ':%')
+        """,
+    )
+    suspend fun deleteSourcesForPlaylistAndType(playlistId: Long, mediaType: String)
+
+    @Query("DELETE FROM vod_categories WHERE playlistId = :playlistId AND mediaType = :mediaType")
+    suspend fun deleteCategoriesForPlaylistAndType(playlistId: Long, mediaType: String)
+
+    @Transaction
+    suspend fun replaceVodTypeData(
+        playlistId: Long,
+        mediaType: String,
+        categories: List<VodCategoryEntity>,
+        items: List<VodItemEntity>,
+        sources: List<VodSourceEntity>,
+    ) {
+        deleteSourcesForPlaylistAndType(playlistId, mediaType)
+        deleteItemsForPlaylistAndType(playlistId, mediaType)
+        deleteCategoriesForPlaylistAndType(playlistId, mediaType)
+        categories.chunked(500).forEach { insertCategories(it) }
+        items.chunked(500).forEach { insertItems(it) }
+        sources.chunked(500).forEach { insertSources(it) }
+    }
+
+    @Query(
+        """
+        SELECT * FROM vod_categories
+        WHERE playlistId = :playlistId AND mediaType = :mediaType
+        ORDER BY sortOrder ASC
+        """,
+    )
+    suspend fun getCategories(playlistId: Long, mediaType: String): List<VodCategoryEntity>
+
+    @Query("SELECT * FROM vod_items WHERE itemKey = :itemKey LIMIT 1")
+    suspend fun getItem(itemKey: String): VodItemEntity?
+
+    @Query("SELECT * FROM vod_items WHERE itemKey IN (:keys)")
+    suspend fun getItemsByKeys(keys: List<String>): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT * FROM vod_items
+        WHERE playlistId = :playlistId AND mediaType = :mediaType
+        ORDER BY qualityScore DESC
+        """,
+    )
+    suspend fun getItemsByMediaType(playlistId: Long, mediaType: String): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT * FROM vod_items
+        WHERE playlistId = :playlistId AND mediaType = :mediaType AND matchConfidence > 0
+        ORDER BY qualityScore DESC
+        """,
+    )
+    suspend fun getMatchedItemsByMediaType(playlistId: Long, mediaType: String): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT * FROM vod_items
+        WHERE playlistId = :playlistId AND mediaType = :mediaType AND categoryId = :categoryId
+        ORDER BY qualityScore DESC, addedEpochSec DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getItemsByCategory(
+        playlistId: Long,
+        mediaType: String,
+        categoryId: String,
+        limit: Int = 250,
+    ): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT * FROM vod_items
+        WHERE playlistId = :playlistId AND mediaType = :mediaType AND tmdbId IN (:tmdbIds)
+        ORDER BY qualityScore DESC
+        """,
+    )
+    suspend fun getMatchedItemsByTmdbIds(
+        playlistId: Long,
+        mediaType: String,
+        tmdbIds: List<Int>,
+    ): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT * FROM vod_sources
+        WHERE itemKey = :itemKey
+        ORDER BY CASE WHEN lastErrorCode = 0 THEN 0 ELSE 1 END ASC, sourceRank ASC
+        """,
+    )
+    suspend fun getSourcesForItem(itemKey: String): List<VodSourceEntity>
+
+    @Query("UPDATE vod_sources SET lastErrorCode = :errorCode WHERE sourceId = :sourceId")
+    suspend fun markSourceError(sourceId: String, errorCode: Int)
+
+    @Query("SELECT COUNT(*) FROM vod_items WHERE playlistId = :playlistId AND matchConfidence > 0")
+    suspend fun countMatchedVod(playlistId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM vod_items WHERE playlistId = :playlistId")
+    suspend fun countTotalVod(playlistId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM vod_items WHERE playlistId = :playlistId AND mediaType = :mediaType")
+    suspend fun countByMediaType(playlistId: Long, mediaType: String): Int
+}
+
+@Dao
+interface LiveDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategories(categories: List<LiveCategoryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChannels(channels: List<LiveChannelEntity>)
+
+    @Query("DELETE FROM live_categories WHERE playlistId = :playlistId")
+    suspend fun deleteCategoriesForPlaylist(playlistId: Long)
+
+    @Query("DELETE FROM live_channels WHERE playlistId = :playlistId")
+    suspend fun deleteChannelsForPlaylist(playlistId: Long)
+
+    @Transaction
+    suspend fun replaceLiveData(
+        playlistId: Long,
+        categories: List<LiveCategoryEntity>,
+        channels: List<LiveChannelEntity>,
+    ) {
+        deleteChannelsForPlaylist(playlistId)
+        deleteCategoriesForPlaylist(playlistId)
+        categories.chunked(500).forEach { insertCategories(it) }
+        channels.chunked(500).forEach { insertChannels(it) }
+    }
+
+    @Query("SELECT * FROM live_categories WHERE playlistId = :playlistId ORDER BY sortOrder ASC")
+    suspend fun getCategories(playlistId: Long): List<LiveCategoryEntity>
+
+    @Query("SELECT $CHANNEL_SELECT WHERE c.playlistId = :playlistId AND c.isDead = 0 ORDER BY c.channelNum ASC")
+    suspend fun getAllChannels(playlistId: Long, profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        WHERE c.playlistId = :playlistId AND p.isFavorite = 1 AND c.isDead = 0
+        ORDER BY p.lastWatchedAtMs DESC, c.channelNum ASC
+        """,
+    )
+    suspend fun getFavoriteChannels(playlistId: Long, profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        WHERE c.playlistId = :playlistId AND p.lastWatchedAtMs > 0 AND c.isDead = 0
+        ORDER BY p.lastWatchedAtMs DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getRecentChannels(playlistId: Long, profileId: Long, limit: Int = 50): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        WHERE c.playlistId = :playlistId AND c.categoryId = :categoryId AND c.isDead = 0
+        ORDER BY c.channelNum ASC
+        """,
+    )
+    suspend fun getChannelsByCategory(playlistId: Long, profileId: Long, categoryId: String): List<LiveChannelEntity>
+
+    @Query("SELECT $CHANNEL_SELECT WHERE c.channelKey = :channelKey LIMIT 1")
+    suspend fun getChannel(channelKey: String, profileId: Long): LiveChannelEntity?
+
+    @Query("SELECT $CHANNEL_SELECT WHERE c.channelKey IN (:keys)")
+    suspend fun getChannelsByKeys(keys: List<String>, profileId: Long): List<LiveChannelEntity>
+
+    /** Raw rows without the profile overlay, for sync merges. */
+    @Query("SELECT * FROM live_channels WHERE playlistId = :playlistId")
+    suspend fun getRawChannels(playlistId: Long): List<LiveChannelEntity>
+
+    @Query("SELECT DISTINCT epgChannelId FROM live_channels WHERE playlistId = :playlistId AND epgChannelId != ''")
+    suspend fun getActiveEpgChannelIds(playlistId: Long): List<String>
+
+    @Query(
+        "SELECT DISTINCT epgChannelId FROM live_channels " +
+            "WHERE playlistId = :playlistId AND epgChannelId != '' AND tvArchive = 1",
+    )
+    suspend fun getCatchUpEpgChannelIds(playlistId: Long): List<String>
+
+    /** Channels that have at least one guide entry, for the Guide grid. */
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        WHERE c.playlistId = :playlistId AND c.isDead = 0 AND c.epgChannelId != ''
+          AND EXISTS (SELECT 1 FROM epg_programmes e WHERE e.epgChannelId = c.epgChannelId)
+        ORDER BY COALESCE(p.isFavorite, 0) DESC, c.channelNum ASC
+        """,
+    )
+    suspend fun getGuideChannels(playlistId: Long, profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        UPDATE live_channels
+        SET observedQuality = CASE WHEN :observedQuality != '' THEN :observedQuality ELSE observedQuality END
+        WHERE channelKey = :channelKey
+        """,
+    )
+    suspend fun recordObservedQuality(channelKey: String, observedQuality: String)
+
+    @Query("SELECT COUNT(*) FROM live_channels WHERE playlistId = :playlistId")
+    suspend fun countChannels(playlistId: Long): Int
+}
+
+@Dao
+interface EpgDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBatch(programmes: List<EpgProgrammeEntity>)
+
+    @Query("DELETE FROM epg_programmes WHERE endEpochMs < :cutoffMs")
+    suspend fun deleteExpired(cutoffMs: Long)
+
+    @Query("SELECT COALESCE(MAX(id), 0) FROM epg_programmes")
+    suspend fun getMaxId(): Long
+
+    @Query("DELETE FROM epg_programmes WHERE id <= :maxId")
+    suspend fun deleteUpToId(maxId: Long)
+
+    @Query(
+        """
+        SELECT * FROM epg_programmes
+        WHERE endEpochMs > :windowStartMs AND startEpochMs <= :windowEndMs
+        ORDER BY startEpochMs ASC
+        """,
+    )
+    suspend fun getProgrammesInWindow(windowStartMs: Long, windowEndMs: Long): List<EpgProgrammeEntity>
+
+    @Query(
+        """
+        SELECT * FROM epg_programmes
+        WHERE epgChannelId IN (:epgChannelIds) AND endEpochMs > :windowStartMs AND startEpochMs < :windowEndMs
+        ORDER BY epgChannelId, startEpochMs ASC
+        """,
+    )
+    suspend fun getProgrammesForChannels(
+        epgChannelIds: List<String>,
+        windowStartMs: Long,
+        windowEndMs: Long,
+    ): List<EpgProgrammeEntity>
+
+    @Query(
+        """
+        SELECT * FROM epg_programmes
+        WHERE epgChannelId = :epgChannelId AND endEpochMs > :nowMs AND startEpochMs <= :horizonMs
+        ORDER BY startEpochMs ASC
+        """,
+    )
+    suspend fun getProgrammesForChannel(
+        epgChannelId: String,
+        nowMs: Long,
+        horizonMs: Long,
+    ): List<EpgProgrammeEntity>
+}
+
+@Dao
+interface WatchHistoryDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: WatchHistoryEntity)
+
+    @Query(
+        """
+        SELECT * FROM watch_history
+        WHERE mediaType = :mediaType
+          AND completed = 0
+          AND progressFraction > 0.01
+          AND progressFraction < 0.92
+          AND profileId = :profileId
+        ORDER BY lastWatchedAtMs DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getRecentInProgress(profileId: Long, mediaType: String, limit: Int = 30): List<WatchHistoryEntity>
+
+    @Query("SELECT * FROM watch_history WHERE profileId = :profileId ORDER BY lastWatchedAtMs DESC LIMIT :limit")
+    suspend fun getAllHistory(profileId: Long, limit: Int = 80): List<WatchHistoryEntity>
+
+    @Query("SELECT * FROM watch_history WHERE profileId = :profileId AND mediaType = :mediaType ORDER BY lastWatchedAtMs DESC LIMIT :limit")
+    suspend fun getHistoryByMediaType(profileId: Long, mediaType: String, limit: Int = 80): List<WatchHistoryEntity>
+
+    @Query("SELECT * FROM watch_history WHERE profileId = :profileId AND itemKey = :itemKey LIMIT 1")
+    suspend fun getForItem(profileId: Long, itemKey: String): WatchHistoryEntity?
+
+    @Query("SELECT * FROM watch_history WHERE profileId = :profileId")
+    suspend fun getAllForProfile(profileId: Long): List<WatchHistoryEntity>
+}
+
+@Dao
+interface SavedItemDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: SavedItemEntity)
+
+    @Query("DELETE FROM saved_items WHERE profileId = :profileId AND itemKey = :itemKey")
+    suspend fun delete(profileId: Long, itemKey: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM saved_items WHERE profileId = :profileId AND itemKey = :itemKey)")
+    suspend fun isSaved(profileId: Long, itemKey: String): Boolean
+
+    @Query("SELECT * FROM saved_items WHERE profileId = :profileId ORDER BY savedAtMs DESC")
+    suspend fun getAll(profileId: Long): List<SavedItemEntity>
+
+    @Query("SELECT * FROM saved_items WHERE profileId = :profileId AND mediaType = :mediaType ORDER BY savedAtMs DESC")
+    suspend fun getByMediaType(profileId: Long, mediaType: String): List<SavedItemEntity>
+
+    @Query("SELECT COUNT(*) FROM saved_items WHERE profileId = :profileId AND mediaType = :mediaType")
+    suspend fun countByMediaType(profileId: Long, mediaType: String): Int
+}
+
+@Dao
+interface UserAffinityDao {
+    @Query("SELECT * FROM user_affinity WHERE profileId = :profileId")
+    suspend fun getAll(profileId: Long): List<UserAffinityEntity>
+
+    @Query("SELECT * FROM user_affinity WHERE profileId = :profileId AND tagKey = :tagKey LIMIT 1")
+    suspend fun get(profileId: Long, tagKey: String): UserAffinityEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: UserAffinityEntity)
+}
+
+@Dao
+interface SearchDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBatch(entries: List<SearchIndexFts>)
+
+    @Query("DELETE FROM search_index")
+    suspend fun clearAll()
+
+    @Query(
+        """
+        SELECT itemKey, mediaType, title, subtitle
+        FROM search_index
+        WHERE search_index MATCH :ftsQuery
+        LIMIT :limit
+        """,
+    )
+    suspend fun search(ftsQuery: String, limit: Int = 80): List<SearchIndexFts>
+}

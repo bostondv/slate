@@ -1,0 +1,1104 @@
+package com.slate.tv.player
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.domain.PlaybackSettings
+import com.slate.tv.domain.SourceOption
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.io.EOFException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+/**
+ * Selectable audio or subtitle track exposed to the 10-foot OSD.
+ */
+data class TrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val language: String,
+    val codec: String,
+    val channels: Int,
+    val isSelected: Boolean,
+    val isSupported: Boolean,
+)
+
+/**
+ * Reactive playback UI state consumed by [PlayerScreen].
+ */
+data class PlayerUiState(
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val activeSourceIndex: Int = 0,
+    val activeSourceLabel: String = "",
+    val videoQualityLabel: String = "",
+    val audioTracks: List<TrackOption> = emptyList(),
+    val subtitleTracks: List<TrackOption> = emptyList(),
+    val subtitlesEnabled: Boolean = true,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val showNextEpisodePrompt: Boolean = false,
+    val nextEpisodeCountdownSec: Int = 0,
+    val episodeEnded: Boolean = false,
+)
+
+/**
+ * SLATE Jetpack Media3 + Jellyfin FFmpeg Playback Engine.
+ *
+ * Enforces strict single-connection IPTV safety (synchronous teardown before opening
+ * any new stream + configurable live channel zap debounce), exponential-backoff live
+ * reconnection, automatic VOD non-CAM source failover, and passive stream telemetry.
+ */
+@OptIn(UnstableApi::class)
+class SlatePlayerManager(
+    context: Context,
+    initialSettings: PlaybackSettings = PlaybackSettings(),
+    private val onSourceFailed: ((sourceId: String, errorCode: Int) -> Unit)? = null,
+) {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+        .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    private val _uiState = MutableStateFlow(PlayerUiState())
+    val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private val _playerFlow = MutableStateFlow<ExoPlayer?>(null)
+    val playerFlow: StateFlow<ExoPlayer?> = _playerFlow.asStateFlow()
+
+    private var settings: PlaybackSettings = initialSettings
+    private var exoPlayer: ExoPlayer? = null
+    private var currentRequest: PlaybackRequest? = null
+    private var currentPassthroughMode: Boolean = initialSettings.preferAudioPassthrough
+
+    private var zapJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var tickerJob: Job? = null
+    private var statusBannerJob: Job? = null
+
+    private var reconnectAttempts: Int = 0
+    private var lastKnownPositionMs: Long = 0L
+    private var observedVideoSize: VideoSize = VideoSize.UNKNOWN
+    private val failedSourceIndices = mutableSetOf<Int>()
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val player = exoPlayer ?: return
+            val request = currentRequest
+            when (playbackState) {
+                Player.STATE_IDLE -> {
+                    _uiState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                        )
+                    }
+                }
+                Player.STATE_BUFFERING -> {
+                    _uiState.update {
+                        it.copy(
+                            isBuffering = true,
+                            episodeEnded = false,
+                        )
+                    }
+                }
+                Player.STATE_READY -> {
+                    if (reconnectAttempts > 0) {
+                        reconnectAttempts = 0
+                        clearReconnectingStatus()
+                    }
+                    syncPositionsFromPlayer(player)
+                    _uiState.update {
+                        it.copy(
+                            isBuffering = false,
+                            isPlaying = player.isPlaying,
+                            errorMessage = null,
+                            episodeEnded = false,
+                        )
+                    }
+                    startPositionTicker()
+                }
+                Player.STATE_ENDED -> {
+                    stopPositionTicker()
+                    val hasNext = request?.mediaType == MediaType.SERIES && request.nextEpisode != null
+                    _uiState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            episodeEnded = hasNext,
+                            showNextEpisodePrompt = false,
+                            nextEpisodeCountdownSec = 0,
+                        )
+                    }
+                }
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val player = exoPlayer ?: return
+            if (isPlaying && reconnectAttempts > 0) {
+                reconnectAttempts = 0
+                clearReconnectingStatus()
+            }
+            _uiState.update { it.copy(isPlaying = isPlaying) }
+            if (isPlaying) {
+                startPositionTicker()
+            } else {
+                syncPositionsFromPlayer(player)
+            }
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            observedVideoSize = videoSize
+            val tracks = exoPlayer?.currentTracks ?: Tracks.EMPTY
+            updateVideoQualityLabel(tracks, videoSize)
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            updateTrackLists(tracks)
+            updateVideoQualityLabel(tracks, observedVideoSize)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            handlePlaybackError(error)
+        }
+    }
+
+    /**
+     * Updates playback settings (passthrough mode, zap debounce, preferred audio language).
+     * Rebuilds the underlying [ExoPlayer] if audio passthrough mode changes.
+     */
+    fun updateSettings(newSettings: PlaybackSettings) {
+        runOnMain {
+            val passthroughChanged = newSettings.preferAudioPassthrough != currentPassthroughMode
+            val languageChanged = !newSettings.preferredLanguage.equals(settings.preferredLanguage, ignoreCase = true)
+            settings = newSettings
+
+            val existing = exoPlayer
+            if (existing != null) {
+                if (passthroughChanged) {
+                    val resumeRequest = currentRequest
+                    val resumeIdx = _uiState.value.activeSourceIndex
+                    val resumePos = if (resumeRequest?.mediaType == MediaType.LIVE_TV) 0L else lastKnownPositionMs
+                    teardownPlayerSync()
+                    ensurePlayer()
+                    if (resumeRequest != null) {
+                        val updatedRequest = resumeRequest.copy(
+                            initialSourceIndex = resumeIdx,
+                            startPositionMs = resumePos,
+                        )
+                        play(updatedRequest)
+                    }
+                } else if (languageChanged) {
+                    applyPreferredAudioLanguage(existing, newSettings.preferredLanguage)
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens a stream for Live TV or VOD while enforcing strict single-connection IPTV safety.
+     *
+     * Cancels any pending zap/reconnect job and synchronously invokes `stop()` + `clearMediaItems()`
+     * before preparing the next source. Live TV channel switches are debounced by [PlaybackSettings.zapDebounceMs].
+     */
+    fun play(request: PlaybackRequest) {
+        runOnMain {
+            zapJob?.cancel()
+            zapJob = null
+            reconnectJob?.cancel()
+            reconnectJob = null
+            statusBannerJob?.cancel()
+            statusBannerJob = null
+            stopPositionTicker()
+
+            val player = ensurePlayer()
+            // Strict single-connection IPTV safety: close active socket synchronously first.
+            player.stop()
+            player.clearMediaItems()
+
+            currentRequest = request
+            reconnectAttempts = 0
+            failedSourceIndices.clear()
+            observedVideoSize = VideoSize.UNKNOWN
+
+            if (request.sources.isEmpty()) {
+                _uiState.value = PlayerUiState(
+                    errorMessage = "No playable sources available.",
+                )
+                return@runOnMain
+            }
+
+            val initialIdx = resolveInitialSourceIndex(request)
+            val initialSource = request.sources.getOrNull(initialIdx)
+            if (initialSource == null || initialSource.streamUrl.isBlank()) {
+                _uiState.value = PlayerUiState(
+                    errorMessage = "Invalid stream URL.",
+                )
+                return@runOnMain
+            }
+
+            val startPos = if (request.mediaType == MediaType.LIVE_TV) 0L else request.startPositionMs.coerceAtLeast(0L)
+            lastKnownPositionMs = startPos
+
+            _uiState.value = PlayerUiState(
+                isPlaying = false,
+                isBuffering = true,
+                positionMs = startPos,
+                durationMs = 0L,
+                bufferedPositionMs = 0L,
+                activeSourceIndex = initialIdx,
+                activeSourceLabel = initialSource.label,
+                videoQualityLabel = "",
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                subtitlesEnabled = !player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT),
+                statusMessage = null,
+                errorMessage = null,
+                showNextEpisodePrompt = false,
+                nextEpisodeCountdownSec = 0,
+                episodeEnded = false,
+            )
+
+            val debounceMs = if (request.mediaType == MediaType.LIVE_TV) {
+                settings.zapDebounceMs.coerceAtLeast(0L)
+            } else {
+                0L
+            }
+
+            if (debounceMs > 0L) {
+                zapJob = scope.launch {
+                    delay(debounceMs)
+                    prepareSource(initialSource, startPos)
+                }
+            } else {
+                prepareSource(initialSource, startPos)
+            }
+        }
+    }
+
+    /** Toggles play/pause on the active player instance. */
+    fun togglePlayPause() {
+        runOnMain {
+            val player = exoPlayer ?: return@runOnMain
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.seekTo(0L)
+                player.playWhenReady = true
+                player.play()
+                return@runOnMain
+            }
+            if (player.isPlaying || player.playWhenReady) {
+                player.pause()
+            } else {
+                player.play()
+            }
+        }
+    }
+
+    /** Seeks relative to the current playback position by [deltaMs]. */
+    fun seekBy(deltaMs: Long) {
+        runOnMain {
+            val player = exoPlayer ?: return@runOnMain
+            val request = currentRequest ?: return@runOnMain
+            if (request.mediaType == MediaType.LIVE_TV && !player.isCurrentMediaItemSeekable) {
+                return@runOnMain
+            }
+            val current = player.currentPosition.coerceAtLeast(0L)
+            seekTo(current + deltaMs)
+        }
+    }
+
+    /** Seeks to an absolute position [posMs], clamped to `[0, durationMs]`. */
+    fun seekTo(posMs: Long) {
+        runOnMain {
+            val player = exoPlayer ?: return@runOnMain
+            val request = currentRequest ?: return@runOnMain
+            if (request.mediaType == MediaType.LIVE_TV && !player.isCurrentMediaItemSeekable) {
+                return@runOnMain
+            }
+            val rawDuration = player.duration
+            val clamped = if (rawDuration != C.TIME_UNSET && rawDuration > 0L) {
+                posMs.coerceIn(0L, rawDuration)
+            } else {
+                posMs.coerceAtLeast(0L)
+            }
+            player.seekTo(clamped)
+            lastKnownPositionMs = clamped
+            _uiState.update { state ->
+                val dur = state.durationMs
+                val (showNext, countdown) = computeNextEpisodeState(request, clamped, dur)
+                state.copy(
+                    positionMs = clamped,
+                    showNextEpisodePrompt = showNext,
+                    nextEpisodeCountdownSec = countdown,
+                )
+            }
+        }
+    }
+
+    /** Switches playback explicitly to the source at [index] in the current [PlaybackRequest]. */
+    fun switchSource(index: Int) {
+        runOnMain {
+            val request = currentRequest ?: return@runOnMain
+            val targetSource = request.sources.getOrNull(index) ?: return@runOnMain
+            if (targetSource.streamUrl.isBlank()) return@runOnMain
+
+            zapJob?.cancel()
+            zapJob = null
+            reconnectJob?.cancel()
+            reconnectJob = null
+            reconnectAttempts = 0
+
+            val player = ensurePlayer()
+            val resumePos = if (request.mediaType == MediaType.LIVE_TV) {
+                0L
+            } else {
+                maxOf(player.currentPosition.coerceAtLeast(0L), lastKnownPositionMs)
+            }
+
+            player.stop()
+            player.clearMediaItems()
+
+            _uiState.update {
+                it.copy(
+                    isBuffering = true,
+                    isPlaying = false,
+                    activeSourceIndex = index,
+                    activeSourceLabel = targetSource.label,
+                    videoQualityLabel = "",
+                    errorMessage = null,
+                )
+            }
+            showTransientStatus("Switched to ${targetSource.label}")
+            prepareSource(targetSource, resumePos)
+        }
+    }
+
+    /** Retries the currently active source after an error or drop. */
+    fun retryCurrentSource() {
+        runOnMain {
+            val request = currentRequest ?: return@runOnMain
+            val activeIdx = _uiState.value.activeSourceIndex
+            val source = request.sources.getOrNull(activeIdx) ?: return@runOnMain
+            reconnectJob?.cancel()
+            reconnectJob = null
+            reconnectAttempts = 0
+
+            val player = ensurePlayer()
+            player.stop()
+            player.clearMediaItems()
+
+            val resumePos = if (request.mediaType == MediaType.LIVE_TV) 0L else lastKnownPositionMs
+            _uiState.update {
+                it.copy(
+                    isBuffering = true,
+                    errorMessage = null,
+                    statusMessage = null,
+                )
+            }
+            prepareSource(source, resumePos)
+        }
+    }
+
+    /** Selects a specific audio track from [PlayerUiState.audioTracks]. */
+    fun selectAudioTrack(groupIndex: Int, trackIndex: Int) {
+        runOnMain {
+            val player = exoPlayer ?: return@runOnMain
+            val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return@runOnMain
+            if (group.type != C.TRACK_TYPE_AUDIO || trackIndex !in 0 until group.length) return@runOnMain
+
+            val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(trackIndex))
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .addOverride(override)
+                .build()
+        }
+    }
+
+    /**
+     * Selects a specific subtitle track from [PlayerUiState.subtitleTracks],
+     * or disables subtitles when negative indices are supplied.
+     */
+    fun selectSubtitleTrack(groupIndex: Int, trackIndex: Int) {
+        runOnMain {
+            if (groupIndex < 0 || trackIndex < 0) {
+                disableSubtitles()
+                return@runOnMain
+            }
+            val player = exoPlayer ?: return@runOnMain
+            val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return@runOnMain
+            if (group.type != C.TRACK_TYPE_TEXT || trackIndex !in 0 until group.length) return@runOnMain
+
+            val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(trackIndex))
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .addOverride(override)
+                .build()
+
+            _uiState.update { it.copy(subtitlesEnabled = true) }
+        }
+    }
+
+    /** Disables all text/subtitle track rendering. */
+    fun disableSubtitles() {
+        runOnMain {
+            val player = exoPlayer ?: return@runOnMain
+            player.trackSelectionParameters = player.trackSelectionParameters
+                .buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+
+            _uiState.update { state ->
+                state.copy(
+                    subtitlesEnabled = false,
+                    subtitleTracks = state.subtitleTracks.map { it.copy(isSelected = false) },
+                )
+            }
+        }
+    }
+
+    /** Synchronously stops playback, clears media items, and releases the player and internal jobs. */
+    fun stopAndRelease() {
+        runOnMain {
+            zapJob?.cancel()
+            zapJob = null
+            reconnectJob?.cancel()
+            reconnectJob = null
+            statusBannerJob?.cancel()
+            statusBannerJob = null
+            stopPositionTicker()
+
+            teardownPlayerSync()
+            currentRequest = null
+            reconnectAttempts = 0
+            failedSourceIndices.clear()
+            _uiState.value = PlayerUiState()
+        }
+    }
+
+    private fun ensurePlayer(): ExoPlayer {
+        val existing = exoPlayer
+        if (existing != null) return existing
+
+        val renderersMode = if (settings.preferAudioPassthrough) {
+            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+        } else {
+            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        }
+        currentPassthroughMode = settings.preferAudioPassthrough
+
+        val renderersFactory = DefaultRenderersFactory(appContext)
+            .setExtensionRendererMode(renderersMode)
+            .setEnableDecoderFallback(true)
+
+        val httpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+            .setUserAgent(REALISTIC_USER_AGENT)
+        val dataSourceFactory = DefaultDataSource.Factory(appContext, httpDataSourceFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+
+        val trackSelector = DefaultTrackSelector(appContext)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                MIN_BUFFER_MS,
+                MAX_BUFFER_MS,
+                BUFFER_FOR_PLAYBACK_MS,
+                BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            )
+            .build()
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        return ExoPlayer.Builder(appContext, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .also { created ->
+                applyPreferredAudioLanguage(created, settings.preferredLanguage)
+                created.addListener(playerListener)
+                exoPlayer = created
+                _playerFlow.value = created
+            }
+    }
+
+    private fun teardownPlayerSync() {
+        val player = exoPlayer ?: return
+        player.removeListener(playerListener)
+        player.stop()
+        player.clearMediaItems()
+        player.release()
+        exoPlayer = null
+        _playerFlow.value = null
+    }
+
+    private fun prepareSource(source: SourceOption, startPositionMs: Long) {
+        val player = ensurePlayer()
+        val mediaItem = MediaItem.Builder()
+            .setUri(source.streamUrl)
+            .setMediaId(source.sourceId)
+            .build()
+
+        player.setMediaItem(mediaItem)
+        if (startPositionMs > 0L && currentRequest?.mediaType != MediaType.LIVE_TV) {
+            player.seekTo(startPositionMs)
+        }
+        player.playWhenReady = true
+        player.prepare()
+    }
+
+    private fun handlePlaybackError(error: PlaybackException) {
+        val request = currentRequest ?: return
+        val player = exoPlayer ?: return
+
+        if (request.mediaType == MediaType.LIVE_TV) {
+            if (isTransientLiveError(error) && reconnectAttempts < RECONNECT_BACKOFF_MS.size) {
+                val attempt = reconnectAttempts + 1
+                reconnectAttempts = attempt
+                val delayMs = RECONNECT_BACKOFF_MS[attempt - 1]
+
+                player.stop()
+                player.clearMediaItems()
+
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = true,
+                        errorMessage = null,
+                        statusMessage = "Reconnecting ($attempt/${RECONNECT_BACKOFF_MS.size})...",
+                    )
+                }
+
+                reconnectJob?.cancel()
+                reconnectJob = scope.launch {
+                    delay(delayMs)
+                    val activeSource = request.sources.getOrNull(_uiState.value.activeSourceIndex)
+                    if (activeSource != null && activeSource.streamUrl.isNotBlank()) {
+                        prepareSource(activeSource, 0L)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isBuffering = false,
+                                statusMessage = null,
+                                errorMessage = formatPlaybackError(error),
+                            )
+                        }
+                    }
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        statusMessage = null,
+                        errorMessage = formatPlaybackError(error),
+                    )
+                }
+            }
+            return
+        }
+
+        // MOVIE / SERIES: mark failed source and auto-failover to next clean (non-CAM) SourceOption
+        val currentIdx = _uiState.value.activeSourceIndex
+        failedSourceIndices.add(currentIdx)
+        request.sources.getOrNull(currentIdx)?.let { failed ->
+            onSourceFailed?.invoke(failed.sourceId, extractErrorCode(error))
+        }
+
+        val nextCleanIdx = findNextCleanSourceIndex(request.sources, currentIdx, failedSourceIndices)
+        if (nextCleanIdx != null) {
+            val backup = request.sources[nextCleanIdx]
+            val resumePos = maxOf(lastKnownPositionMs, request.startPositionMs)
+
+            player.stop()
+            player.clearMediaItems()
+
+            _uiState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = true,
+                    activeSourceIndex = nextCleanIdx,
+                    activeSourceLabel = backup.label,
+                    videoQualityLabel = "",
+                    errorMessage = null,
+                )
+            }
+            showTransientStatus("Switched to backup source")
+            prepareSource(backup, resumePos)
+        } else {
+            _uiState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    statusMessage = null,
+                    errorMessage = formatPlaybackError(error),
+                )
+            }
+        }
+    }
+
+    private fun resolveInitialSourceIndex(request: PlaybackRequest): Int {
+        val requested = request.initialSourceIndex
+        if (requested in request.sources.indices && request.sources[requested].streamUrl.isNotBlank()) {
+            return requested
+        }
+        val firstClean = request.sources.indexOfFirst { !it.isCam && it.streamUrl.isNotBlank() }
+        if (firstClean >= 0) return firstClean
+        return request.sources.indexOfFirst { it.streamUrl.isNotBlank() }.coerceAtLeast(0)
+    }
+
+    private fun findNextCleanSourceIndex(
+        sources: List<SourceOption>,
+        currentIndex: Int,
+        failed: Set<Int>,
+    ): Int? {
+        if (sources.isEmpty()) return null
+        for (offset in 1..sources.size) {
+            val candidateIdx = (currentIndex + offset) % sources.size
+            val candidate = sources[candidateIdx]
+            if (candidateIdx !in failed && !candidate.isCam && candidate.streamUrl.isNotBlank()) {
+                return candidateIdx
+            }
+        }
+        return null
+    }
+
+    private fun isTransientLiveError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_TIMEOUT -> true
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> {
+                val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: 0
+                code in 500..599 || code == 429 || code == 408
+            }
+            else -> hasTransientCause(error.cause)
+        }
+    }
+
+    private fun hasTransientCause(throwable: Throwable?): Boolean {
+        var cursor = throwable
+        var depth = 0
+        while (cursor != null && depth < 6) {
+            if (cursor is EOFException || cursor is SocketTimeoutException || cursor is UnknownHostException) {
+                return true
+            }
+            if (cursor is HttpDataSource.InvalidResponseCodeException) {
+                return cursor.responseCode in 500..599 || cursor.responseCode == 429
+            }
+            if (cursor is IOException && cursor !is HttpDataSource.InvalidResponseCodeException) {
+                return true
+            }
+            cursor = cursor.cause
+            depth++
+        }
+        return false
+    }
+
+    private fun extractErrorCode(error: PlaybackException): Int {
+        val httpCause = error.cause as? HttpDataSource.InvalidResponseCodeException
+        return httpCause?.responseCode ?: error.errorCode
+    }
+
+    private fun formatPlaybackError(error: PlaybackException): String {
+        val httpCause = error.cause as? HttpDataSource.InvalidResponseCodeException
+        return if (httpCause != null) {
+            "Stream unavailable (HTTP ${httpCause.responseCode})."
+        } else {
+            when (error.errorCode) {
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                PlaybackException.ERROR_CODE_TIMEOUT -> "Network connection timed out."
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FAILED -> "Unsupported audio or video codec."
+                else -> "Playback interrupted (${error.errorCodeName})."
+            }
+        }
+    }
+
+    private fun startPositionTicker() {
+        if (tickerJob?.isActive == true) return
+        tickerJob = scope.launch {
+            while (isActive) {
+                val player = exoPlayer ?: break
+                syncPositionsFromPlayer(player)
+                delay(POSITION_TICK_MS)
+            }
+        }
+    }
+
+    private fun stopPositionTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
+    }
+
+    private fun syncPositionsFromPlayer(player: ExoPlayer) {
+        val request = currentRequest ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val rawDuration = player.duration
+        val duration = if (rawDuration == C.TIME_UNSET || rawDuration < 0L) 0L else rawDuration
+        val buffered = player.bufferedPosition.coerceAtLeast(0L)
+
+        if (request.mediaType != MediaType.LIVE_TV && pos > 0L) {
+            lastKnownPositionMs = pos
+        }
+
+        val (showNext, countdown) = computeNextEpisodeState(request, pos, duration)
+        _uiState.update {
+            it.copy(
+                positionMs = pos,
+                durationMs = duration,
+                bufferedPositionMs = buffered,
+                showNextEpisodePrompt = showNext,
+                nextEpisodeCountdownSec = countdown,
+            )
+        }
+    }
+
+    private fun computeNextEpisodeState(
+        request: PlaybackRequest,
+        positionMs: Long,
+        durationMs: Long,
+    ): Pair<Boolean, Int> {
+        if (request.mediaType != MediaType.SERIES || request.nextEpisode == null) {
+            return false to 0
+        }
+        if (durationMs <= MIN_EPISODE_DURATION_FOR_NEXT_MS) {
+            return false to 0
+        }
+        val remainingMs = durationMs - positionMs
+        return if (remainingMs in 1L..NEXT_EPISODE_WINDOW_MS) {
+            val sec = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 35)
+            true to sec
+        } else {
+            false to 0
+        }
+    }
+
+    private fun updateTrackLists(tracks: Tracks) {
+        val audio = mutableListOf<TrackOption>()
+        val subtitles = mutableListOf<TrackOption>()
+
+        tracks.groups.forEachIndexed { groupIndex, group ->
+            when (group.type) {
+                C.TRACK_TYPE_AUDIO -> {
+                    for (trackIdx in 0 until group.length) {
+                        val format = group.getTrackFormat(trackIdx)
+                        audio += formatToTrackOption(
+                            groupIndex = groupIndex,
+                            trackIndex = trackIdx,
+                            format = format,
+                            isSelected = group.isTrackSelected(trackIdx),
+                            isSupported = group.isTrackSupported(trackIdx),
+                            fallbackIndex = audio.size + 1,
+                            isSubtitle = false,
+                        )
+                    }
+                }
+                C.TRACK_TYPE_TEXT -> {
+                    for (trackIdx in 0 until group.length) {
+                        val format = group.getTrackFormat(trackIdx)
+                        subtitles += formatToTrackOption(
+                            groupIndex = groupIndex,
+                            trackIndex = trackIdx,
+                            format = format,
+                            isSelected = group.isTrackSelected(trackIdx),
+                            isSupported = group.isTrackSupported(trackIdx),
+                            fallbackIndex = subtitles.size + 1,
+                            isSubtitle = true,
+                        )
+                    }
+                }
+            }
+        }
+
+        val textDisabled = exoPlayer?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+        _uiState.update {
+            it.copy(
+                audioTracks = audio,
+                subtitleTracks = subtitles,
+                subtitlesEnabled = !textDisabled,
+            )
+        }
+    }
+
+    private fun formatToTrackOption(
+        groupIndex: Int,
+        trackIndex: Int,
+        format: Format,
+        isSelected: Boolean,
+        isSupported: Boolean,
+        fallbackIndex: Int,
+        isSubtitle: Boolean,
+    ): TrackOption {
+        val langCode = format.language.orEmpty()
+        val displayLang = resolveLanguageName(langCode)
+        val codec = mapCodecLabel(format.sampleMimeType, format.codecs)
+        val channels = format.channelCount.takeIf { it > 0 } ?: 0
+
+        val parts = mutableListOf<String>()
+        val explicitLabel = format.label?.trim().orEmpty()
+        if (explicitLabel.isNotEmpty() && !explicitLabel.equals(langCode, ignoreCase = true)) {
+            parts += explicitLabel
+        } else if (displayLang.isNotEmpty()) {
+            parts += displayLang
+        } else {
+            parts += if (isSubtitle) "Subtitle $fallbackIndex" else "Track $fallbackIndex"
+        }
+
+        if (isSubtitle) {
+            if ((format.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) {
+                parts += "Forced"
+            } else if ((format.roleFlags and C.ROLE_FLAG_CAPTION) != 0) {
+                parts += "CC"
+            }
+            if (codec.isNotEmpty()) parts += codec
+        } else {
+            val channelLabel = when (channels) {
+                1 -> "Mono"
+                2 -> "Stereo"
+                6 -> "5.1"
+                8 -> "7.1"
+                else -> if (channels > 0) "${channels}ch" else ""
+            }
+            val techSuffix = listOf(codec, channelLabel).filter { it.isNotEmpty() }.joinToString(" ")
+            if (techSuffix.isNotEmpty()) parts += techSuffix
+        }
+
+        return TrackOption(
+            groupIndex = groupIndex,
+            trackIndex = trackIndex,
+            label = parts.joinToString(" · "),
+            language = displayLang.ifEmpty { langCode.uppercase(Locale.US) },
+            codec = codec,
+            channels = channels,
+            isSelected = isSelected,
+            isSupported = isSupported,
+        )
+    }
+
+    private fun updateVideoQualityLabel(tracks: Tracks, videoSize: VideoSize) {
+        var selectedFormat: Format? = null
+        for (group in tracks.groups) {
+            if (group.type == C.TRACK_TYPE_VIDEO) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        selectedFormat = group.getTrackFormat(i)
+                        break
+                    }
+                }
+                if (selectedFormat != null) break
+            }
+        }
+
+        val width = maxOf(
+            videoSize.width.takeIf { it > 0 } ?: 0,
+            selectedFormat?.width?.takeIf { it > 0 } ?: 0,
+        )
+        val height = maxOf(
+            videoSize.height.takeIf { it > 0 } ?: 0,
+            selectedFormat?.height?.takeIf { it > 0 } ?: 0,
+        )
+
+        if (width <= 0 && height <= 0) {
+            _uiState.update { it.copy(videoQualityLabel = "") }
+            return
+        }
+
+        val resTier = when {
+            width >= 3800 || height >= 2100 -> "4K"
+            width >= 2500 || height >= 1400 -> "1440p"
+            width >= 1900 || height >= 1060 -> "1080p"
+            width >= 1260 || height >= 700 -> "720p"
+            height > 0 -> "${height}p"
+            else -> ""
+        }
+
+        val fps = selectedFormat?.frameRate?.takeIf { it > 0f }?.roundToInt() ?: 0
+        val resWithFps = if (resTier.isNotEmpty() && fps >= 48) {
+            "$resTier$fps"
+        } else {
+            resTier
+        }
+
+        val transfer = selectedFormat?.colorInfo?.colorTransfer ?: Format.NO_VALUE
+        val hdrTag = when (transfer) {
+            C.COLOR_TRANSFER_ST2084, C.COLOR_TRANSFER_HLG -> "HDR"
+            else -> ""
+        }
+
+        val codecTag = mapCodecLabel(selectedFormat?.sampleMimeType, selectedFormat?.codecs)
+        val label = listOf(resWithFps, hdrTag, codecTag)
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+
+        _uiState.update { it.copy(videoQualityLabel = label) }
+    }
+
+    private fun mapCodecLabel(mimeType: String?, codecs: String?): String {
+        val mime = mimeType?.lowercase(Locale.US).orEmpty()
+        val raw = codecs?.lowercase(Locale.US).orEmpty()
+        return when {
+            mime == MimeTypes.VIDEO_H265 || raw.startsWith("hvc") || raw.startsWith("hev") -> "HEVC"
+            mime == MimeTypes.VIDEO_H264 || raw.startsWith("avc") -> "H.264"
+            mime == MimeTypes.VIDEO_AV1 || raw.startsWith("av01") -> "AV1"
+            mime == MimeTypes.VIDEO_VP9 || raw.startsWith("vp9") -> "VP9"
+            mime == MimeTypes.AUDIO_E_AC3 || mime == MimeTypes.AUDIO_E_AC3_JOC -> "E-AC-3"
+            mime == MimeTypes.AUDIO_AC3 -> "AC-3"
+            mime == MimeTypes.AUDIO_DTS || mime == MimeTypes.AUDIO_DTS_HD || mime == MimeTypes.AUDIO_DTS_X -> "DTS"
+            mime == MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+            mime == MimeTypes.AUDIO_FLAC -> "FLAC"
+            mime == MimeTypes.AUDIO_AAC -> "AAC"
+            mime == MimeTypes.AUDIO_OPUS -> "Opus"
+            mime == MimeTypes.AUDIO_MPEG -> "MP3"
+            mime == MimeTypes.APPLICATION_SUBRIP -> "SRT"
+            mime == MimeTypes.TEXT_VTT -> "VTT"
+            mime == MimeTypes.TEXT_SSA -> "ASS"
+            mime == MimeTypes.APPLICATION_PGS -> "PGS"
+            else -> ""
+        }
+    }
+
+    private fun resolveLanguageName(code: String): String {
+        val cleaned = code.trim()
+        if (cleaned.isEmpty() || cleaned.equals("und", ignoreCase = true)) return ""
+        val locale = Locale.forLanguageTag(cleaned)
+        val display = locale.getDisplayLanguage(Locale.ENGLISH)
+        return if (display.isNullOrBlank() || display.equals(cleaned, ignoreCase = true)) {
+            cleaned.uppercase(Locale.US)
+        } else {
+            display
+        }
+    }
+
+    private fun applyPreferredAudioLanguage(player: ExoPlayer, preferredLanguage: String) {
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setPreferredAudioLanguages(*preferredLanguageCodes(preferredLanguage))
+            .build()
+    }
+
+    private fun preferredLanguageCodes(code: String): Array<String> {
+        return when (code.trim().uppercase(Locale.US)) {
+            "EN", "ENG", "" -> arrayOf("en", "eng")
+            "ES", "SPA" -> arrayOf("es", "spa")
+            "FR", "FRA", "FRE" -> arrayOf("fr", "fra", "fre")
+            "DE", "DEU", "GER" -> arrayOf("de", "deu", "ger")
+            "PT", "POR" -> arrayOf("pt", "por")
+            "IT", "ITA" -> arrayOf("it", "ita")
+            else -> arrayOf(code.trim().lowercase(Locale.US))
+        }
+    }
+
+    private fun showTransientStatus(message: String) {
+        statusBannerJob?.cancel()
+        _uiState.update { it.copy(statusMessage = message) }
+        statusBannerJob = scope.launch {
+            delay(STATUS_BANNER_DURATION_MS)
+            _uiState.update { current ->
+                if (current.statusMessage == message) current.copy(statusMessage = null) else current
+            }
+        }
+    }
+
+    private fun clearReconnectingStatus() {
+        statusBannerJob?.cancel()
+        _uiState.update { current ->
+            if (current.statusMessage?.startsWith("Reconnecting") == true) {
+                current.copy(statusMessage = null)
+            } else {
+                current
+            }
+        }
+    }
+
+    private inline fun runOnMain(crossinline block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post { block() }
+        }
+    }
+
+    companion object {
+        private const val REALISTIC_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Google TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+        private const val CONNECT_TIMEOUT_SEC = 15L
+        private const val READ_TIMEOUT_SEC = 30L
+
+        private const val MIN_BUFFER_MS = 15_000
+        private const val MAX_BUFFER_MS = 50_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 2_500
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 5_000
+
+        private const val POSITION_TICK_MS = 500L
+        private const val STATUS_BANNER_DURATION_MS = 3_500L
+        private const val NEXT_EPISODE_WINDOW_MS = 35_000L
+        private const val MIN_EPISODE_DURATION_FOR_NEXT_MS = 60_000L
+
+        private val RECONNECT_BACKOFF_MS = longArrayOf(500L, 1_500L, 3_000L)
+    }
+}
