@@ -51,13 +51,15 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.launch
 import java.text.DateFormat
+import java.text.NumberFormat
 import java.util.Date
+import java.util.Locale
 
 enum class SettingsSubTab(val label: String) {
-    PLAYLISTS("Playlists & QR"),
-    PLAYBACK("Playback & Audio"),
-    PROFILES_SYNC("Profiles & Sync"),
-    ABOUT("About & Updates"),
+    PLAYLISTS("Playlists"),
+    PLAYBACK("Playback"),
+    PROFILES_SYNC("Profiles & Backup"),
+    ABOUT("About"),
 }
 
 private val ZapDebounceOptionsMs = listOf(100L, 200L, 350L, 500L)
@@ -77,7 +79,7 @@ private val SubtitleLanguageOptions = listOf(
 )
 
 /**
- * Settings screen with SubNavBar (Playlists & QR · Playback & Audio · Profiles & Sync · About & Updates).
+ * Settings screen with SubNavBar (Playlists · Playback · Profiles & Backup · About).
  */
 @Composable
 fun SettingsScreen(
@@ -144,11 +146,22 @@ fun SettingsScreen(
             when (selectedTab) {
                 SettingsSubTab.PLAYLISTS -> {
                     item(key = "playlist_actions") {
-                        SettingsSectionCard(title = "Manage Playlists") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                        ) {
                             Text(
-                                text = "Add multiple Xtream Codes or M3U playlists over Wi-Fi, set priority order for merged sources, or pause inactive providers.",
+                                text = "Manage Playlists",
+                                style = SlateTheme.typography.rowHeading,
+                                color = colors.inkPrimary,
+                            )
+
+                            Text(
+                                text = "Add playlists over Wi-Fi, sync your library, or manage active sources.",
                                 style = SlateTheme.typography.bodySynopsis,
                                 color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
 
                             Row(
@@ -158,7 +171,7 @@ fun SettingsScreen(
                             ) {
                                 SlateActionButton(onClick = onOpenQrSetup, primary = true) { ink ->
                                     Text(
-                                        text = if (displayedPlaylists.isEmpty()) "Connect via Wi-Fi QR" else "Add Playlist via QR",
+                                        text = if (displayedPlaylists.isEmpty()) "Connect via Wi-Fi QR" else "Add Playlist",
                                         style = SlateTheme.typography.cardTitle,
                                         color = ink,
                                     )
@@ -180,7 +193,7 @@ fun SettingsScreen(
                                             text = if (syncProgress.isRunning && syncingPlaylistId == null) {
                                                 "Syncing All..."
                                             } else {
-                                                "Sync All Playlists"
+                                                "Sync All"
                                             },
                                             style = SlateTheme.typography.cardTitle,
                                             color = ink,
@@ -210,7 +223,7 @@ fun SettingsScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = "${syncProgress.stage}: ${syncProgress.detail}".trimEnd(':', ' '),
+                                        text = syncProgress.detail.ifBlank { syncProgress.stage },
                                         style = SlateTheme.typography.metaTabular,
                                         color = colors.inkPrimary,
                                     )
@@ -236,10 +249,12 @@ fun SettingsScreen(
                             }
                         }
                     } else {
+                        val showPriorityControls = displayedPlaylists.size > 1
                         items(displayedPlaylists, key = { "playlist_${it.id}" }) { playlist ->
                             PlaylistItemCard(
                                 playlist = playlist,
                                 isSyncing = syncProgress.isRunning && syncingPlaylistId == playlist.id,
+                                showPriorityControls = showPriorityControls,
                                 onSyncNow = {
                                     if (!syncProgress.isRunning) {
                                         syncingPlaylistId = playlist.id
@@ -567,7 +582,7 @@ fun SettingsScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = "${syncProgress.stage}: ${syncProgress.detail}".trimEnd(':', ' '),
+                                        text = syncProgress.detail.ifBlank { syncProgress.stage },
                                         style = SlateTheme.typography.metaTabular,
                                         color = colors.inkPrimary,
                                     )
@@ -635,6 +650,7 @@ fun SettingsScreen(
 private fun PlaylistItemCard(
     playlist: PlaylistConfigEntity,
     isSyncing: Boolean,
+    showPriorityControls: Boolean,
     onSyncNow: () -> Unit,
     onToggleActive: () -> Unit,
     onBumpPriorityUp: () -> Unit,
@@ -642,6 +658,10 @@ private fun PlaylistItemCard(
     onDelete: () -> Unit,
 ) {
     val colors = SlateTheme.colors
+    val formattedCounts = remember(playlist.vodCount, playlist.seriesCount, playlist.liveCount) {
+        val nf = NumberFormat.getIntegerInstance(Locale.US)
+        "${nf.format(playlist.vodCount)} movies · ${nf.format(playlist.seriesCount)} series · ${nf.format(playlist.liveCount)} live"
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -677,7 +697,7 @@ private fun PlaylistItemCard(
                         .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
                 ) {
                     Text(
-                        text = if (playlist.isActive) "ACTIVE" else "INACTIVE",
+                        text = if (playlist.isActive) "ACTIVE" else "PAUSED",
                         style = SlateTheme.typography.techReadout.copy(fontWeight = FontWeight.Bold),
                         color = if (playlist.isActive) colors.ctaPrimaryInk else colors.inkMuted,
                     )
@@ -698,18 +718,17 @@ private fun PlaylistItemCard(
                 }
             }
 
-            Text(
-                text = "Priority ${playlist.priority}",
-                style = SlateTheme.typography.metaTabular,
-                color = colors.inkSecondary,
-            )
+            if (showPriorityControls) {
+                Text(
+                    text = "Priority ${playlist.priority}",
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkSecondary,
+                )
+            }
         }
 
-        SettingsKeyValue("Endpoint", playlist.host.ifBlank { playlist.m3uUrl })
-        SettingsKeyValue(
-            "Library Counts",
-            "${playlist.vodCount} Movies · ${playlist.seriesCount} Series · ${playlist.liveCount} Live",
-        )
+        SettingsKeyValue("Server", playlist.host.ifBlank { playlist.m3uUrl })
+        SettingsKeyValue("Library Counts", formattedCounts)
         SettingsKeyValue("Last Sync", formatEpochMs(playlist.lastSyncEpochMs))
 
         Row(
@@ -719,7 +738,7 @@ private fun PlaylistItemCard(
         ) {
             SlateActionButton(
                 onClick = onSyncNow,
-                primary = true,
+                primary = false,
                 contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
             ) { ink ->
                 Text(
@@ -730,33 +749,35 @@ private fun PlaylistItemCard(
             }
 
             SlateFilterChip(
-                label = if (playlist.isActive) "Active: ON" else "Active: OFF",
+                label = if (playlist.isActive) "Enabled" else "Paused",
                 selected = playlist.isActive,
                 onClick = onToggleActive,
             )
 
-            SlateActionButton(
-                onClick = onBumpPriorityUp,
-                primary = false,
-                contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
-            ) { ink ->
-                Text(
-                    text = "▲ Priority",
-                    style = SlateTheme.typography.metaTabular,
-                    color = ink,
-                )
-            }
+            if (showPriorityControls) {
+                SlateActionButton(
+                    onClick = onBumpPriorityUp,
+                    primary = false,
+                    contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+                ) { ink ->
+                    Text(
+                        text = "▲ Priority",
+                        style = SlateTheme.typography.metaTabular,
+                        color = ink,
+                    )
+                }
 
-            SlateActionButton(
-                onClick = onBumpPriorityDown,
-                primary = false,
-                contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
-            ) { ink ->
-                Text(
-                    text = "▼ Priority",
-                    style = SlateTheme.typography.metaTabular,
-                    color = ink,
-                )
+                SlateActionButton(
+                    onClick = onBumpPriorityDown,
+                    primary = false,
+                    contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+                ) { ink ->
+                    Text(
+                        text = "▼ Priority",
+                        style = SlateTheme.typography.metaTabular,
+                        color = ink,
+                    )
+                }
             }
 
             SlateActionButton(

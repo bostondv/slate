@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,11 +61,12 @@ import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateFilterChip
 import com.slate.tv.ui.components.SlateLoadingState
-import com.slate.tv.ui.components.SubNavBar
-import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
+import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateTheme
+import java.text.NumberFormat
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 enum class SearchFilter(val label: String) {
@@ -100,10 +99,6 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         runCatching { searchInputFocusRequester.requestFocus() }
-    }
-
-    val subNavTabs = remember {
-        listOf(SubNavTabItem(SearchFilter.ALL, "Instant FTS Search"))
     }
 
     LaunchedEffect(query) {
@@ -164,6 +159,7 @@ fun SearchScreen(
     }
 
     val totalHits = results.movies.size + results.series.size + results.liveChannels.size
+    val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val carouselStates = rememberCarouselScrollStates(pageKey = query.trim() to filter)
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
@@ -173,20 +169,51 @@ fun SearchScreen(
             .fillMaxSize()
             .background(colors.canvas),
     ) {
-        SubNavBar(
-            sectionTitle = "Search",
-            sectionAccentHex = 0xFFF4F2EC,
-            tabs = subNavTabs,
-            selectedTab = SearchFilter.ALL,
-            onSelectTab = {},
-            statusCue = if (query.trim().length >= 2) "$totalHits results" else "Local index",
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = SlateSpace.s36,
+                    end = SlateSpace.s36,
+                    top = SlateSpace.s24,
+                    bottom = SlateSpace.s12,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = SlateSize.savilleBlockWidth, height = SlateSize.savilleBlockHeight)
+                        .background(colors.inkPrimary),
+                )
+                Text(
+                    text = "Search",
+                    style = SlateTheme.typography.rowHeading,
+                    color = colors.inkPrimary,
+                    maxLines = 1,
+                )
+            }
+
+            if (query.trim().length >= 2 && !isSearching) {
+                val formatted = intFormat.format(totalHits)
+                Text(
+                    text = if (totalHits == 1) "$formatted result" else "$formatted results",
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkMuted,
+                    maxLines = 1,
+                )
+            }
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s16),
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+                .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s8),
+            verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -286,13 +313,13 @@ fun SearchScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-
         when {
             query.trim().length < 2 -> {
-                SlateEmptyState(
-                    title = "Search Your Library",
-                    subtitle = "Type at least 2 characters to search across matched Movies, Series, and Live TV channels instantly.",
+                Text(
+                    text = "Type at least 2 characters to search movies, series, and live channels.",
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkMuted,
+                    modifier = Modifier.padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s8),
                 )
             }
 

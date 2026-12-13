@@ -57,6 +57,7 @@ fun ShelfHeader(
     accentHex: Long,
     sortCue: String,
     modifier: Modifier = Modifier,
+    showMediaTypeTag: Boolean = true,
 ) {
     val colors = SlateTheme.colors
     val typeLabel = when (mediaType) {
@@ -84,13 +85,15 @@ fun ShelfHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(modifier = Modifier.width(SlateSpace.s10))
-        Text(
-            text = typeLabel,
-            style = SlateTheme.typography.techReadout,
-            color = colors.inkMuted,
-            maxLines = 1,
-        )
+        if (showMediaTypeTag) {
+            Spacer(modifier = Modifier.width(SlateSpace.s10))
+            Text(
+                text = typeLabel,
+                style = SlateTheme.typography.techReadout,
+                color = colors.inkMuted,
+                maxLines = 1,
+            )
+        }
 
         Spacer(modifier = Modifier.weight(1f))
 
@@ -203,15 +206,14 @@ fun PosterCard2x3(
             )
         }
 
-        // Top-left archival rating badge (gold reserved exclusively for star ratings)
+        // Top-left borderless translucent rating badge (gold reserved exclusively for star ratings)
         if (card.rating > 0f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(SlateSpace.s6)
                     .clip(SlateShapes.sm)
-                    .background(colors.surfaceOverlay)
-                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
+                    .background(colors.canvas.copy(alpha = 0.72f))
                     .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
             ) {
                 Text(
@@ -223,8 +225,8 @@ fun PosterCard2x3(
             }
         }
 
-        // Top-right archival quality badge (e.g., 4K / HDR)
-        if (card.qualityBadge.isNotBlank()) {
+        // Top-right archival quality badge — shown only for noteworthy badges (4K / UHD / HDR / NEW EP)
+        if (isNoteworthyQualityBadge(card.qualityBadge)) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -362,82 +364,62 @@ fun LiveTvCard16x9(
                     ),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Top row: auto-padded channel logo + archival quality badge + ● LIVE / OFFLINE pill
+                // Top row: channel logo + channel name on left; optional quality text + minimal 6dp live dot on right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                 ) {
-                    ChannelLogoBadge(
-                        channelName = liveCard.channelName,
-                        channelNum = liveCard.channelNum,
-                        logoUrl = liveCard.logoUrl,
-                        logoFailed = logoFailed,
-                        onLogoError = { logoFailed = true },
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(end = SlateSpace.s8),
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                    ) {
+                        ChannelLogoBadge(
+                            channelName = liveCard.channelName,
+                            channelNum = liveCard.channelNum,
+                            logoUrl = liveCard.logoUrl,
+                            logoFailed = logoFailed,
+                            onLogoError = { logoFailed = true },
+                        )
+                        if (liveCard.logoUrl.isNotBlank() && !logoFailed) {
+                            Text(
+                                text = liveCard.channelName,
+                                style = SlateTheme.typography.metaTabular,
+                                color = colors.inkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
                     ) {
-                        if (!liveCard.isDead && liveCard.qualityLabel.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(SlateShapes.sm)
-                                    .background(colors.surfaceOverlay)
-                                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
-                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                            ) {
+                        if (liveCard.isDead) {
+                            Text(
+                                text = "OFFLINE",
+                                style = SlateTheme.typography.techReadout,
+                                color = colors.inkMuted,
+                                maxLines = 1,
+                            )
+                        } else {
+                            if (isNoteworthyLiveQuality(liveCard.qualityLabel)) {
                                 Text(
                                     text = liveCard.qualityLabel,
-                                    style = SlateTheme.typography.techReadout,
-                                    color = colors.inkPrimary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-
-                        if (liveCard.isDead) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(SlateShapes.sm)
-                                    .background(colors.cardElevated)
-                                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
-                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                            ) {
-                                Text(
-                                    text = "OFFLINE",
                                     style = SlateTheme.typography.techReadout,
                                     color = colors.inkMuted,
                                     maxLines = 1,
                                 )
                             }
-                        } else {
-                            Row(
+                            Box(
                                 modifier = Modifier
-                                    .clip(SlateShapes.sm)
-                                    .background(colors.stateLive.copy(alpha = 0.16f))
-                                    .border(SlateSize.hairline, colors.stateLive.copy(alpha = 0.48f), SlateShapes.sm)
-                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(SlateSpace.s5)
-                                        .clip(CircleShape)
-                                        .background(colors.stateLive),
-                                )
-                                Text(
-                                    text = "LIVE",
-                                    style = SlateTheme.typography.techReadout,
-                                    color = colors.stateLive,
-                                    maxLines = 1,
-                                )
-                            }
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.stateLive),
+                            )
                         }
                     }
                 }
@@ -610,7 +592,7 @@ fun ContinueWatchingCard16x9(
                 .background(colors.subtleHighlight),
         )
 
-        if (card.qualityBadge.isNotBlank()) {
+        if (isNoteworthyQualityBadge(card.qualityBadge)) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -643,9 +625,10 @@ fun ContinueWatchingCard16x9(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (card.episodeLabel.isNotBlank()) {
+            val cleanedEpisode = cleanEpisodeLabel(card.episodeLabel)
+            if (cleanedEpisode.isNotBlank()) {
                 Text(
-                    text = card.episodeLabel,
+                    text = cleanedEpisode,
                     style = SlateTheme.typography.metaTabular,
                     color = colors.inkSecondary,
                     maxLines = 1,
@@ -671,4 +654,29 @@ fun ContinueWatchingCard16x9(
             )
         }
     }
+}
+
+private val DuplicateEpisodePrefixRegex =
+    Regex("""^(S\d+\s*E\d+)\s*[·\-:]\s*\1(?:\s*[·\-:]\s*|\s+|$)""", RegexOption.IGNORE_CASE)
+
+private fun cleanEpisodeLabel(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val match = DuplicateEpisodePrefixRegex.find(trimmed) ?: return trimmed
+    val code = match.groupValues[1]
+    val rest = trimmed.substring(match.range.last + 1).trim()
+    return if (rest.isEmpty()) code else "$code · $rest"
+}
+
+private fun isNoteworthyQualityBadge(badge: String): Boolean {
+    if (badge.isBlank()) return false
+    val upper = badge.uppercase(Locale.US)
+    return upper.contains("4K") || upper.contains("UHD") || upper.contains("HDR") || upper.contains("NEW EP")
+}
+
+private fun isNoteworthyLiveQuality(qualityLabel: String): Boolean {
+    if (qualityLabel.isBlank()) return false
+    val upper = qualityLabel.uppercase(Locale.US)
+    return upper.contains("4K") || upper.contains("UHD") || upper.contains("HDR") ||
+        upper.contains("1080") || upper.contains("FHD")
 }

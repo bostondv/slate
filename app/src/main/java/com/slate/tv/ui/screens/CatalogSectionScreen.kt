@@ -42,6 +42,8 @@ import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.components.toHeroStageModel
 import com.slate.tv.ui.theme.SlateTheme
+import java.text.NumberFormat
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -81,8 +83,8 @@ private val SeriesGenres = listOf(
 )
 
 /**
- * Powers both Movies and Series sections with SubNavBar (Discover · Genres · Providers · Saved · History · Folders),
- * TMDB genre chips, provider chips, and raw Xtream category folder picker.
+ * Powers both Movies and Series sections with SubNavBar (Discover · Genres · Streaming · Browse All),
+ * TMDB genre chips, streaming provider chips, and raw Xtream category folder picker.
  */
 @Composable
 fun CatalogSectionScreen(
@@ -107,7 +109,6 @@ fun CatalogSectionScreen(
     var selectedProviderBit by remember(mediaType) { mutableStateOf<Long?>(ProviderBits.MAJOR_PROVIDERS.first().bit) }
     var categories by remember(mediaType) { mutableStateOf<List<VodCategoryEntity>>(emptyList()) }
     var selectedCategoryId by remember(mediaType) { mutableStateOf<String?>(null) }
-    var savedCount by remember(mediaType) { mutableStateOf(0) }
 
     var isLoading by remember { mutableStateOf(true) }
     var activeHero by remember { mutableStateOf<HeroStageModel?>(null) }
@@ -136,7 +137,12 @@ fun CatalogSectionScreen(
     }
 
     val tabs = remember {
-        CatalogSubTab.entries.map { SubNavTabItem(it, it.label) }
+        listOf(
+            CatalogSubTab.DISCOVER,
+            CatalogSubTab.GENRES,
+            CatalogSubTab.PROVIDERS,
+            CatalogSubTab.FOLDERS,
+        ).map { SubNavTabItem(it, it.label) }
     }
 
     LaunchedEffect(mediaType, syncProgress.lastSyncMs) {
@@ -156,7 +162,6 @@ fun CatalogSectionScreen(
         refreshNonce,
     ) {
         isLoading = true
-        savedCount = repository.getSavedCount(mediaType)
         val (hero, feedRows) = repository.buildCatalogSectionFeed(
             mediaType = mediaType,
             subTab = selectedSubTab,
@@ -180,11 +185,22 @@ fun CatalogSectionScreen(
         }
     }
 
+    val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val statusCue = when (selectedSubTab) {
-        CatalogSubTab.SAVED -> "$savedCount saved"
-        CatalogSubTab.FOLDERS -> "${categories.size} folders"
+        CatalogSubTab.FOLDERS -> if (categories.isNotEmpty()) {
+            val formatted = intFormat.format(categories.size)
+            if (categories.size == 1) "$formatted category" else "$formatted categories"
+        } else {
+            ""
+        }
         else -> if (syncProgress.matchedVodCount > 0) {
-            "${syncProgress.matchedVodCount} matched · CAM filtered"
+            val formatted = intFormat.format(syncProgress.matchedVodCount)
+            val noun = if (mediaType == MediaType.MOVIE) {
+                if (syncProgress.matchedVodCount == 1) "movie" else "movies"
+            } else {
+                "series"
+            }
+            "$formatted $noun"
         } else {
             ""
         }
@@ -309,6 +325,7 @@ fun CatalogSectionScreen(
                             onLiveClick = onLiveClick,
                             onVodFocus = onVodFocus,
                             onLiveFocus = onLiveFocus,
+                            showMediaTypeTag = false,
                             rowListState = carouselStates.stateFor(row.id),
                         )
                     }

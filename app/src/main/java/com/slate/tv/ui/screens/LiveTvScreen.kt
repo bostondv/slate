@@ -1,10 +1,11 @@
 package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.background
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Star
@@ -41,11 +41,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.slate.tv.data.db.LiveCategoryEntity
@@ -59,16 +66,22 @@ import com.slate.tv.ui.components.ChannelLogoBadge
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateFilterChip
-import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
+import com.slate.tv.ui.components.rememberAsLastFocused
+import com.slate.tv.ui.theme.SlateRadius
+import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+import java.text.NumberFormat
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 /**
- * Fast 1D "Now & Next" Live TV screen with SubNavBar (Favorites · Recent · Categories · All Channels),
- * scrollable channel list with live progress bars, and right-hand info panel.
+ * Fast 1D "Now & Next" Live TV screen with SubNavBar (Guide · Favorites · Categories · All),
+ * scrollable hairline channel list with live progress bars, and right-hand info panel.
  */
 @Composable
 fun LiveTvScreen(
@@ -92,8 +105,14 @@ fun LiveTvScreen(
     var isLoading by remember { mutableStateOf(true) }
 
     val tabs = remember {
-        LiveSubTab.entries.map { SubNavTabItem(it, it.label) }
+        listOf(
+            LiveSubTab.GUIDE,
+            LiveSubTab.FAVORITES,
+            LiveSubTab.CATEGORIES,
+            LiveSubTab.ALL,
+        ).map { SubNavTabItem(it, it.label) }
     }
+    val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
     LaunchedEffect(syncProgress.lastSyncMs) {
         categories = repository.getLiveCategories()
@@ -127,7 +146,12 @@ fun LiveTvScreen(
             tabs = tabs,
             selectedTab = selectedSubTab,
             onSelectTab = { selectedSubTab = it },
-            statusCue = if (channels.isNotEmpty() && selectedSubTab != LiveSubTab.GUIDE) "${channels.size} channels" else "",
+            statusCue = if (channels.isNotEmpty() && selectedSubTab != LiveSubTab.GUIDE) {
+                val formatted = intFormat.format(channels.size)
+                if (channels.size == 1) "$formatted channel" else "$formatted channels"
+            } else {
+                ""
+            },
         )
 
         if (selectedSubTab == LiveSubTab.CATEGORIES && categories.isNotEmpty()) {
@@ -164,11 +188,20 @@ fun LiveTvScreen(
 
             channels.isEmpty() -> {
                 val (title, subtitle) = when (selectedSubTab) {
-                    LiveSubTab.FAVORITES -> "No Favorite Channels" to "Star any channel in All Channels to pin it to Favorites."
+                    LiveSubTab.FAVORITES -> "No Favorite Channels" to "Star any channel in All to pin it to Favorites."
                     LiveSubTab.RECENT -> "No Recent Channels" to "Channels you watch appear here for quick switching."
                     else -> "No Live Channels" to "Sync an Xtream Codes or M3U playlist with Live TV channels."
                 }
-                SlateEmptyState(title = title, subtitle = subtitle)
+                SlateEmptyState(
+                    title = title,
+                    subtitle = subtitle,
+                    actionLabel = if (selectedSubTab == LiveSubTab.FAVORITES) "Browse Channels" else null,
+                    onAction = if (selectedSubTab == LiveSubTab.FAVORITES) {
+                        { selectedSubTab = LiveSubTab.ALL }
+                    } else {
+                        null
+                    },
+                )
             }
 
             else -> {
@@ -178,13 +211,13 @@ fun LiveTvScreen(
                         .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s18),
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
-                    // Left: 1D scrollable channel list
+                    // Left: 1D scrollable hairline channel list
                     LazyColumn(
                         modifier = Modifier
                             .weight(0.56f)
                             .fillMaxHeight()
                             .focusGroup(),
-                        verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                        verticalArrangement = Arrangement.spacedBy(SlateSpace.s0),
                         contentPadding = PaddingValues(bottom = SlateSpace.s24),
                     ) {
                         items(channels, key = { it.channelKey }) { channel ->
@@ -218,9 +251,7 @@ fun LiveTvScreen(
                             }
                         },
                         onStartFromBeginningVod = { vodKey -> onOpenVod(vodKey) },
-                        modifier = Modifier
-                            .weight(0.44f)
-                            .fillMaxHeight(),
+                        modifier = Modifier.weight(0.44f),
                     )
                 }
             }
@@ -237,15 +268,48 @@ private fun LiveChannelRowItem(
 ) {
     val colors = SlateTheme.colors
     var logoFailed by remember(channel.logoUrl) { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
 
-    SlateFocusableCard(
-        onClick = onClick,
-        onFocusChanged = { focused -> if (focused) onFocus() },
-        containerColor = if (isSelected) colors.cardElevated else colors.card,
-        focusScale = 1.015f,
+    LaunchedEffect(isFocused) {
+        if (isFocused) onFocus()
+    }
+
+    val backgroundColor = when {
+        isFocused -> colors.cardElevated
+        isSelected -> colors.subtleHighlight
+        else -> Color.Transparent
+    }
+    val focusBorderColor = colors.focusBorder
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(74.dp),
+            .height(72.dp)
+            .zIndex(if (isFocused) 1f else 0f)
+            .clip(SlateShapes.md)
+            .background(backgroundColor)
+            .drawWithContent {
+                drawContent()
+                if (isFocused) {
+                    val strokePx = SlateSize.focusBorder.toPx()
+                    val half = strokePx / 2f
+                    val radiusPx = SlateRadius.md.toPx()
+                    drawRoundRect(
+                        color = focusBorderColor,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
+            .rememberAsLastFocused()
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -287,8 +351,14 @@ private fun LiveChannelRowItem(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val secondaryLabel = if (channel.hasGuide) {
+                        channel.channelName
+                    } else {
+                        channel.categoryName.takeIf { it.isNotBlank() && !it.equals("LIVE", ignoreCase = true) }
+                            ?: "No guide info"
+                    }
                     val meta = buildList {
-                        add(if (channel.hasGuide) channel.channelName else channel.categoryName)
+                        add(secondaryLabel)
                         if (channel.remainingLabel.isNotBlank()) add(channel.remainingLabel)
                         if (channel.nextTitle.isNotBlank()) add("Next: ${channel.nextTitle}")
                     }.joinToString(" · ")
@@ -319,14 +389,14 @@ private fun LiveChannelRowItem(
                 }
             }
 
-            // Flush 2dp #E5483B live progress bar
+            // Bottom 1dp archival hairline divider (or 2dp live progress bar when guide is active)
+            val fill = channel.progressFraction.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-                    .background(colors.hairlineCard),
+                    .height(if (fill > 0f) SlateSize.progressBarHeight else SlateSize.hairline)
+                    .background(if (isFocused) Color.Transparent else colors.hairlineSubtle),
             ) {
-                val fill = channel.progressFraction.coerceIn(0f, 1f)
                 if (fill > 0f) {
                     Box(
                         modifier = Modifier
@@ -387,9 +457,9 @@ private fun LiveChannelDetailPanel(
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .padding(SlateSpace.s24),
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+            verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -427,22 +497,28 @@ private fun LiveChannelDetailPanel(
                 }
             }
 
-            Text(
-                text = channel.channelName,
-                style = SlateTheme.typography.metaTabular,
-                color = colors.inkSecondary,
-            )
+            val hasProgrammeTitle = channel.nowTitle.isNotBlank()
+            if (hasProgrammeTitle) {
+                Text(
+                    text = channel.channelName,
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkSecondary,
+                )
+            }
 
             Text(
-                text = channel.nowTitle.ifBlank { channel.channelName },
+                text = if (hasProgrammeTitle) channel.nowTitle else channel.channelName,
                 style = SlateTheme.typography.rowHeading,
                 color = colors.inkPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
 
+            val categoryDisplay = channel.categoryName.takeIf {
+                it.isNotBlank() && !it.equals("LIVE", ignoreCase = true)
+            }
             val metaParts = listOfNotNull(
-                channel.categoryName.ifBlank { null },
+                categoryDisplay ?: if (!hasProgrammeTitle) "No guide info" else null,
                 channel.remainingLabel.ifBlank { null },
                 channel.qualityLabel.ifBlank { null },
             ).joinToString(" · ")
@@ -454,22 +530,23 @@ private fun LiveChannelDetailPanel(
                 )
             }
 
-            // Progress bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(SlateShapes.hairline)
-                    .background(colors.hairlineCard),
-            ) {
-                val fill = channel.progressFraction.coerceIn(0f, 1f)
-                if (fill > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fill)
-                            .fillMaxHeight()
-                            .background(colors.stateLive),
-                    )
+            val fill = channel.progressFraction.coerceIn(0f, 1f)
+            if (fill > 0f || hasProgrammeTitle) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(SlateShapes.hairline)
+                        .background(colors.hairlineCard),
+                ) {
+                    if (fill > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(fill)
+                                .fillMaxHeight()
+                                .background(colors.stateLive),
+                        )
+                    }
                 }
             }
 
@@ -502,7 +579,7 @@ private fun LiveChannelDetailPanel(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(SlateSpace.s6))
 
             Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s10)) {
                 SlateActionButton(

@@ -31,9 +31,11 @@ import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.theme.SlateTheme
+import java.text.NumberFormat
+import java.util.Locale
 
 /**
- * Global Library (Continue · Saved · History · Fav Channels) with separate pure rows.
+ * Global Library (Continue · Saved · History · Channels) with separate pure rows.
  */
 @Composable
 fun LibraryScreen(
@@ -65,6 +67,13 @@ fun LibraryScreen(
     }
 
     val totalCount = rows.sumOf { it.vodItems.size + it.liveItems.size }
+    val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val statusCue = if (totalCount > 0) {
+        val formatted = intFormat.format(totalCount)
+        if (totalCount == 1) "$formatted item" else "$formatted items"
+    } else {
+        ""
+    }
 
     Column(
         modifier = modifier
@@ -77,7 +86,7 @@ fun LibraryScreen(
             tabs = tabs,
             selectedTab = selectedSubTab,
             onSelectTab = { selectedSubTab = it },
-            statusCue = if (totalCount > 0) "$totalCount items" else "",
+            statusCue = statusCue,
         )
 
         when {
@@ -87,10 +96,10 @@ fun LibraryScreen(
 
             rows.isEmpty() -> {
                 val (emptyTitle, emptySubtitle) = when (selectedSubTab) {
-                    LibrarySubTab.CONTINUE -> "Nothing In Progress" to "Movies and episodes you pause will show up here for instant resume."
-                    LibrarySubTab.SAVED -> "No Saved Titles" to "Use Save on any Movie or Series detail page to bookmark it."
-                    LibrarySubTab.HISTORY -> "No Watch History" to "Your recently watched Movies and Series appear here."
-                    LibrarySubTab.FAV_CHANNELS -> "No Favorite Channels" to "Star any channel in Live TV to pin it here."
+                    LibrarySubTab.CONTINUE -> "Nothing to Continue" to "Movies and episodes you pause appear here so you can pick up right where you left off."
+                    LibrarySubTab.SAVED -> "Your Watchlist Is Empty" to "Save any movie or series from its detail page to keep track of what to watch next."
+                    LibrarySubTab.HISTORY -> "No Watch History Yet" to "Movies and series you've already watched will be listed here."
+                    LibrarySubTab.FAV_CHANNELS -> "No Favorite Channels" to "Star your favorite Live TV channels to jump straight to them from here."
                 }
                 SlateEmptyState(title = emptyTitle, subtitle = emptySubtitle)
             }

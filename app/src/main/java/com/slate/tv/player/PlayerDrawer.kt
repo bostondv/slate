@@ -106,12 +106,6 @@ internal fun PlayerSideDrawer(
                 fontWeight = FontWeight.Medium,
             )
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Press Back to close",
-            color = SlatePlayerColors.InkMuted,
-            fontSize = 12.sp,
-        )
         Spacer(modifier = Modifier.height(14.dp))
         Box(
             modifier = Modifier
@@ -224,7 +218,7 @@ internal fun PlayerSideDrawer(
                     item(key = "sub_off") {
                         DrawerOptionRow(
                             title = "Off",
-                            subtitle = "Disable subtitles",
+                            subtitle = "",
                             isSelected = noneSelected,
                             modifier = if (focusOnOff) {
                                 Modifier.focusRequester(firstItemFocusRequester)
@@ -235,63 +229,7 @@ internal fun PlayerSideDrawer(
                         )
                     }
 
-                    itemsIndexed(
-                        items = uiState.subtitleTracks,
-                        key = { index, track -> "sub_emb_${track.groupIndex}_${track.trackIndex}_$index" },
-                    ) { index, track ->
-                        val badges = buildList {
-                            if (track.language.isNotBlank()) add(DrawerBadge(track.language))
-                            if (track.codec.isNotBlank()) add(DrawerBadge(track.codec, SlatePlayerColors.InkSecondary))
-                        }
-                        DrawerOptionRow(
-                            title = track.label,
-                            subtitle = if (track.isSupported) "" else "Unsupported format",
-                            badges = badges,
-                            isSelected = index == selectedEmbeddedIdx,
-                            modifier = if (!focusOnOff && index == selectedEmbeddedIdx) {
-                                Modifier.focusRequester(firstItemFocusRequester)
-                            } else {
-                                Modifier
-                            },
-                            onClick = { onSelectSubtitle(track.groupIndex, track.trackIndex) },
-                        )
-                    }
-
                     if (request.mediaType != MediaType.LIVE_TV) {
-                        item(key = "sub_os_divider") {
-                            Column(modifier = Modifier.fillMaxWidth().padding(top = SlateSpace.s8)) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(1.dp)
-                                        .background(SlatePlayerColors.HairlineSubtle),
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "OPENSUBTITLES",
-                                        color = SlatePlayerColors.InkSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.08.em,
-                                    )
-                                    if (uiState.externalSubtitles.isNotEmpty()) {
-                                        Text(
-                                            text = "${uiState.externalSubtitles.size} results",
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
-                                            color = SlatePlayerColors.InkMuted,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         item(key = "sub_os_search") {
                             DrawerSearchButton(
                                 label = if (uiState.externalSubtitles.isEmpty()) {
@@ -354,32 +292,83 @@ internal fun PlayerSideDrawer(
                             }
                         }
 
-                        itemsIndexed(
-                            items = uiState.externalSubtitles,
-                            key = { _, result -> "sub_os_${result.fileId}" },
-                        ) { index, result ->
-                            val isSelected = index == selectedExternalIdx
-                            val displayTitle = result.releaseName.ifBlank { result.fileName }
-                            val badges = buildList {
-                                add(DrawerBadge(result.language.ifBlank { "EN" }.uppercase(Locale.US)))
-                                add(DrawerBadge(formatDownloads(result.downloadCount), SlatePlayerColors.InkSecondary))
-                                if (result.hearingImpaired) {
-                                    add(DrawerBadge("HI", SlatePlayerColors.InkMuted))
+                        if (uiState.externalSubtitles.isNotEmpty()) {
+                            item(key = "sub_os_divider") {
+                                Column(modifier = Modifier.fillMaxWidth().padding(top = SlateSpace.s6)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "OPENSUBTITLES",
+                                            color = SlatePlayerColors.InkSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            letterSpacing = 0.08.em,
+                                        )
+                                        Text(
+                                            text = "${uiState.externalSubtitles.size} results",
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            color = SlatePlayerColors.InkMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
                                 }
                             }
-                            DrawerOptionRow(
-                                title = displayTitle,
-                                subtitle = "",
-                                badges = badges,
-                                isSelected = isSelected,
-                                modifier = if (!focusOnOff && selectedEmbeddedIdx < 0 && index == selectedExternalIdx) {
-                                    Modifier.focusRequester(firstItemFocusRequester)
-                                } else {
-                                    Modifier
-                                },
-                                onClick = { onSelectExternalSubtitle(result) },
-                            )
+
+                            itemsIndexed(
+                                items = uiState.externalSubtitles,
+                                key = { _, result -> "sub_os_${result.fileId}" },
+                            ) { index, result ->
+                                val isSelected = index == selectedExternalIdx
+                                val displayTitle = result.releaseName.ifBlank { result.fileName }
+                                val badges = buildList {
+                                    add(DrawerBadge(result.language.ifBlank { "EN" }.uppercase(Locale.US)))
+                                    add(DrawerBadge(formatDownloads(result.downloadCount), SlatePlayerColors.InkSecondary))
+                                    if (result.hearingImpaired) {
+                                        add(DrawerBadge("HI", SlatePlayerColors.InkMuted))
+                                    }
+                                }
+                                DrawerOptionRow(
+                                    title = displayTitle,
+                                    subtitle = "",
+                                    badges = badges,
+                                    isSelected = isSelected,
+                                    modifier = if (!focusOnOff && selectedEmbeddedIdx < 0 && index == selectedExternalIdx) {
+                                        Modifier.focusRequester(firstItemFocusRequester)
+                                    } else {
+                                        Modifier
+                                    },
+                                    onClick = { onSelectExternalSubtitle(result) },
+                                )
+                            }
                         }
+                    }
+
+                    itemsIndexed(
+                        items = uiState.subtitleTracks,
+                        key = { index, track -> "sub_emb_${track.groupIndex}_${track.trackIndex}_$index" },
+                    ) { index, track ->
+                        val badges = buildList {
+                            if (track.language.isNotBlank() && !track.label.equals(track.language, ignoreCase = true)) {
+                                add(DrawerBadge(track.language))
+                            }
+                            if (track.codec.isNotBlank()) add(DrawerBadge(track.codec, SlatePlayerColors.InkSecondary))
+                        }
+                        DrawerOptionRow(
+                            title = track.label,
+                            subtitle = if (track.isSupported) "" else "Unsupported format",
+                            badges = badges,
+                            isSelected = index == selectedEmbeddedIdx,
+                            modifier = if (!focusOnOff && index == selectedEmbeddedIdx) {
+                                Modifier.focusRequester(firstItemFocusRequester)
+                            } else {
+                                Modifier
+                            },
+                            onClick = { onSelectSubtitle(track.groupIndex, track.trackIndex) },
+                        )
                     }
                 }
             }

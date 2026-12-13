@@ -173,9 +173,9 @@ fun HomeScreen(
             isLoading && rows.isEmpty() -> {
                 SlateLoadingState(
                     message = if (syncProgress.isRunning) {
-                        "${syncProgress.stage} ${syncProgress.detail}".trim()
+                        "Updating catalog…"
                     } else {
-                        "Building Home feed…"
+                        "Loading Home…"
                     },
                 )
             }
@@ -184,9 +184,9 @@ fun HomeScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     SlateSyncStatusStrip(syncProgress = syncProgress)
                     SlateEmptyState(
-                        title = if (syncProgress.isRunning) "Syncing Your Library" else "No Catalog Loaded",
+                        title = if (syncProgress.isRunning) "Updating Your Library" else "No Catalog Loaded",
                         subtitle = if (syncProgress.isRunning) {
-                            "Matching your playlist locally against the TMDB catalog snapshot…"
+                            "Organizing movies, series, and live channels from your playlist…"
                         } else {
                             "Connect an Xtream Codes or M3U playlist over Wi-Fi to populate Home."
                         },
@@ -236,6 +236,7 @@ fun HomeScreen(
                             onLiveClick = onLiveClick,
                             onVodFocus = onVodFocus,
                             onLiveFocus = onLiveFocus,
+                            showMediaTypeTag = true,
                             rowListState = carouselStates.stateFor(row.id),
                             cardFocusRequesterForKey = rowFocusRequesterLookup,
                         )

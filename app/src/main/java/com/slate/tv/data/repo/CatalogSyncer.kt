@@ -200,8 +200,8 @@ internal class CatalogSyncer(
 
                 if (playlist.protocol == "M3U") {
                     _syncProgress.value = _syncProgress.value.copy(
-                        stage = "M3U Playlist",
-                        detail = "${prefix}Streaming M3U playlist...",
+                        stage = "Playlist",
+                        detail = "${prefix}Updating playlist…",
                         snapshotCount = snapshotCount,
                     )
                     val m3u = fetchAndMatchM3u(playlist, prefLang, movieMatcher, seriesMatcher, nowMs)
@@ -229,7 +229,7 @@ internal class CatalogSyncer(
 
                     _syncProgress.value = _syncProgress.value.copy(
                         stage = "Movies",
-                        detail = "${prefix}Matching movies with TMDB catalog...",
+                        detail = "${prefix}Updating movies…",
                         snapshotCount = snapshotCount,
                         liveCount = totalLiveCount + liveCount,
                     )
@@ -246,7 +246,7 @@ internal class CatalogSyncer(
 
                     _syncProgress.value = _syncProgress.value.copy(
                         stage = "Series",
-                        detail = "${prefix}Matching series with TMDB catalog...",
+                        detail = "${prefix}Updating series…",
                         snapshotCount = snapshotCount,
                         liveCount = totalLiveCount + liveCount,
                         totalVodCount = mergedMovies.size + matchedMovies.items.size,
@@ -685,7 +685,7 @@ internal class CatalogSyncer(
     ): Int {
         _syncProgress.value = _syncProgress.value.copy(
             stage = "Movies",
-            detail = "Matching movies with TMDB catalog...",
+            detail = "Updating movies…",
             snapshotCount = snapshotCount,
             liveCount = liveCount,
         )
@@ -762,7 +762,7 @@ internal class CatalogSyncer(
     ): Int {
         _syncProgress.value = _syncProgress.value.copy(
             stage = "Series",
-            detail = "Matching series with TMDB catalog...",
+            detail = "Updating series…",
             snapshotCount = snapshotCount,
             liveCount = liveCount,
             totalVodCount = movieCount,
@@ -880,8 +880,8 @@ internal class CatalogSyncer(
         nowMs: Long,
     ): Triple<Int, Int, Int> {
         _syncProgress.value = _syncProgress.value.copy(
-            stage = "M3U Playlist",
-            detail = "Streaming M3U playlist...",
+            stage = "Playlist",
+            detail = "Updating playlist…",
             snapshotCount = snapshotCount,
         )
 

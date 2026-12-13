@@ -250,6 +250,7 @@ fun ProfilesScreen(
                         ProfileTileColumn(
                             profile = profile,
                             isCurrent = isCurrent,
+                            showActiveBadge = isCurrent && profiles.size > 1,
                             showDeleteAction = isManaging && canDelete,
                             onSelect = { onSelectProfile(profile) },
                             onDelete = { onDeleteProfile(profile) },
@@ -351,6 +352,7 @@ fun ProfilesScreen(
 private fun ProfileTileColumn(
     profile: ProfileModel,
     isCurrent: Boolean,
+    showActiveBadge: Boolean,
     showDeleteAction: Boolean,
     onSelect: () -> Unit,
     onDelete: () -> Unit,
@@ -398,7 +400,7 @@ private fun ProfileTileColumn(
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isCurrent) {
+                if (showActiveBadge) {
                     Box(
                         modifier = Modifier
                             .clip(SlateShapes.sm)
@@ -540,12 +542,7 @@ internal fun computeProfileInitials(rawName: String): String {
         val second = words[1].first().uppercaseChar()
         return "$first$second"
     }
-    val word = words[0]
-    return if (word.length >= 2) {
-        word.substring(0, 2).uppercase()
-    } else {
-        word.uppercase()
-    }
+    return words[0].first().uppercaseChar().toString()
 }
 
 @Composable

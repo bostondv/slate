@@ -61,6 +61,7 @@ fun ShelfRowSection(
     modifier: Modifier = Modifier,
     rowListState: LazyListState? = null,
     cardFocusRequesterForKey: ((key: String) -> FocusRequester?)? = null,
+    showMediaTypeTag: Boolean = true,
 ) {
     val isLive = row.cardStyle == ShelfCardStyle.LIVE_16_9
     if ((isLive && row.liveItems.isEmpty()) || (!isLive && row.vodItems.isEmpty())) {
@@ -80,6 +81,7 @@ fun ShelfRowSection(
             mediaType = row.mediaType,
             accentHex = row.accentHex,
             sortCue = row.sortCue,
+            showMediaTypeTag = showMediaTypeTag,
         )
 
         LazyRow(
@@ -160,9 +162,7 @@ fun SlateSyncStatusStrip(
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = listOf(syncProgress.stage, syncProgress.detail)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · "),
+                text = syncProgress.detail.ifBlank { syncProgress.stage },
                 style = SlateTheme.typography.metaTabular,
                 color = colors.inkPrimary,
             )
@@ -228,11 +228,7 @@ fun SlateEmptyState(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4)) {
-                Box(modifier = Modifier.size(8.dp).background(colors.rgbRed))
-                Box(modifier = Modifier.size(8.dp).background(colors.rgbGreen))
-                Box(modifier = Modifier.size(8.dp).background(colors.rgbBlue))
-            }
+            SlateRgbMark(modifier = Modifier.size(28.dp))
             Text(
                 text = title,
                 style = SlateTheme.typography.rowHeading,
@@ -257,11 +253,22 @@ fun SlateEmptyState(
     }
 }
 
+private val DOUBLE_EPISODE_PREFIX_REGEX =
+    Regex("""^(S\d+\s*E\d+)\s*[·•:\-]\s*\1(?:\s*[·•:\-]\s*|$)""", RegexOption.IGNORE_CASE)
+
 fun MediaCardModel.toHeroStageModel(): HeroStageModel {
     val typeLabel = if (mediaType == MediaType.SERIES) "Series" else "Movie"
-    val len = buildString {
-        if (episodeLabel.isNotBlank()) append(episodeLabel)
-        else if (runtime > 0) append("${runtime}m")
+    val cleanEpisode = episodeLabel.trim().replace(DOUBLE_EPISODE_PREFIX_REGEX) { m ->
+        val code = m.groupValues[1]
+        if (m.value.endsWith("· ") || m.value.contains("·")) "$code · " else code
+    }.trimEnd('·', ' ')
+    val hasRealEpisodeInfo = cleanEpisode.isNotBlank() &&
+        !cleanEpisode.equals("Series", ignoreCase = true) &&
+        !cleanEpisode.equals("Movie", ignoreCase = true)
+    val len = when {
+        hasRealEpisodeInfo -> cleanEpisode
+        runtime > 0 -> "${runtime}m"
+        else -> ""
     }
     val readout = techReadout
     return HeroStageModel(

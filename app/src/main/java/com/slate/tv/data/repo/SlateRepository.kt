@@ -324,8 +324,8 @@ class SlateRepository(
                 // 1. TMDB Catalog Snapshot
                 _syncProgress.value = SyncProgress(
                     isRunning = true,
-                    stage = "Catalog Snapshot",
-                    detail = "Loading TMDB catalog snapshot...",
+                    stage = "Catalog",
+                    detail = "Updating catalog…",
                 )
                 val snapshotCount = syncer.ensureSnapshotLoaded(forceSnapshotRefresh)
 
@@ -340,7 +340,7 @@ class SlateRepository(
                 // 2. XMLTV EPG across all active playlists (non-fatal if provider XMLTV fails or times out)
                 _syncProgress.value = _syncProgress.value.copy(
                     stage = "TV Guide",
-                    detail = "Updating EPG programmes...",
+                    detail = "Updating TV guide…",
                     matchedVodCount = result.matchedVodCount,
                     totalVodCount = result.totalVodCount,
                     liveCount = result.totalLiveCount,

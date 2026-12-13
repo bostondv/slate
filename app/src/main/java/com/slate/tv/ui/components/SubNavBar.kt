@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -100,21 +101,41 @@ fun <T> SubNavBar(
 
             Spacer(modifier = Modifier.width(SlateSpace.s18))
 
-            // Horizontal focusable sub-tabs
-            LazyRow(
+            // Horizontal focusable sub-tabs with right-edge fade before statusCue
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
-                contentPadding = PaddingValues(end = SlateSpace.s16),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(end = if (statusCue.isNotBlank()) SlateSpace.s16 else 0.dp),
             ) {
-                itemsIndexed(tabs, key = { _, item -> item.label }) { _, tab ->
-                    SubNavTabPill(
-                        label = tab.label,
-                        isSelected = tab.id == selectedTab,
-                        accentHex = tab.accentHex,
-                        onClick = { onSelectTab(tab.id) },
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
+                    contentPadding = PaddingValues(end = SlateSpace.s24),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    itemsIndexed(tabs, key = { _, item -> item.label }) { _, tab ->
+                        SubNavTabPill(
+                            label = tab.label,
+                            isSelected = tab.id == selectedTab,
+                            accentHex = tab.accentHex,
+                            onClick = { onSelectTab(tab.id) },
+                        )
+                    }
+                }
+                if (statusCue.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(36.dp)
+                            .fillMaxHeight()
+                            .background(
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    1f to colors.canvas,
+                                ),
+                            ),
                     )
                 }
             }
@@ -207,17 +228,14 @@ private fun SubNavTabPill(
             )
         }
 
-        // Always-reserved 2dp architectural underline slot (zero layout shift on select/focus)
+        // Always-reserved 2dp architectural underline slot (zero layout shift on select/focus).
+        // Hidden while focused so the 2dp focus border never double-frames the active tab.
         Box(
             modifier = Modifier
                 .width(if (isSelected) 28.dp else 20.dp)
                 .height(SlateSize.progressBarHeight)
                 .background(
-                    when {
-                        isSelected -> colors.inkPrimary
-                        isFocused -> colors.hairlineFocus
-                        else -> Color.Transparent
-                    },
+                    if (isSelected && !isFocused) colors.inkPrimary else Color.Transparent,
                 ),
         )
     }

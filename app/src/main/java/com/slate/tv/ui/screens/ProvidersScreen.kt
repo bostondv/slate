@@ -117,12 +117,12 @@ fun ProvidersScreen(
             .background(colors.canvas),
     ) {
         SubNavBar(
-            sectionTitle = "Providers",
+            sectionTitle = "Streaming",
             sectionAccentHex = selectedProvider.accentHex,
             tabs = tabs,
             selectedTab = selectedProvider,
             onSelectTab = { selectedProvider = it },
-            statusCue = "${selectedProvider.label} · Most recent first",
+            statusCue = "Most recent first",
         )
 
         when {
@@ -162,6 +162,7 @@ fun ProvidersScreen(
                             onLiveClick = onLiveClick,
                             onVodFocus = onVodFocus,
                             onLiveFocus = onLiveFocus,
+                            showMediaTypeTag = true,
                             rowListState = carouselStates.stateFor(row.id),
                         )
                     }

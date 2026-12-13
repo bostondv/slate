@@ -87,16 +87,19 @@ internal fun Modifier.archivalFocusBorder(
     focusedColor: Color = SlatePlayerColors.InkPrimary,
 ): Modifier = drawWithContent {
     drawContent()
-    val strokePx = (if (isFocused) 2.dp else 1.dp).toPx()
-    val inset = strokePx / 2f
-    val radiusPx = cornerRadius.toPx()
-    drawRoundRect(
-        color = if (isFocused) focusedColor else unfocusedColor,
-        topLeft = Offset(inset, inset),
-        size = Size(size.width - strokePx, size.height - strokePx),
-        cornerRadius = CornerRadius(radiusPx, radiusPx),
-        style = Stroke(width = strokePx),
-    )
+    val strokeColor = if (isFocused) focusedColor else unfocusedColor
+    if (strokeColor != Color.Transparent) {
+        val strokePx = (if (isFocused) 2.dp else 1.dp).toPx()
+        val inset = strokePx / 2f
+        val radiusPx = cornerRadius.toPx()
+        drawRoundRect(
+            color = strokeColor,
+            topLeft = Offset(inset, inset),
+            size = Size(size.width - strokePx, size.height - strokePx),
+            cornerRadius = CornerRadius(radiusPx, radiusPx),
+            style = Stroke(width = strokePx),
+        )
+    }
 }
 
 @Composable
@@ -258,9 +261,9 @@ internal fun PlayerBottomBar(
                 )
             }
 
-            if (request.sources.isNotEmpty()) {
+            if (request.sources.size > 1) {
                 OsdActionButton(
-                    label = if (request.sources.size > 1) "Sources (${request.sources.size})" else "Source",
+                    label = "Sources (${request.sources.size})",
                     icon = Icons.Rounded.Layers,
                     onClick = { onOpenDrawer(PlayerDrawer.SOURCES) },
                 )
@@ -321,16 +324,12 @@ internal fun LiveNowNextStrip(request: PlaybackRequest) {
     }.orEmpty()
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(SlateShapes.md)
-            .background(SlatePlayerColors.SurfaceRail.copy(alpha = 0.82f))
-            .border(1.dp, SlatePlayerColors.HairlineCard, SlateShapes.md),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s12),
+                .padding(bottom = SlateSpace.s10),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -456,15 +455,15 @@ internal fun VodSeekBar(
             .clip(SlateShapes.md)
             .background(
                 if (isFocused) {
-                    SlatePlayerColors.SurfaceRail.copy(alpha = 0.88f)
+                    SlatePlayerColors.SurfaceRail.copy(alpha = 0.60f)
                 } else {
-                    SlatePlayerColors.SurfaceRail.copy(alpha = 0.56f)
+                    Color.Transparent
                 },
             )
             .archivalFocusBorder(
                 isFocused = isFocused,
                 cornerRadius = SlateRadius.md,
-                unfocusedColor = SlatePlayerColors.HairlineSubtle,
+                unfocusedColor = Color.Transparent,
                 focusedColor = SlatePlayerColors.InkPrimary,
             )
             .onFocusChanged { onFocusChanged(it.isFocused) }
@@ -584,7 +583,7 @@ internal fun OsdActionButton(
         isFocused && isPrimary -> SlatePlayerColors.CtaPrimaryBg
         isFocused -> SlatePlayerColors.SurfaceElevated
         isPrimary -> SlatePlayerColors.SurfaceElevated
-        else -> SlatePlayerColors.SurfaceRail
+        else -> SlatePlayerColors.SurfaceRail.copy(alpha = 0.68f)
     }
     val contentColor = if (isFocused && isPrimary) {
         SlatePlayerColors.CtaPrimaryInk
@@ -604,7 +603,7 @@ internal fun OsdActionButton(
             .archivalFocusBorder(
                 isFocused = isFocused,
                 cornerRadius = SlateRadius.md,
-                unfocusedColor = SlatePlayerColors.HairlineCard,
+                unfocusedColor = if (isPrimary) SlatePlayerColors.HairlineCard else Color.Transparent,
                 focusedColor = SlatePlayerColors.InkPrimary,
             )
             .onFocusChanged { isFocused = it.isFocused }

@@ -281,7 +281,7 @@ private fun SidebarNavItem(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(SlateSize.navItemHeight),
+            .height(SlateSpace.s44),
         contentAlignment = Alignment.CenterStart,
     ) {
         // Active 3dp bone-white left indicator bar positioned independently so icons never shift
@@ -376,7 +376,7 @@ private fun SidebarProfileItem(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(SlateSize.navItemHeight),
+            .height(SlateSpace.s44),
         contentAlignment = Alignment.CenterStart,
     ) {
         if (isActive) {
@@ -465,38 +465,55 @@ private fun SidebarProfileItem(
 
             if (labelAlpha > 0.01f) {
                 Spacer(modifier = Modifier.width(SlateSpace.s10))
-                Row(
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .graphicsLayer { alpha = labelAlpha },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                    verticalArrangement = Arrangement.Center,
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = SlateTheme.typography.cardTitle,
+                            color = contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isKids) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(SlateShapes.sm)
+                                    .background(colors.card)
+                                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
+                                    .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
+                            ) {
+                                Text(
+                                    text = "KIDS",
+                                    style = SlateTheme.typography.techReadout,
+                                    color = colors.inkPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = displayName,
-                        style = SlateTheme.typography.cardTitle,
-                        color = contentColor,
+                        text = "Switch Profile",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                        ),
+                        color = colors.inkMuted,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (isKids) {
-                        Box(
-                            modifier = Modifier
-                                .clip(SlateShapes.sm)
-                                .background(colors.card)
-                                .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
-                                .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
-                        ) {
-                            Text(
-                                text = "KIDS",
-                                style = SlateTheme.typography.techReadout,
-                                color = colors.inkPrimary,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
             }
         }

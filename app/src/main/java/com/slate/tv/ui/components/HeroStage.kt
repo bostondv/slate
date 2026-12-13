@@ -117,14 +117,13 @@ fun HeroStage(
                     .background(bottomScrim),
             )
 
-            // Left-aligned editorial overlay (max 560dp). ZERO eyebrow kickers above title.
+            // Lower-left anchored editorial overlay (max 560dp). ZERO eyebrow kickers above title.
             Column(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
+                    .align(Alignment.BottomStart)
                     .widthIn(max = 560.dp)
-                    .padding(start = SlateSpace.s36, top = 22.dp, bottom = SlateSpace.s18, end = SlateSpace.s24),
-                verticalArrangement = Arrangement.Center,
+                    .padding(start = SlateSpace.s36, bottom = SlateSpace.s24, end = SlateSpace.s24),
+                verticalArrangement = Arrangement.Bottom,
             ) {
                 Text(
                     text = hero.title,
@@ -180,9 +179,13 @@ fun HeroStage(
                             primary = false,
                             contentPadding = PaddingValues(horizontal = SlateSpace.s16, vertical = 9.dp),
                         ) { ink ->
-                            val countText = if (hero.sourceCount > 0) "Sources (${hero.sourceCount})" else "Details"
+                            val detailsLabel = if (hero.sourceCount > 1) {
+                                "Details · ${hero.sourceCount} Sources"
+                            } else {
+                                "Details"
+                            }
                             Text(
-                                text = countText,
+                                text = detailsLabel,
                                 style = SlateTheme.typography.cardTitle,
                                 color = ink,
                                 maxLines = 1,
@@ -213,7 +216,12 @@ fun HeroStage(
                     }
                 }
 
-                if (hero.techReadout.isNotBlank()) {
+                val hideRedundantTechReadout = hero.sourceCount <= 1 && (
+                    hero.techReadout.isBlank() ||
+                        hero.techReadout.equals("AUTO-SOURCE · HD", ignoreCase = true) ||
+                        hero.techReadout.startsWith("AUTO-SOURCE", ignoreCase = true)
+                    )
+                if (hero.techReadout.isNotBlank() && !hideRedundantTechReadout) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = hero.techReadout.uppercase(Locale.US),
@@ -225,14 +233,6 @@ fun HeroStage(
                 }
             }
         }
-
-        // Bounded by 1dp hairlineSubtle bottom rule
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.hairlineSubtle),
-        )
     }
 }
 
@@ -288,10 +288,15 @@ private fun HeroMetadataLine(hero: HeroStageModel) {
             }
         }
 
-        if (hero.typeLabel.isNotBlank()) {
+        val displayTypeLabel = when {
+            hero.typeLabel.equals("SERIES", ignoreCase = true) -> "Series"
+            hero.typeLabel.equals("MOVIE", ignoreCase = true) -> "Movie"
+            else -> hero.typeLabel
+        }
+        if (displayTypeLabel.isNotBlank()) {
             if (shown++ > 0) MetaSeparator()
             Text(
-                text = hero.typeLabel,
+                text = displayTypeLabel,
                 style = SlateTheme.typography.metaTabular,
                 color = colors.inkSecondary,
                 maxLines = 1,
@@ -318,7 +323,11 @@ private fun HeroMetadataLine(hero: HeroStageModel) {
             )
         }
 
-        if (hero.lengthLabel.isNotBlank()) {
+        val showLengthLabel = hero.lengthLabel.isNotBlank() &&
+            !hero.lengthLabel.equals(displayTypeLabel, ignoreCase = true) &&
+            !hero.lengthLabel.equals("Series", ignoreCase = true) &&
+            !hero.lengthLabel.equals("Movie", ignoreCase = true)
+        if (showLengthLabel) {
             if (shown++ > 0) MetaSeparator()
             Text(
                 text = hero.lengthLabel,

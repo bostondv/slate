@@ -12,7 +12,7 @@ enum class NavDestination(val label: String) {
     LIVE_TV("Live TV"),
     MOVIES("Movies"),
     SERIES("Series"),
-    PROVIDERS("Providers"),
+    PROVIDERS("Streaming"),
     LIBRARY("Library"),
     SETTINGS("Settings"),
 }
@@ -20,10 +20,10 @@ enum class NavDestination(val label: String) {
 enum class CatalogSubTab(val label: String) {
     DISCOVER("Discover"),
     GENRES("Genres"),
-    PROVIDERS("Providers"),
+    PROVIDERS("Streaming"),
     SAVED("Saved"),
     HISTORY("History"),
-    FOLDERS("Folders"),
+    FOLDERS("Browse All"),
 }
 
 enum class LiveSubTab(val label: String) {
@@ -31,14 +31,14 @@ enum class LiveSubTab(val label: String) {
     FAVORITES("Favorites"),
     RECENT("Recent"),
     CATEGORIES("Categories"),
-    ALL("All Channels"),
+    ALL("All"),
 }
 
 enum class LibrarySubTab(val label: String) {
     CONTINUE("Continue"),
     SAVED("Saved"),
     HISTORY("History"),
-    FAV_CHANNELS("Fav Channels"),
+    FAV_CHANNELS("Channels"),
 }
 
 data class MediaCardModel(

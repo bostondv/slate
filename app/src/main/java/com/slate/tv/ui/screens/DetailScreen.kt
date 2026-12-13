@@ -6,8 +6,6 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,7 +77,6 @@ import java.util.Locale
  * framed 2:3 archival poster, expandable Source/Quality Picker, refined Genres & Cast strip,
  * Series Season & Episode Browser, and Playable-Only "More Like This".
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DetailScreen(
     itemKey: String,
@@ -182,7 +179,7 @@ fun DetailScreen(
                     }
 
                     // Expandable Source & Quality Picker
-                    if (sourcesExpanded && model.sources.isNotEmpty()) {
+                    if (sourcesExpanded && model.sources.size > 1) {
                         item(key = "source_picker", contentType = "source_picker") {
                             SourcePickerSection(
                                 sources = model.sources,
@@ -222,6 +219,7 @@ fun DetailScreen(
                                     mediaType = MediaType.SERIES,
                                     accentHex = card.providerAccentHex,
                                     sortCue = "${seasonNumbers.size} ${if (seasonNumbers.size == 1) "Season" else "Seasons"} · ${episodes.size} Ep",
+                                    showMediaTypeTag = false,
                                 )
 
                                 LazyRow(
@@ -271,7 +269,8 @@ fun DetailScreen(
                                     title = "More Like This",
                                     mediaType = card.mediaType,
                                     accentHex = card.providerAccentHex,
-                                    sortCue = "Playable in library",
+                                    sortCue = "",
+                                    showMediaTypeTag = false,
                                 )
 
                                 LazyRow(
@@ -608,7 +607,7 @@ private fun DetailHeroHeader(
                             )
                         }
 
-                        if (model.sources.isNotEmpty()) {
+                        if (model.sources.size > 1) {
                             SlateActionButton(
                                 onClick = onToggleSourcesExpanded,
                                 primary = false,
@@ -629,8 +628,8 @@ private fun DetailHeroHeader(
                         }
                     }
 
-                    // Quiet uppercase technical stream readout
-                    if (techReadout.isNotBlank()) {
+                    // Quiet uppercase technical stream readout (only when multiple sources exist)
+                    if (model.sources.size > 1 && techReadout.isNotBlank()) {
                         Text(
                             text = techReadout,
                             style = SlateTheme.typography.techReadout,
@@ -849,43 +848,45 @@ private fun SourcePickerSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GenresAndCastSection(
     genres: List<String>,
     cast: List<String>,
 ) {
     val colors = SlateTheme.colors
+    val genresText = remember(genres) { genres.joinToString(" · ") }
+    val castText = remember(cast) { cast.take(10).joinToString(" · ") }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = SlateSpace.s36),
-        verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+        verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
     ) {
-        if (genres.isNotEmpty()) {
+        if (genresText.isNotBlank()) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
             ) {
                 Text(
                     text = "GENRES",
                     style = SlateTheme.typography.techReadout,
                     color = colors.inkMuted,
-                    modifier = Modifier.width(68.dp),
+                    modifier = Modifier
+                        .width(68.dp)
+                        .padding(top = SlateSpace.s2),
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                ) {
-                    genres.forEach { genre ->
-                        MetadataPill(label = genre, elevated = true)
-                    }
-                }
+                Text(
+                    text = genresText,
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
-        if (cast.isNotEmpty()) {
+        if (castText.isNotBlank()) {
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
@@ -896,16 +897,15 @@ private fun GenresAndCastSection(
                     color = colors.inkMuted,
                     modifier = Modifier
                         .width(68.dp)
-                        .padding(top = SlateSpace.s5),
+                        .padding(top = SlateSpace.s2),
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                ) {
-                    cast.take(10).forEach { person ->
-                        MetadataPill(label = person, elevated = false)
-                    }
-                }
+                Text(
+                    text = castText,
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -955,28 +955,28 @@ private fun EpisodeRowCard(
                         alignment = Alignment.Center,
                         modifier = Modifier.fillMaxSize(),
                     )
+
+                    // Crisp episode code badge over still (S01 · E01)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(SlateSpace.s8)
+                            .clip(SlateShapes.xs)
+                            .background(colors.surfaceOverlay)
+                            .border(1.dp, colors.hairlineCard, SlateShapes.xs)
+                            .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
+                    ) {
+                        Text(
+                            text = episodeCode,
+                            style = SlateTheme.typography.techReadout,
+                            color = colors.inkPrimary,
+                        )
+                    }
                 } else {
                     Text(
                         text = episodeCode,
                         style = SlateTheme.typography.metaTabular,
                         color = colors.inkMuted,
-                    )
-                }
-
-                // Crisp episode code badge (S01 · E01)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(SlateSpace.s8)
-                        .clip(SlateShapes.xs)
-                        .background(colors.surfaceOverlay)
-                        .border(1.dp, colors.hairlineCard, SlateShapes.xs)
-                        .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                ) {
-                    Text(
-                        text = episodeCode,
-                        style = SlateTheme.typography.techReadout,
-                        color = colors.inkPrimary,
                     )
                 }
 
@@ -1052,27 +1052,5 @@ private fun EpisodeRowCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MetadataPill(
-    label: String,
-    elevated: Boolean,
-) {
-    val colors = SlateTheme.colors
-    Box(
-        modifier = Modifier
-            .clip(SlateShapes.sm)
-            .background(if (elevated) colors.cardElevated else colors.card)
-            .border(1.dp, colors.hairlineCard, SlateShapes.sm)
-            .padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s4),
-    ) {
-        Text(
-            text = label,
-            style = SlateTheme.typography.metaTabular,
-            color = if (elevated) colors.inkPrimary else colors.inkSecondary,
-            maxLines = 1,
-        )
     }
 }
