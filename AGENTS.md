@@ -28,6 +28,10 @@ Refer to `DESIGN.md` for full specifications. Every UI change must uphold:
   - `#E5483B` (`stateLive`) is **strictly reserved** for `● LIVE` indicators, live progress bars, Live TV index blocks, and error states.
   - `#F2C14E` (`stateRating`) is **strictly reserved** for TMDB star ratings.
   - Never hardcode raw `Color(0xFF...)` literals in `ui/screens/` or `ui/components/` outside the lint allowlist; use `SlateTheme.colors`.
+- **Brand identity & component system (`SlateBrandMark.kt`, `brand/`):**
+  - The canonical SLATE mark is the **Phosphor Triad** (3 equal 45°-rotated RGB squares `#E5483B`, `#22C55E`, `#3B82F6` in a right-pointing triad) paired with the custom condensed uppercase **`SLATE`** vector wordmark (optically raised uniform-weight `S` + crossbarless chevron `A`, zero 3P IP).
+  - Always reuse `SlateBrandMark`, `SlateRgbMark`, and `SlateWordmark` from `ui/components/SlateBrandMark.kt` — never hand-draw ad-hoc RGB `Box` squares in screens or overlays.
+  - Keep `brand/*.svg` masters, `SlateBrandMark.kt`, `ic_launcher_*`, `tv_banner.xml`, and `LocalQrSetupServer.kt` in strict geometric sync whenever brand artwork changes.
 - **Zero eyebrow kickers:** Never place small uppercase kicker labels above section or hero headings. Shelf headers follow the single-baseline rule: Saville `14×6dp` color block + `rowHeading` + quiet inline media-type tag + optional right-aligned sort cue.
 - **Zero neon glow & zero GPU-jank shadows:** D-pad focus uses a crisp `2dp` solid `#F4F2EC` border (`focusBorder`) and subtle `1.04x` scale via `graphicsLayer`. Never use `Modifier.shadow(` in `ui/components/` and never add decorative glassmorphism blur.
 - **Zero layout shift on focus:** Never conditionally add, remove, or resize `.padding(` inside `isFocused` or `isActive` branches. Keep border/padding geometry invariant and animate scale/alpha/translation exclusively via `graphicsLayer`.

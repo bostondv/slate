@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">SLATE — Full-Bleed App Icon</title>
+  <g id="background">
+    <rect width="256" height="256" fill="#0C0C0E"/>
+    <path fill="#14141A" d="M128 0 L256 128 L128 256 L0 128 Z"/>
+    <path fill="#1E1E26" d="M128 0 L256 128 L253 128 L128 3 L3 128 L0 128 Z M0 128 L128 256 L256 128 L253 128 L128 253 L3 128 Z"/>
+  </g>
+  <g id="foreground" transform="translate(56.2, 51.2) scale(0.60)">
+    <path fill="#E5483B" d="M95 16 L147 68 L95 120 L43 68 Z"/>
+    <path fill="#22C55E" d="M155 76 L207 128 L155 180 L103 128 Z"/>
+    <path fill="#3B82F6" d="M95 136 L147 188 L95 240 L43 188 Z"/>
+  </g>
+</svg>

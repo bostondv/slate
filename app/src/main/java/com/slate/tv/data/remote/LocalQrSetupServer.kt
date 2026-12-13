@@ -585,13 +585,19 @@ class LocalQrSetupServer(
 
     private fun brandHeaderHtml(statusLabel: String = "Local Wi-Fi"): String = """
         <header class="brand-header">
-          <div class="brand-lockup">
-            <span class="rgb-mark" aria-hidden="true">
-              <span class="rgb-sq r"></span>
-              <span class="rgb-sq g"></span>
-              <span class="rgb-sq b"></span>
-            </span>
-            <span class="wordmark">SLATE</span>
+          <div class="brand-lockup" aria-label="SLATE">
+            <svg viewBox="0 0 760 256" height="24" role="img" aria-label="SLATE" style="display:block;width:auto;">
+              <path fill="#E5483B" d="M95 16 L147 68 L95 120 L43 68 Z"/>
+              <path fill="#22C55E" d="M155 76 L207 128 L155 180 L103 128 Z"/>
+              <path fill="#3B82F6" d="M95 136 L147 188 L95 240 L43 188 Z"/>
+              <g transform="translate(274, 0)">
+                <path fill="#F4F2EC" d="M75 86 H51 V76 C51 68 46 65 38 65 C30 65 24 69 24 78 V88 C24 100 29 107 40 113 L50 118 C68 127 76 138 76 157 V178 C76 198 61 210 38 210 C15 210 1 198 1 178 V166 H25 V178 C25 187 30 190 38 190 C46 190 52 186 52 177 V160 C52 148 47 141 36 135 L26 130 C8 121 0 110 0 91 V78 C0 58 15 46 38 46 C61 46 75 58 75 78 Z"/>
+                <path fill="#F4F2EC" d="M98 48 H122 V187 H166 V208 H98 Z"/>
+                <path fill="#F4F2EC" d="M211 48 H239 L272 208 H246 L225 92 L204 208 H178 Z"/>
+                <path fill="#F4F2EC" d="M280 48 H360 V69 H332 V208 H308 V69 H280 Z"/>
+                <path fill="#F4F2EC" d="M380 48 H450 V69 H404 V117 H440 V137 H404 V187 H450 V208 H380 Z"/>
+              </g>
+            </svg>
           </div>
           <span class="lan-pill">${escapeHtml(statusLabel)}</span>
         </header>

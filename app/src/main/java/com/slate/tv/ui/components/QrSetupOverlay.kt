@@ -111,10 +111,7 @@ fun QrSetupOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
                 ) {
-                    Box(modifier = Modifier.size(10.dp).background(colors.rgbRed))
-                    Box(modifier = Modifier.size(10.dp).background(colors.rgbGreen))
-                    Box(modifier = Modifier.size(10.dp).background(colors.rgbBlue))
-                    Spacer(modifier = Modifier.size(4.dp))
+                    SlateRgbMark(modifier = Modifier.size(22.dp))
                     Text(
                         text = "SLATE · WI-FI PLAYLIST SETUP",
                         style = SlateTheme.typography.techReadout,

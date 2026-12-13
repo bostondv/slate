@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">SLATE — Phosphor Triad Symbol (Color)</title>
+  <g id="symbol">
+    <path fill="#E5483B" d="M95 16 L147 68 L95 120 L43 68 Z"/>
+    <path fill="#22C55E" d="M155 76 L207 128 L155 180 L103 128 Z"/>
+    <path fill="#3B82F6" d="M95 136 L147 188 L95 240 L43 188 Z"/>
+  </g>
+</svg>

@@ -10,24 +10,13 @@
         android:fillColor="#0C0C0E"
         android:pathData="M0,0h108v108h-108z" />
 
-    <!-- Subtle full-bleed triptych archival color-register bands -->
+    <!-- Full-bleed 45° diamond-aligned tonal facet echoing the Phosphor Triad -->
     <path
-        android:fillColor="#160E0F"
-        android:pathData="M0,0h36v108h-36z" />
-    <path
-        android:fillColor="#0E1511"
-        android:pathData="M36,0h36v108h-36z" />
-    <path
-        android:fillColor="#0E121B"
-        android:pathData="M72,0h36v108h-36z" />
+        android:fillColor="#14141A"
+        android:pathData="M54,0 L108,54 L54,108 L0,54 Z" />
 
-    <!-- Full-bleed architectural column hairlines -->
+    <!-- Crisp architectural bevel hairline framing the 45° facet -->
     <path
-        android:fillColor="#222228"
-        android:pathData="M35.5,0h1v108h-1zM71.5,0h1v108h-1z" />
-
-    <!-- Subtle horizontal calibration hairlines -->
-    <path
-        android:fillColor="#1D1D23"
-        android:pathData="M0,24h108v1h-108zM0,83h108v1h-108z" />
+        android:fillColor="#1E1E26"
+        android:pathData="M54,0 L108,54 L106.5,54 L54,1.5 L1.5,54 L0,54 Z M0,54 L54,108 L108,54 L106.5,54 L54,106.5 L1.5,54 Z" />
 </vector>
