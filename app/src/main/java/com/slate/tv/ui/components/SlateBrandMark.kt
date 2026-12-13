@@ -87,17 +87,14 @@ fun SlateBrandMark(
 }
 
 /**
- * Precision-cut 3-square RGB broadcast registration mark (#E5483B, #22C55E, #3B82F6).
- * Subtle stepped vertical cadence (Red -> Green -> Blue) with razor-sharp top specular
- * highlight and bottom grounding edge inside a fixed 36x16 coordinate grid.
+ * Flat aligned 3-square RGB broadcast mark (#E5483B, #22C55E, #3B82F6)
+ * inside a fixed 36x16 coordinate grid.
  */
 @Composable
 fun SlateRgbMark(
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val topHighlight = Color.White.copy(alpha = 0.24f)
-    val bottomEdge = colors.canvas.copy(alpha = 0.40f)
 
     Canvas(modifier = modifier) {
         val sx = size.width / 36f
@@ -105,35 +102,19 @@ fun SlateRgbMark(
 
         val squareW = 10f * sx
         val squareH = 10f * sy
-        val highlightH = (1f * sy).coerceAtLeast(1f)
-        val shadowH = (0.75f * sy).coerceAtLeast(1f)
+        val top = 3f * sy
 
         val blocks = listOf(
-            Triple(0f, 5f, colors.rgbRed),
-            Triple(13f, 3f, colors.rgbGreen),
-            Triple(26f, 1f, colors.rgbBlue),
+            0f to colors.rgbRed,
+            13f to colors.rgbGreen,
+            26f to colors.rgbBlue,
         )
 
-        blocks.forEach { (gx, gy, blockColor) ->
-            val left = gx * sx
-            val top = gy * sy
-            // Main archival color block
+        blocks.forEach { (gx, blockColor) ->
             drawRect(
                 color = blockColor,
-                topLeft = Offset(left, top),
+                topLeft = Offset(gx * sx, top),
                 size = Size(squareW, squareH),
-            )
-            // Crisp top inner specular hairline
-            drawRect(
-                color = topHighlight,
-                topLeft = Offset(left, top),
-                size = Size(squareW, highlightH),
-            )
-            // Grounding bottom registration edge
-            drawRect(
-                color = bottomEdge,
-                topLeft = Offset(left, top + squareH - shadowH),
-                size = Size(squareW, shadowH),
             )
         }
     }
