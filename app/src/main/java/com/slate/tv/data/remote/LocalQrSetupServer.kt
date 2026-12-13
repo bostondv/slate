@@ -271,150 +271,497 @@ class LocalQrSetupServer(
         }
     }
 
+    private fun sharedStyles(): String = """
+        <style>
+          :root {
+            color-scheme: dark;
+            --canvas: #0C0C0E;
+            --rail: #141417;
+            --card: #111114;
+            --elevated: #1A1A1F;
+            --hairline: #222228;
+            --hairline-card: #2A2A32;
+            --ink-primary: #F4F2EC;
+            --ink-secondary: #9A9AA2;
+            --ink-muted: #7C7C86;
+            --cta-bg: #F4F2EC;
+            --cta-ink: #0C0C0E;
+            --rgb-red: #E5483B;
+            --rgb-green: #22C55E;
+            --rgb-blue: #3B82F6;
+            --target-size: 48px;
+          }
+          @media (pointer: coarse) {
+            :root { --target-size: 52px; }
+          }
+          *, *::before, *::after { box-sizing: border-box; }
+          html {
+            -webkit-text-size-adjust: 100%;
+            text-size-adjust: 100%;
+            background: var(--canvas);
+            scroll-padding-bottom: calc(2rem + env(safe-area-inset-bottom, 0px));
+          }
+          body {
+            margin: 0;
+            min-block-size: 100dvh;
+            background: var(--canvas);
+            color: var(--ink-primary);
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+            font-size: 1rem;
+            line-height: 1.5;
+            overflow-wrap: break-word;
+            padding-block-start: max(1rem, env(safe-area-inset-top, 0px));
+            padding-block-end: max(2rem, env(safe-area-inset-bottom, 0px));
+            padding-inline-start: max(1rem, env(safe-area-inset-left, 0px));
+            padding-inline-end: max(1rem, env(safe-area-inset-right, 0px));
+          }
+          .shell {
+            inline-size: 100%;
+            max-inline-size: 30rem;
+            margin-inline: auto;
+          }
+          .brand-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding-block: 0.75rem 1.25rem;
+            border-block-end: 1px solid var(--hairline);
+            margin-block-end: 1.25rem;
+          }
+          .brand-lockup {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.625rem;
+          }
+          .rgb-mark {
+            display: inline-flex;
+            gap: 4px;
+            align-items: center;
+          }
+          .rgb-sq {
+            inline-size: 8px;
+            block-size: 8px;
+            border-radius: 1px;
+          }
+          .rgb-sq.r { background: var(--rgb-red); }
+          .rgb-sq.g { background: var(--rgb-green); }
+          .rgb-sq.b { background: var(--rgb-blue); }
+          .wordmark {
+            font-size: 1.25rem;
+            font-weight: 800;
+            letter-spacing: 0.14em;
+            line-height: 1;
+            color: var(--ink-primary);
+          }
+          .lan-pill {
+            font-size: 0.75rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            color: var(--ink-secondary);
+            background: var(--rail);
+            border: 1px solid var(--hairline-card);
+            border-radius: 6px;
+            padding: 0.25rem 0.5rem;
+            font-variant-numeric: tabular-nums;
+          }
+          h1 {
+            margin: 0 0 0.375rem;
+            font-size: 1.375rem;
+            font-weight: 700;
+            line-height: 1.2;
+            letter-spacing: -0.02em;
+            text-wrap: balance;
+          }
+          h2 {
+            margin: 0 0 0.375rem;
+            font-size: 1.0625rem;
+            font-weight: 700;
+            line-height: 1.3;
+            text-wrap: balance;
+          }
+          p.sub {
+            margin: 0 0 1.25rem;
+            color: var(--ink-secondary);
+            font-size: 0.9375rem;
+            line-height: 1.45;
+            text-wrap: pretty;
+          }
+          .tablist {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.375rem;
+            background: var(--rail);
+            border: 1px solid var(--hairline);
+            border-radius: 10px;
+            padding: 0.25rem;
+            margin-block-end: 1.25rem;
+          }
+          [role="tab"] {
+            position: relative;
+            flex: 1 1 auto;
+            min-block-size: var(--target-size);
+            padding: 0.625rem 0.75rem;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: var(--ink-secondary);
+            font: inherit;
+            font-size: 0.875rem;
+            font-weight: 600;
+            cursor: pointer;
+            touch-action: manipulation;
+            white-space: nowrap;
+          }
+          [role="tab"][aria-selected="true"] {
+            background: var(--elevated);
+            color: var(--ink-primary);
+          }
+          [role="tab"][aria-selected="true"]::after {
+            content: "";
+            position: absolute;
+            inset-inline: 0.75rem;
+            inset-block-end: 4px;
+            border-block-end: 2px solid var(--ink-primary);
+          }
+          .panel {
+            background: var(--rail);
+            border: 1px solid var(--hairline);
+            border-radius: 12px;
+            padding: 1.25rem;
+          }
+          .panel[hidden], .field-group[hidden] { display: none; }
+          .field-group { margin-block-end: 1.125rem; }
+          .field {
+            display: flex;
+            flex-direction: column;
+            gap: 0.375rem;
+            margin-block-end: 1.125rem;
+          }
+          .field:last-of-type { margin-block-end: 0; }
+          label {
+            display: inline-flex;
+            align-items: baseline;
+            gap: 0.25rem;
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: var(--ink-primary);
+          }
+          .req { color: var(--ink-muted); font-weight: 500; }
+          .hint {
+            font-size: 0.8125rem;
+            color: var(--ink-muted);
+            line-height: 1.4;
+          }
+          input, select, textarea {
+            inline-size: 100%;
+            min-block-size: var(--target-size);
+            padding: 0.75rem 0.875rem;
+            border-radius: 8px;
+            border: 1px solid var(--hairline-card);
+            background: var(--card);
+            color: var(--ink-primary);
+            font: inherit;
+            font-size: max(1rem, 16px);
+            line-height: 1.4;
+            touch-action: manipulation;
+            appearance: none;
+            -webkit-appearance: none;
+          }
+          select {
+            background-image: linear-gradient(45deg, transparent 50%, var(--ink-secondary) 50%),
+                              linear-gradient(135deg, var(--ink-secondary) 50%, transparent 50%);
+            background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%;
+            background-size: 6px 6px, 6px 6px;
+            background-repeat: no-repeat;
+            padding-inline-end: 2.5rem;
+          }
+          textarea {
+            resize: vertical;
+            min-block-size: 6.5rem;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+            font-size: max(1rem, 16px);
+            overflow-wrap: anywhere;
+          }
+          input[type="file"] {
+            padding: 0.625rem 0.75rem;
+            cursor: pointer;
+          }
+          input::placeholder, textarea::placeholder { color: var(--ink-muted); }
+          input:user-invalid, textarea:user-invalid, select:user-invalid {
+            border-color: var(--rgb-red);
+          }
+          :where(input, select, textarea, button, a):focus-visible {
+            outline: 2px solid var(--ink-primary);
+            outline-offset: 2px;
+          }
+          .pw-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+          }
+          .pw-wrap input { padding-inline-end: 4.5rem; }
+          .pw-toggle {
+            position: absolute;
+            inset-inline-end: 0.25rem;
+            min-inline-size: 44px;
+            min-block-size: 44px;
+            padding: 0 0.625rem;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: var(--ink-secondary);
+            font: inherit;
+            font-size: 0.8125rem;
+            font-weight: 600;
+            cursor: pointer;
+            touch-action: manipulation;
+          }
+          .pw-toggle:hover { color: var(--ink-primary); }
+          .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            inline-size: 100%;
+            min-block-size: var(--target-size);
+            margin-block-start: 1.25rem;
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            border: 1px solid transparent;
+            font: inherit;
+            font-size: 1rem;
+            font-weight: 700;
+            text-decoration: none;
+            cursor: pointer;
+            touch-action: manipulation;
+          }
+          .btn-primary {
+            background: var(--cta-bg);
+            color: var(--cta-ink);
+          }
+          .btn-secondary {
+            background: var(--elevated);
+            border-color: var(--hairline-card);
+            color: var(--ink-primary);
+          }
+          .btn:disabled {
+            opacity: 0.55;
+            cursor: progress;
+          }
+          .section-box {
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: 10px;
+            padding: 1rem;
+            margin-block-start: 1rem;
+          }
+          .section-box:first-of-type { margin-block-start: 0.5rem; }
+          .status-card {
+            background: var(--rail);
+            border: 1px solid var(--hairline-card);
+            border-radius: 12px;
+            padding: 1.5rem 1.25rem;
+          }
+          .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.8125rem;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            margin-block-end: 0.75rem;
+          }
+          .status-badge.ok { color: var(--rgb-green); }
+          .status-badge.err { color: var(--rgb-red); }
+          .status-dot {
+            inline-size: 8px;
+            block-size: 8px;
+            border-radius: 999px;
+            background: currentColor;
+          }
+        </style>
+    """.trimIndent()
+
+    private fun brandHeaderHtml(statusLabel: String = "Local Wi-Fi"): String = """
+        <header class="brand-header">
+          <div class="brand-lockup">
+            <span class="rgb-mark" aria-hidden="true">
+              <span class="rgb-sq r"></span>
+              <span class="rgb-sq g"></span>
+              <span class="rgb-sq b"></span>
+            </span>
+            <span class="wordmark">SLATE</span>
+          </div>
+          <span class="lan-pill">${escapeHtml(statusLabel)}</span>
+        </header>
+    """.trimIndent()
+
     private fun renderFormPage(initialTab: String = "XTREAM"): String {
-        val initMode = if (initialTab == "BACKUP") "BACKUP" else "XTREAM"
+        val isBackupInit = initialTab == "BACKUP"
+        val isXtreamInit = !isBackupInit
         return """
             <!doctype html>
             <html lang="en">
             <head>
               <meta charset="utf-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>SLATE TV · Playlist Setup</title>
-              <style>
-                :root { color-scheme: dark; }
-                body {
-                  margin: 0; padding: 24px 16px;
-                  background: #0b0f17; color: #f1f5f9;
-                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                }
-                .card {
-                  max-width: 440px; margin: 0 auto;
-                  background: #131a26; border: 1px solid #243044;
-                  border-radius: 16px; padding: 24px;
-                  box-shadow: 0 20px 40px rgba(0,0,0,0.45);
-                }
-                h1 { margin: 0 0 6px; font-size: 22px; letter-spacing: 0.04em; }
-                h2 { margin: 0 0 6px; font-size: 16px; color: #f8fafc; }
-                p.sub { margin: 0 0 20px; color: #94a3b8; font-size: 14px; line-height: 1.45; }
-                p.hint { margin: 0 0 12px; color: #94a3b8; font-size: 13px; line-height: 1.4; }
-                .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
-                .tab {
-                  flex: 1; padding: 10px 8px; border-radius: 10px; border: 1px solid #2a374f;
-                  background: #0f1520; color: #94a3b8; font-weight: 600; font-size: 13px; cursor: pointer;
-                }
-                .tab.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
-                label { display: block; font-size: 13px; color: #cbd5e1; margin: 12px 0 6px; }
-                input, select, textarea {
-                  width: 100%; box-sizing: border-box; padding: 12px;
-                  border-radius: 10px; border: 1px solid #2a374f;
-                  background: #0b1019; color: #f8fafc; font-size: 15px;
-                  font-family: inherit;
-                }
-                textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-                button.submit {
-                  margin-top: 20px; width: 100%; padding: 14px;
-                  border: 0; border-radius: 12px; background: #2563eb; color: #fff;
-                  font-size: 16px; font-weight: 600; cursor: pointer;
-                }
-                button.submit.secondary { background: #1e293b; border: 1px solid #334155; }
-                .section-box {
-                  background: #0f1520; border: 1px solid #222e42;
-                  border-radius: 12px; padding: 16px; margin-top: 14px;
-                }
-                .hidden { display: none; }
-              </style>
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+              <meta name="theme-color" content="#0C0C0E" />
+              <title>SLATE · Setup Companion</title>
+              ${sharedStyles()}
             </head>
             <body>
-              <div class="card">
-                <h1>SLATE TV</h1>
-                <p class="sub">Connect your playlist or transfer household backups directly over local Wi-Fi. Nothing leaves your network.</p>
-                <div class="tabs">
-                  <button type="button" class="tab active" id="tab-xtream" onclick="setMode('XTREAM')">Xtream Codes</button>
-                  <button type="button" class="tab" id="tab-m3u" onclick="setMode('M3U')">M3U + XMLTV</button>
-                  <button type="button" class="tab" id="tab-backup" onclick="setMode('BACKUP')">Backup &amp; Restore</button>
-                </div>
+              <div class="shell">
+                ${brandHeaderHtml("Local Wi-Fi")}
+                <main>
+                  <h1>Connect Your TV</h1>
+                  <p class="sub">Send playlist credentials or encrypted household backups directly to SLATE on your local network. Nothing leaves your Wi-Fi.</p>
 
-                <form method="POST" action="/setup" id="playlist-form">
-                  <input type="hidden" name="mode" id="mode-input" value="XTREAM" />
-                  <label>Playlist Name</label>
-                  <input type="text" name="name" value="Home TV" required />
-
-                  <div id="xtream-fields">
-                    <label>Server Host URL</label>
-                    <input type="url" name="host" id="host-input" placeholder="http://provider.example:8080" required />
-                    <label>Username</label>
-                    <input type="text" name="username" id="user-input" autocomplete="username" required />
-                    <label>Password</label>
-                    <input type="password" name="password" id="pass-input" autocomplete="current-password" required />
+                  <div class="tablist" role="tablist" aria-label="Setup mode">
+                    <button type="button" role="tab" id="tab-xtream" aria-selected="${if (isXtreamInit) "true" else "false"}" onclick="setMode('XTREAM')">Xtream Codes</button>
+                    <button type="button" role="tab" id="tab-m3u" aria-selected="false" onclick="setMode('M3U')">M3U + XMLTV</button>
+                    <button type="button" role="tab" id="tab-backup" aria-selected="${if (isBackupInit) "true" else "false"}" onclick="setMode('BACKUP')">Backup</button>
                   </div>
 
-                  <div id="m3u-fields" class="hidden">
-                    <label>M3U Playlist URL</label>
-                    <input type="url" name="m3u_url" id="m3u-input" placeholder="https://example.com/playlist.m3u" />
-                    <label>XMLTV EPG URL (optional)</label>
-                    <input type="url" name="xmltv_url" placeholder="https://example.com/epg.xml.gz" />
-                  </div>
+                  <section class="panel" id="playlist-panel" role="tabpanel" aria-labelledby="${if (isXtreamInit) "tab-xtream" else "tab-m3u"}"${if (isBackupInit) " hidden" else ""}>
+                    <form method="POST" action="/setup" id="playlist-form" aria-label="Playlist credentials">
+                      <input type="hidden" name="mode" id="mode-input" value="XTREAM" />
 
-                  <label>Preferred Language</label>
-                  <select name="lang">
-                    <option value="EN" selected>English (EN)</option>
-                    <option value="MULTI">Multi-Audio</option>
-                    <option value="ES">Spanish (ES)</option>
-                    <option value="FR">French (FR)</option>
-                    <option value="DE">German (DE)</option>
-                    <option value="PT">Portuguese (PT)</option>
-                    <option value="AR">Arabic (AR)</option>
-                  </select>
+                      <div class="field">
+                        <label for="name-input">Playlist Name <span class="req" aria-hidden="true">*</span></label>
+                        <input type="text" id="name-input" name="name" value="Home TV" enterkeyhint="next" required />
+                      </div>
 
-                  <button type="submit" class="submit">Send to TV</button>
-                </form>
+                      <div class="field-group" id="xtream-fields">
+                        <div class="field">
+                          <label for="host-input">Server Host URL <span class="req" aria-hidden="true">*</span></label>
+                          <input type="url" id="host-input" name="host" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="http://provider.example:8080" required />
+                        </div>
 
-                <div id="backup-panel" class="hidden">
-                  <h2>Household Backup &amp; Restore</h2>
-                  <p class="hint">Copy playlists, profiles, watch history, saved watchlists, and favorite channels between Google TVs with AES-256-GCM encryption.</p>
+                        <div class="field">
+                          <label for="user-input">Username <span class="req" aria-hidden="true">*</span></label>
+                          <input type="text" id="user-input" name="username" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required />
+                        </div>
 
-                  <div class="section-box">
-                    <form method="POST" action="/api/backup">
-                      <label style="margin-top:0;">Export Encrypted Backup (.slate)</label>
-                      <input type="password" name="passphrase" placeholder="Create backup passphrase" required />
-                      <button type="submit" class="submit">Download .slate Backup</button>
+                        <div class="field">
+                          <label for="pass-input">Password <span class="req" aria-hidden="true">*</span></label>
+                          <div class="pw-wrap">
+                            <input type="password" id="pass-input" name="password" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" required />
+                            <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" onclick="togglePw('pass-input', this)">Show</button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="field-group" id="m3u-fields" hidden>
+                        <div class="field">
+                          <label for="m3u-input">M3U Playlist URL <span class="req" aria-hidden="true">*</span></label>
+                          <input type="url" id="m3u-input" name="m3u_url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="https://example.com/playlist.m3u" />
+                        </div>
+
+                        <div class="field">
+                          <label for="xmltv-input">XMLTV EPG URL <span class="req">(optional)</span></label>
+                          <input type="url" id="xmltv-input" name="xmltv_url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="https://example.com/epg.xml.gz" />
+                        </div>
+                      </div>
+
+                      <div class="field">
+                        <label for="lang-select">Preferred Language</label>
+                        <select id="lang-select" name="lang">
+                          <option value="EN" selected>English (EN)</option>
+                          <option value="MULTI">Multi-Audio</option>
+                          <option value="ES">Spanish (ES)</option>
+                          <option value="FR">French (FR)</option>
+                          <option value="DE">German (DE)</option>
+                          <option value="PT">Portuguese (PT)</option>
+                          <option value="AR">Arabic (AR)</option>
+                        </select>
+                      </div>
+
+                      <button type="submit" class="btn btn-primary" id="playlist-submit">Send to TV</button>
                     </form>
-                  </div>
+                  </section>
 
-                  <div class="section-box">
-                    <form method="POST" action="/api/restore" enctype="multipart/form-data">
-                      <label style="margin-top:0;">Restore from .slate Backup File</label>
-                      <input type="file" name="backup_file" accept=".slate,.txt,text/plain,application/octet-stream" />
-                      <label>Or Paste Backup Text</label>
-                      <textarea name="payload" rows="3" placeholder="SLATE1:..."></textarea>
-                      <label>Backup Passphrase</label>
-                      <input type="password" name="passphrase" placeholder="Enter backup passphrase" required />
-                      <button type="submit" class="submit secondary">Restore to TV</button>
-                    </form>
-                  </div>
-                </div>
+                  <section class="panel" id="backup-panel" role="tabpanel" aria-labelledby="tab-backup"${if (isBackupInit) "" else " hidden"}>
+                    <h2>Household Backup &amp; Restore</h2>
+                    <p class="hint" style="margin:0 0 0.75rem;">Transfer playlists, profiles, watch history, watchlists, and favorite channels between Google TVs using AES-256-GCM encryption.</p>
+
+                    <div class="section-box">
+                      <form method="POST" action="/api/backup" id="backup-form" aria-label="Export encrypted backup">
+                        <div class="field">
+                          <label for="export-pass">Export Encrypted Backup (.slate) <span class="req" aria-hidden="true">*</span></label>
+                          <div class="pw-wrap">
+                            <input type="password" id="export-pass" name="passphrase" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="Create backup passphrase" required />
+                            <button type="button" class="pw-toggle" aria-label="Show passphrase" aria-pressed="false" onclick="togglePw('export-pass', this)">Show</button>
+                          </div>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Download .slate Backup</button>
+                      </form>
+                    </div>
+
+                    <div class="section-box">
+                      <form method="POST" action="/api/restore" enctype="multipart/form-data" id="restore-form" aria-label="Restore encrypted backup">
+                        <div class="field">
+                          <label for="backup-file">Restore from .slate File</label>
+                          <input type="file" id="backup-file" name="backup_file" accept=".slate,.txt,text/plain,application/octet-stream" />
+                        </div>
+                        <div class="field">
+                          <label for="backup-payload">Or Paste Backup Text</label>
+                          <textarea id="backup-payload" name="payload" rows="3" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="SLATE1:..."></textarea>
+                        </div>
+                        <div class="field">
+                          <label for="restore-pass">Backup Passphrase <span class="req" aria-hidden="true">*</span></label>
+                          <div class="pw-wrap">
+                            <input type="password" id="restore-pass" name="passphrase" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="Enter backup passphrase" required />
+                            <button type="button" class="pw-toggle" aria-label="Show passphrase" aria-pressed="false" onclick="togglePw('restore-pass', this)">Show</button>
+                          </div>
+                        </div>
+                        <button type="submit" class="btn btn-secondary" id="restore-submit">Restore to TV</button>
+                      </form>
+                    </div>
+                  </section>
+                </main>
               </div>
               <script>
                 function setMode(m) {
                   var isBackup = m === 'BACKUP';
                   var isXtream = m === 'XTREAM';
                   var isM3u = m === 'M3U';
-                  document.getElementById('playlist-form').className = isBackup ? 'hidden' : '';
-                  document.getElementById('backup-panel').className = isBackup ? '' : 'hidden';
-                  document.getElementById('tab-xtream').className = 'tab' + (isXtream ? ' active' : '');
-                  document.getElementById('tab-m3u').className = 'tab' + (isM3u ? ' active' : '');
-                  document.getElementById('tab-backup').className = 'tab' + (isBackup ? ' active' : '');
+                  var playlistPanel = document.getElementById('playlist-panel');
+                  var backupPanel = document.getElementById('backup-panel');
+                  playlistPanel.hidden = isBackup;
+                  backupPanel.hidden = !isBackup;
+                  document.getElementById('tab-xtream').setAttribute('aria-selected', String(isXtream));
+                  document.getElementById('tab-m3u').setAttribute('aria-selected', String(isM3u));
+                  document.getElementById('tab-backup').setAttribute('aria-selected', String(isBackup));
                   if (!isBackup) {
+                    playlistPanel.setAttribute('aria-labelledby', isXtream ? 'tab-xtream' : 'tab-m3u');
                     document.getElementById('mode-input').value = m;
-                    document.getElementById('xtream-fields').className = isXtream ? '' : 'hidden';
-                    document.getElementById('m3u-fields').className = isM3u ? '' : 'hidden';
+                    document.getElementById('xtream-fields').hidden = !isXtream;
+                    document.getElementById('m3u-fields').hidden = !isM3u;
                     document.getElementById('host-input').required = isXtream;
                     document.getElementById('user-input').required = isXtream;
                     document.getElementById('pass-input').required = isXtream;
                     document.getElementById('m3u-input').required = isM3u;
                   }
                 }
-                setMode('$initMode');
+                function togglePw(id, btn) {
+                  var el = document.getElementById(id);
+                  var showing = el.type === 'text';
+                  el.type = showing ? 'password' : 'text';
+                  btn.textContent = showing ? 'Show' : 'Hide';
+                  btn.setAttribute('aria-pressed', String(!showing));
+                }
+                document.getElementById('playlist-form').addEventListener('submit', function() {
+                  var btn = document.getElementById('playlist-submit');
+                  btn.disabled = true;
+                  btn.textContent = 'Sending to TV\u2026';
+                });
+                document.getElementById('restore-form').addEventListener('submit', function() {
+                  var btn = document.getElementById('restore-submit');
+                  btn.disabled = true;
+                  btn.textContent = 'Restoring to TV\u2026';
+                });
+                setMode('${if (isBackupInit) "BACKUP" else "XTREAM"}');
               </script>
             </body>
             </html>
@@ -427,25 +774,20 @@ class LocalQrSetupServer(
             <html lang="en">
             <head>
               <meta charset="utf-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>SLATE TV · Connected</title>
-              <style>
-                body {
-                  margin: 0; padding: 32px 16px; background: #0b0f17; color: #f1f5f9;
-                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                }
-                .card {
-                  max-width: 420px; margin: 40px auto; background: #131a26;
-                  border: 1px solid #1e3a8a; border-radius: 16px; padding: 28px; text-align: center;
-                }
-                h1 { margin: 0 0 10px; font-size: 22px; color: #60a5fa; }
-                p { margin: 0; color: #cbd5e1; line-height: 1.5; }
-              </style>
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+              <meta name="theme-color" content="#0C0C0E" />
+              <title>SLATE · Connected</title>
+              ${sharedStyles()}
             </head>
             <body>
-              <div class="card">
-                <h1>Sent to TV</h1>
-                <p>Playlist <strong>${escapeHtml(playlistName)}</strong> has been saved. Look at your TV screen as SLATE syncs your catalog.</p>
+              <div class="shell">
+                ${brandHeaderHtml("Connected")}
+                <main class="status-card" role="status" aria-live="polite">
+                  <div class="status-badge ok"><span class="status-dot" aria-hidden="true"></span>Sent to TV</div>
+                  <h1>Playlist Saved</h1>
+                  <p class="sub" style="margin-block-end:0;"><strong>${escapeHtml(playlistName)}</strong> has been sent to your TV. Look at your screen as SLATE syncs your catalog.</p>
+                  <a href="/setup" class="btn btn-secondary">Add Another Playlist</a>
+                </main>
               </div>
             </body>
             </html>
@@ -458,27 +800,20 @@ class LocalQrSetupServer(
             <html lang="en">
             <head>
               <meta charset="utf-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <title>SLATE TV · Backup Restored</title>
-              <style>
-                body {
-                  margin: 0; padding: 32px 16px; background: #0b0f17; color: #f1f5f9;
-                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                }
-                .card {
-                  max-width: 420px; margin: 40px auto; background: #131a26;
-                  border: 1px solid #1e3a8a; border-radius: 16px; padding: 28px; text-align: center;
-                }
-                h1 { margin: 0 0 10px; font-size: 22px; color: #60a5fa; }
-                p { margin: 0 0 18px; color: #cbd5e1; line-height: 1.5; }
-                a { color: #60a5fa; text-decoration: none; font-weight: 600; }
-              </style>
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+              <meta name="theme-color" content="#0C0C0E" />
+              <title>SLATE · Backup Restored</title>
+              ${sharedStyles()}
             </head>
             <body>
-              <div class="card">
-                <h1>Household Restored</h1>
-                <p>Your playlists, profiles, watchlists, and history have been imported. Look at your TV screen as SLATE syncs your catalog.</p>
-                <a href="/setup">Back to SLATE Setup</a>
+              <div class="shell">
+                ${brandHeaderHtml("Restored")}
+                <main class="status-card" role="status" aria-live="polite">
+                  <div class="status-badge ok"><span class="status-dot" aria-hidden="true"></span>Backup Imported</div>
+                  <h1>Household Restored</h1>
+                  <p class="sub" style="margin-block-end:0;">Your playlists, profiles, watchlists, and history have been imported. Look at your TV as SLATE syncs your catalog.</p>
+                  <a href="/setup" class="btn btn-secondary">Back to Setup</a>
+                </main>
               </div>
             </body>
             </html>
@@ -489,11 +824,23 @@ class LocalQrSetupServer(
         return """
             <!doctype html>
             <html lang="en">
-            <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head>
-            <body style="background:#0b0f17;color:#f8fafc;font-family:sans-serif;padding:24px;">
-              <h2>Setup Error</h2>
-              <p>${escapeHtml(message)}</p>
-              <a href="${escapeHtml(backHref)}" style="color:#60a5fa;">Try again</a>
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+              <meta name="theme-color" content="#0C0C0E" />
+              <title>SLATE · Setup Error</title>
+              ${sharedStyles()}
+            </head>
+            <body>
+              <div class="shell">
+                ${brandHeaderHtml("Error")}
+                <main class="status-card" role="alert">
+                  <div class="status-badge err"><span class="status-dot" aria-hidden="true"></span>Setup Error</div>
+                  <h1>Could Not Complete Request</h1>
+                  <p class="sub" style="margin-block-end:0;">${escapeHtml(message)}</p>
+                  <a href="${escapeHtml(backHref)}" class="btn btn-primary">Try Again</a>
+                </main>
+              </div>
             </body>
             </html>
         """.trimIndent()
