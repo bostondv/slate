@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -128,6 +129,7 @@ fun CatalogSectionScreen(
     var selectedCategoryId by remember(mediaType) { mutableStateOf<String?>(null) }
 
     var isLoading by remember { mutableStateOf(true) }
+    var sectionTotalCount by remember(mediaType) { mutableIntStateOf(0) }
     var activeHero by remember { mutableStateOf<HeroStageModel?>(null) }
     val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
@@ -166,11 +168,19 @@ fun CatalogSectionScreen(
         ).map { SubNavTabItem(it, it.label) }
     }
 
-    LaunchedEffect(mediaType, syncProgress.lastSyncMs) {
+    LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
         categories = repository.getVodCategories(mediaType)
-        if (selectedCategoryId == null && categories.isNotEmpty()) {
+        if (categories.isEmpty()) {
+            selectedCategoryId = null
+        } else if (selectedCategoryId == null || categories.none { it.categoryId == selectedCategoryId }) {
             selectedCategoryId = categories.first().categoryId
         }
+        val (_, allRows) = repository.buildCatalogSectionFeed(
+            mediaType = mediaType,
+            subTab = CatalogSubTab.GENRES,
+            genreId = null,
+        )
+        sectionTotalCount = allRows.firstOrNull()?.vodItems?.size ?: 0
     }
 
     LaunchedEffect(
@@ -214,10 +224,10 @@ fun CatalogSectionScreen(
         } else {
             ""
         }
-        else -> if (syncProgress.matchedVodCount > 0) {
-            val formatted = intFormat.format(syncProgress.matchedVodCount)
+        else -> if (sectionTotalCount > 0) {
+            val formatted = intFormat.format(sectionTotalCount)
             val noun = if (mediaType == MediaType.MOVIE) {
-                if (syncProgress.matchedVodCount == 1) "movie" else "movies"
+                if (sectionTotalCount == 1) "movie" else "movies"
             } else {
                 "series"
             }

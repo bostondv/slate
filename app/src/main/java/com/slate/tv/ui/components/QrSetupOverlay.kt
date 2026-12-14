@@ -23,10 +23,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
@@ -36,6 +44,7 @@ import com.slate.tv.BuildConfig
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -50,9 +59,23 @@ fun QrSetupOverlay(
     canDismiss: Boolean,
     onDismiss: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
+    isBackupMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
+    val closeButtonRequester = remember { FocusRequester() }
+    var overlayHasFocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isBackupMode, canDismiss) {
+        if (canDismiss && (isBackupMode || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
+            repeat(8) {
+                if (overlayHasFocus) return@LaunchedEffect
+                runCatching { closeButtonRequester.requestFocus() }
+                delay(40)
+            }
+        }
+    }
+
     val qrBitmapState = produceState<Bitmap?>(initialValue = null, setupUrl) {
         value = withContext(Dispatchers.Default) {
             generateQrBitmap(setupUrl, 420)
@@ -63,6 +86,7 @@ fun QrSetupOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas.copy(alpha = 0.96f))
+            .onFocusChanged { overlayHasFocus = it.hasFocus }
             .padding(horizontal = 56.dp, vertical = 40.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -113,20 +137,28 @@ fun QrSetupOverlay(
                 ) {
                     SlateRgbMark(modifier = Modifier.size(22.dp))
                     Text(
-                        text = "SLATE · WI-FI PLAYLIST SETUP",
+                        text = if (isBackupMode) {
+                            "SLATE · WI-FI BACKUP & RESTORE"
+                        } else {
+                            "SLATE · WI-FI PLAYLIST SETUP"
+                        },
                         style = SlateTheme.typography.techReadout,
                         color = colors.inkMuted,
                     )
                 }
 
                 Text(
-                    text = "Connect Your Playlist",
+                    text = if (isBackupMode) "Backup & Restore Over Wi-Fi" else "Connect Your Playlist",
                     style = SlateTheme.typography.displayHero,
                     color = colors.inkPrimary,
                 )
 
                 Text(
-                    text = "Scan with your phone camera on the same Wi-Fi network, or open the address below in a browser to paste your Xtream Codes or M3U credentials.",
+                    text = if (isBackupMode) {
+                        "Scan with your phone camera on the same Wi-Fi network, or open the address below in a browser to export or restore an encrypted .slate backup of your playlists, profiles, and watch history."
+                    } else {
+                        "Scan with your phone camera on the same Wi-Fi network, or open the address below in a browser to paste your Xtream Codes or M3U credentials."
+                    },
                     style = SlateTheme.typography.bodySynopsis,
                     color = colors.inkSecondary,
                 )
@@ -182,7 +214,7 @@ fun QrSetupOverlay(
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
+                    if (!isBackupMode && BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
                         SlateActionButton(
                             onClick = onLoadDevPlaylist,
                             primary = true,
@@ -199,7 +231,8 @@ fun QrSetupOverlay(
                     if (canDismiss) {
                         SlateActionButton(
                             onClick = onDismiss,
-                            primary = false,
+                            primary = isBackupMode,
+                            modifier = Modifier.focusRequester(closeButtonRequester),
                             contentPadding = PaddingValues(horizontal = SlateSpace.s18, vertical = SlateSpace.s10),
                         ) { ink ->
                             Text(

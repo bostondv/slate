@@ -559,13 +559,15 @@ class SlateRepository(
         val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
         val affinitiesD = async { userAffinityDao.getAll(profileId).associate { it.tagKey to it.score } }
         var items = itemsD.await()
-        val categories = categoriesD.await()
+        var categories = categoriesD.await()
         var history = historyD.await()
         var saved = savedD.await()
         val affinities = affinitiesD.await()
 
         if (isKids) {
             items = items.filter { KidsFilter.isSafeForKids(it) }
+            val allowedCategoryIds = items.mapTo(HashSet()) { it.categoryId }
+            categories = categories.filter { it.categoryId in allowedCategoryIds }
             val safeKeys = items.mapTo(HashSet()) { it.itemKey }
             history = history.filter { it.itemKey in safeKeys }
             saved = saved.filter { it.itemKey in safeKeys }
@@ -657,7 +659,14 @@ class SlateRepository(
 
     override suspend fun getVodCategories(mediaType: MediaType): List<VodCategoryEntity> =
         withContext(Dispatchers.IO) {
-            vodDao.getAllActiveCategories(mediaType.name)
+            val allCategories = vodDao.getAllActiveCategories(mediaType.name)
+            if (!isKidsProfileActive()) return@withContext allCategories
+            val allowedCategoryIds = vodDao.getAllActiveItemsByMediaType(mediaType.name)
+                .asSequence()
+                .filter { KidsFilter.isSafeForKids(it) }
+                .map { it.categoryId }
+                .toHashSet()
+            allCategories.filter { it.categoryId in allowedCategoryIds }
         }
 
     override suspend fun getLiveCategories(): List<LiveCategoryEntity> =

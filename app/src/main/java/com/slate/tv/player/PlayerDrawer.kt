@@ -1,5 +1,6 @@
 package com.slate.tv.player
 
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,10 +27,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +40,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.slate.tv.data.remote.ExternalSubtitleResult
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.ui.components.trapFocus
 import com.slate.tv.ui.theme.SlateRadius
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
@@ -69,7 +76,10 @@ internal fun PlayerSideDrawer(
 ) {
     val headerCue = when (drawer) {
         PlayerDrawer.SOURCES -> "${request.sources.size} available"
-        PlayerDrawer.AUDIO -> "${uiState.audioTracks.size} tracks"
+        PlayerDrawer.AUDIO -> {
+            val count = uiState.audioTracks.size
+            if (count == 1) "1 track" else "$count tracks"
+        }
         PlayerDrawer.SUBTITLES -> when {
             !uiState.activeExternalSubtitleLabel.isNullOrBlank() && uiState.subtitlesEnabled -> "External active"
             uiState.subtitlesEnabled && uiState.subtitleTracks.any { it.isSelected } -> "Active"
@@ -84,6 +94,15 @@ internal fun PlayerSideDrawer(
             .clip(SlateShapes.lg)
             .background(SlatePlayerColors.SurfaceRail)
             .border(1.dp, SlatePlayerColors.HairlineRail, SlateShapes.lg)
+            .trapFocus()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (keyEvent.nativeKeyEvent.keyCode) {
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> true
+                    else -> false
+                }
+            }
             .padding(SlateSpace.s20),
     ) {
         Row(
@@ -209,6 +228,27 @@ internal fun PlayerSideDrawer(
                 val noneSelected = !uiState.subtitlesEnabled || (selectedEmbeddedIdx < 0 && !hasActiveExternal)
                 val focusOnOff = noneSelected || (selectedEmbeddedIdx < 0 && selectedExternalIdx < 0)
 
+                val searchButtonFocusRequester = remember { FocusRequester() }
+                val firstExternalResultFocusRequester = remember { FocusRequester() }
+                var awaitSearchCompletion by remember { mutableStateOf(false) }
+
+                LaunchedEffect(uiState.isSearchingSubtitles, uiState.externalSubtitles.size, uiState.subtitleSearchError) {
+                    if (uiState.isSearchingSubtitles) {
+                        awaitSearchCompletion = true
+                    } else if (awaitSearchCompletion) {
+                        awaitSearchCompletion = false
+                        val target = if (uiState.externalSubtitles.isNotEmpty()) {
+                            firstExternalResultFocusRequester
+                        } else {
+                            searchButtonFocusRequester
+                        }
+                        repeat(8) {
+                            withFrameNanos { }
+                            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+                        }
+                    }
+                }
+
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                     modifier = Modifier
@@ -238,6 +278,7 @@ internal fun PlayerSideDrawer(
                                     "Search OpenSubtitles Again"
                                 },
                                 isSearching = uiState.isSearchingSubtitles,
+                                modifier = Modifier.focusRequester(searchButtonFocusRequester),
                                 onClick = onSearchOpenSubtitles,
                             )
                         }
@@ -308,7 +349,11 @@ internal fun PlayerSideDrawer(
                                             letterSpacing = 0.08.em,
                                         )
                                         Text(
-                                            text = "${uiState.externalSubtitles.size} results",
+                                            text = if (uiState.externalSubtitles.size == 1) {
+                                                "1 result"
+                                            } else {
+                                                "${uiState.externalSubtitles.size} results"
+                                            },
                                             style = TextStyle(fontFeatureSettings = "tnum"),
                                             color = SlatePlayerColors.InkMuted,
                                             fontSize = 11.sp,
@@ -331,16 +376,27 @@ internal fun PlayerSideDrawer(
                                         add(DrawerBadge("HI", SlatePlayerColors.InkMuted))
                                     }
                                 }
+                                val rowModifier = Modifier
+                                    .then(
+                                        if (index == 0) {
+                                            Modifier.focusRequester(firstExternalResultFocusRequester)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .then(
+                                        if (!focusOnOff && selectedEmbeddedIdx < 0 && index == selectedExternalIdx) {
+                                            Modifier.focusRequester(firstItemFocusRequester)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                 DrawerOptionRow(
                                     title = displayTitle,
                                     subtitle = "",
                                     badges = badges,
                                     isSelected = isSelected,
-                                    modifier = if (!focusOnOff && selectedEmbeddedIdx < 0 && index == selectedExternalIdx) {
-                                        Modifier.focusRequester(firstItemFocusRequester)
-                                    } else {
-                                        Modifier
-                                    },
+                                    modifier = rowModifier,
                                     onClick = { onSelectExternalSubtitle(result) },
                                 )
                             }
@@ -506,7 +562,7 @@ private fun DrawerSearchButton(
                 focusedColor = SlatePlayerColors.InkPrimary,
             )
             .onFocusChanged { isFocused = it.isFocused }
-            .clickable(enabled = !isSearching, onClick = onClick)
+            .clickable(onClick = { if (!isSearching) onClick() })
             .padding(horizontal = SlateSpace.s14),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),

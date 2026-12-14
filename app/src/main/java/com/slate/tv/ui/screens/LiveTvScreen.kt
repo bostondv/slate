@@ -32,22 +32,32 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +93,7 @@ import kotlinx.coroutines.launch
  * Fast 1D "Now & Next" Live TV screen with SubNavBar (Guide · Favorites · Categories · All),
  * scrollable hairline channel list with live progress bars, and right-hand info panel.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun LiveTvScreen(
     repository: SlateRepositoryContract,
@@ -96,6 +107,8 @@ fun LiveTvScreen(
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
+    val activeProfile by repository.activeProfile.collectAsState()
+    val isKidsProfile = activeProfile?.isKids == true
 
     var selectedSubTab by remember { mutableStateOf(LiveSubTab.ALL) }
     var categories by remember { mutableStateOf<List<LiveCategoryEntity>>(emptyList()) }
@@ -103,6 +116,10 @@ fun LiveTvScreen(
     var channels by remember { mutableStateOf<List<LiveCardModel>>(emptyList()) }
     var selectedChannel by remember { mutableStateOf<LiveCardModel?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+
+    val channelRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var lastChannelRequester by remember { mutableStateOf<FocusRequester?>(null) }
+    val guideEnterRequester = remember { FocusRequester() }
 
     val tabs = remember {
         listOf(
@@ -138,7 +155,19 @@ fun LiveTvScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.canvas),
+            .background(colors.canvas)
+            .focusProperties {
+                enter = {
+                    when {
+                        selectedSubTab == LiveSubTab.GUIDE -> guideEnterRequester
+                        channels.isNotEmpty() -> selectedChannel?.channelKey?.let { channelRequesters[it] }
+                            ?: lastChannelRequester
+                            ?: FocusRequester.Default
+                        else -> FocusRequester.Default
+                    }
+                }
+            }
+            .focusGroup(),
     ) {
         SubNavBar(
             sectionTitle = "Live TV",
@@ -179,6 +208,8 @@ fun LiveTvScreen(
                     refreshNonce = refreshNonce + syncProgress.lastSyncMs.hashCode(),
                     onPlayLive = onPlayLive,
                     onPlayRequest = onPlayRequest,
+                    isKidsProfile = isKidsProfile,
+                    guideEnterRequester = guideEnterRequester,
                 )
             }
 
@@ -190,7 +221,11 @@ fun LiveTvScreen(
                 val (title, subtitle) = when (selectedSubTab) {
                     LiveSubTab.FAVORITES -> "No Favorite Channels" to "Star any channel in All to pin it to Favorites."
                     LiveSubTab.RECENT -> "No Recent Channels" to "Channels you watch appear here for quick switching."
-                    else -> "No Live Channels" to "Sync an Xtream Codes or M3U playlist with Live TV channels."
+                    else -> if (isKidsProfile) {
+                        "Live TV Hidden for Kids" to "Live TV is hidden for Kids profiles."
+                    } else {
+                        "No Live Channels" to "Sync an Xtream Codes or M3U playlist with Live TV channels."
+                    }
                 }
                 SlateEmptyState(
                     title = title,
@@ -221,11 +256,18 @@ fun LiveTvScreen(
                         contentPadding = PaddingValues(bottom = SlateSpace.s24),
                     ) {
                         items(channels, key = { it.channelKey }) { channel ->
+                            val rowRequester = remember(channel.channelKey) {
+                                channelRequesters.getOrPut(channel.channelKey) { FocusRequester() }
+                            }
                             LiveChannelRowItem(
                                 channel = channel,
                                 isSelected = channel.channelKey == selectedChannel?.channelKey,
+                                focusRequester = rowRequester,
                                 onClick = { onPlayLive(channel.channelKey) },
-                                onFocus = { selectedChannel = channel },
+                                onFocus = {
+                                    selectedChannel = channel
+                                    lastChannelRequester = rowRequester
+                                },
                             )
                         }
                     }
@@ -251,6 +293,11 @@ fun LiveTvScreen(
                             }
                         },
                         onStartFromBeginningVod = { vodKey -> onOpenVod(vodKey) },
+                        onReturnToChannel = {
+                            val req = selectedChannel?.channelKey?.let { channelRequesters[it] }
+                                ?: lastChannelRequester
+                            req?.let { runCatching { it.requestFocus() }.isSuccess } ?: false
+                        },
                         modifier = Modifier.weight(0.44f),
                     )
                 }
@@ -263,6 +310,7 @@ fun LiveTvScreen(
 private fun LiveChannelRowItem(
     channel: LiveCardModel,
     isSelected: Boolean,
+    focusRequester: FocusRequester,
     onClick: () -> Unit,
     onFocus: () -> Unit,
 ) {
@@ -304,6 +352,7 @@ private fun LiveChannelRowItem(
                     )
                 }
             }
+            .focusRequester(focusRequester)
             .rememberAsLastFocused()
             .clickable(
                 interactionSource = interactionSource,
@@ -416,6 +465,7 @@ private fun LiveChannelDetailPanel(
     onWatchFullscreen: () -> Unit,
     onToggleFavorite: () -> Unit,
     onStartFromBeginningVod: (String) -> Unit,
+    onReturnToChannel: () -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -581,7 +631,16 @@ private fun LiveChannelDetailPanel(
 
             Spacer(modifier = Modifier.height(SlateSpace.s6))
 
-            Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s10)) {
+            Column(
+                modifier = Modifier.onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
+                        onReturnToChannel()
+                    } else {
+                        false
+                    }
+                },
+                verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+            ) {
                 SlateActionButton(
                     onClick = onWatchFullscreen,
                     primary = true,

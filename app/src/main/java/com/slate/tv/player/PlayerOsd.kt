@@ -197,6 +197,9 @@ internal fun PlayerBottomBar(
     seekBarFocused: Boolean,
     onSeekBarFocusChanged: (Boolean) -> Unit,
     playPauseFocusRequester: FocusRequester,
+    sourcesFocusRequester: FocusRequester,
+    audioFocusRequester: FocusRequester,
+    subtitlesFocusRequester: FocusRequester,
     onTogglePlayPause: () -> Unit,
     onSeekDelta: (Long) -> Unit,
     onZapChannel: ((Int) -> Unit)?,
@@ -265,6 +268,7 @@ internal fun PlayerBottomBar(
                 OsdActionButton(
                     label = "Sources (${request.sources.size})",
                     icon = Icons.Rounded.Layers,
+                    modifier = Modifier.focusRequester(sourcesFocusRequester),
                     onClick = { onOpenDrawer(PlayerDrawer.SOURCES) },
                 )
             }
@@ -272,6 +276,7 @@ internal fun PlayerBottomBar(
             OsdActionButton(
                 label = "Audio",
                 icon = Icons.Rounded.Audiotrack,
+                modifier = Modifier.focusRequester(audioFocusRequester),
                 onClick = { onOpenDrawer(PlayerDrawer.AUDIO) },
             )
 
@@ -279,6 +284,7 @@ internal fun PlayerBottomBar(
                 label = "Subtitles",
                 icon = Icons.Rounded.ClosedCaption,
                 hasActiveBadge = subtitlesActive,
+                modifier = Modifier.focusRequester(subtitlesFocusRequester),
                 onClick = { onOpenDrawer(PlayerDrawer.SUBTITLES) },
             )
 
@@ -436,10 +442,18 @@ internal fun VodSeekBar(
     isFocused: Boolean,
     onFocusChanged: (Boolean) -> Unit,
 ) {
-    val safeDuration = durationMs.coerceAtLeast(1L)
-    val playedFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    val bufferedFraction = (bufferedPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    val hasValidDuration = durationMs > 0L
+    val playedFraction = if (hasValidDuration) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val bufferedFraction = if (hasValidDuration) {
+        (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val remainingMs = if (hasValidDuration) (durationMs - positionMs).coerceAtLeast(0L) else 0L
     val reducedMotion = SlateTheme.isReducedMotion
 
     val hintAlpha by animateFloatAsState(

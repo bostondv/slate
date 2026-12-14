@@ -10,7 +10,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +47,7 @@ import androidx.media3.ui.PlayerView
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.ui.components.trapFocus
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
@@ -117,6 +120,7 @@ fun PlayerScreen(
 
     var osdVisible by remember { mutableStateOf(true) }
     var activeDrawer by remember { mutableStateOf<PlayerDrawer?>(null) }
+    var pendingDrawerRestore by remember { mutableStateOf<PlayerDrawer?>(null) }
     var interactionTick by remember { mutableLongStateOf(0L) }
     var seekHudLabel by remember { mutableStateOf<String?>(null) }
     var seekHudTick by remember { mutableLongStateOf(0L) }
@@ -126,6 +130,9 @@ fun PlayerScreen(
 
     val canvasFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val sourcesFocusRequester = remember { FocusRequester() }
+    val audioFocusRequester = remember { FocusRequester() }
+    val subtitlesFocusRequester = remember { FocusRequester() }
     val drawerFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
     val nextEpisodePlayFocusRequester = remember { FocusRequester() }
@@ -185,6 +192,7 @@ fun PlayerScreen(
 
     LaunchedEffect(streamTriggerKey) {
         activeDrawer = null
+        pendingDrawerRestore = null
         osdVisible = true
         seekBarFocused = false
         nextEpisodeCardFocused = false
@@ -334,12 +342,21 @@ fun PlayerScreen(
     // Route focus predictably across Drawer / Error / OSD / Up Next / Root canvas.
     // Retries across frames so focus reliably attaches when transitioning from DetailScreen.
     LaunchedEffect(osdVisible, activeDrawer, uiState.errorMessage, showNextEpisodeCard, streamTriggerKey) {
+        val osdTarget = when (pendingDrawerRestore) {
+            PlayerDrawer.SOURCES -> if (request.sources.size > 1) sourcesFocusRequester else playPauseFocusRequester
+            PlayerDrawer.AUDIO -> audioFocusRequester
+            PlayerDrawer.SUBTITLES -> subtitlesFocusRequester
+            null -> playPauseFocusRequester
+        }
         val target = when {
             activeDrawer != null -> drawerFocusRequester
             uiState.errorMessage != null -> retryFocusRequester
-            osdVisible -> playPauseFocusRequester
+            osdVisible -> osdTarget
             showNextEpisodeCard -> nextEpisodePlayFocusRequester
             else -> canvasFocusRequester
+        }
+        if (activeDrawer == null) {
+            pendingDrawerRestore = null
         }
         repeat(8) {
             withFrameNanos { }
@@ -626,6 +643,9 @@ fun PlayerScreen(
                     seekBarFocused = seekBarFocused,
                     onSeekBarFocusChanged = { seekBarFocused = it },
                     playPauseFocusRequester = playPauseFocusRequester,
+                    sourcesFocusRequester = sourcesFocusRequester,
+                    audioFocusRequester = audioFocusRequester,
+                    subtitlesFocusRequester = subtitlesFocusRequester,
                     onTogglePlayPause = {
                         playerManager.togglePlayPause()
                         bumpInteraction()
@@ -633,6 +653,7 @@ fun PlayerScreen(
                     onSeekDelta = { delta -> triggerSeek(delta) },
                     onZapChannel = onZapChannel,
                     onOpenDrawer = { drawer ->
+                        pendingDrawerRestore = drawer
                         activeDrawer = drawer
                         bumpInteraction()
                     },
@@ -658,6 +679,7 @@ fun PlayerScreen(
 
         // Transient status pill (e.g. "Reconnecting (1/3)...", "Switched to backup source")
         val statusText = uiState.statusMessage
+        val showCenterBuffering = statusText.isNullOrBlank() && uiState.isBuffering && uiState.errorMessage == null
         if (!statusText.isNullOrBlank() && uiState.errorMessage == null) {
             StatusBadgePill(
                 text = statusText,
@@ -666,25 +688,31 @@ fun PlayerScreen(
                     .align(Alignment.TopCenter)
                     .padding(top = SlateSpace.s32),
             )
-        } else if (uiState.isBuffering && uiState.errorMessage == null) {
-            StatusBadgePill(
-                text = "Buffering…",
-                showSpinner = true,
-                modifier = Modifier.align(Alignment.Center),
-            )
         }
 
-        // Transient seek feedback pill when seeking with OSD hidden or on seekbar
+        // Center-stacked Buffering & Seek feedback pills so they never overlap
         val seekBadge = seekHudLabel
-        if (!seekBadge.isNullOrBlank() && uiState.errorMessage == null) {
-            SeekFeedbackPill(
-                deltaLabel = seekBadge,
-                positionMs = uiState.positionMs,
-                durationMs = uiState.durationMs,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(top = 64.dp),
-            )
+        val showSeekBadge = !seekBadge.isNullOrBlank() && uiState.errorMessage == null
+        if (showCenterBuffering || showSeekBadge) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+            ) {
+                if (showCenterBuffering) {
+                    StatusBadgePill(
+                        text = "Buffering…",
+                        showSpinner = true,
+                    )
+                }
+                if (showSeekBadge) {
+                    SeekFeedbackPill(
+                        deltaLabel = seekBadge.orEmpty(),
+                        positionMs = uiState.positionMs,
+                        durationMs = uiState.durationMs,
+                    )
+                }
+            }
         }
 
         // Tune-in 8s Live-to-VOD handoff pill
@@ -732,7 +760,8 @@ fun PlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(SlatePlayerColors.Canvas.copy(alpha = 0.58f)),
+                    .background(SlatePlayerColors.Canvas.copy(alpha = 0.58f))
+                    .trapFocus(),
             ) {
                 PlayerSideDrawer(
                     drawer = drawer,

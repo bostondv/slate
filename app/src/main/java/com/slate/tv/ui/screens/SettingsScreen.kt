@@ -65,17 +65,18 @@ enum class SettingsSubTab(val label: String) {
 private val ZapDebounceOptionsMs = listOf(100L, 200L, 350L, 500L)
 private val LanguageOptions = listOf("EN", "ES", "FR", "DE", "ALL")
 private val AudioLanguageOptions = listOf(
-    "en" to "en",
-    "es" to "es",
-    "fr" to "fr",
-    "de" to "de",
+    "en" to "EN",
+    "es" to "ES",
+    "fr" to "FR",
+    "de" to "DE",
     "" to "Original",
 )
 private val SubtitleLanguageOptions = listOf(
     "" to "Off",
-    "en" to "en",
-    "es" to "es",
-    "fr" to "fr",
+    "en" to "EN",
+    "es" to "ES",
+    "fr" to "FR",
+    "de" to "DE",
 )
 
 /**
@@ -91,6 +92,7 @@ fun SettingsScreen(
     activeProfile: ProfileModel?,
     setupUrl: String,
     onOpenQrSetup: () -> Unit,
+    onOpenBackupQrSetup: () -> Unit = onOpenQrSetup,
     onOpenProfiles: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
@@ -536,21 +538,28 @@ fun SettingsScreen(
                                 color = colors.inkSecondary,
                             )
 
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .clip(SlateShapes.md)
-                                    .background(colors.rail)
-                                    .border(1.dp, colors.hairlineRail, SlateShapes.md)
-                                    .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s10),
+                                    .clip(SlateShapes.sm)
+                                    .background(colors.canvas)
+                                    .border(1.dp, colors.hairlineSubtle, SlateShapes.sm)
+                                    .padding(horizontal = SlateSpace.s12, vertical = SlateSpace.s8),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                             ) {
                                 Text(
+                                    text = "LOCAL ADDRESS",
+                                    style = SlateTheme.typography.techReadout,
+                                    color = colors.inkMuted,
+                                )
+                                Text(
                                     text = setupUrl.ifBlank { "http://<tv-ip>:8765/setup" },
-                                    style = SlateTheme.typography.rowHeading,
-                                    color = colors.inkPrimary,
+                                    style = SlateTheme.typography.metaTabular,
+                                    color = colors.inkSecondary,
                                 )
                             }
 
-                            SlateActionButton(onClick = onOpenQrSetup, primary = false) { ink ->
+                            SlateActionButton(onClick = onOpenBackupQrSetup, primary = false) { ink ->
                                 Text(
                                     text = "Show Wi-Fi Setup QR Code",
                                     style = SlateTheme.typography.cardTitle,

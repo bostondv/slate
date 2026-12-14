@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -44,7 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -65,9 +68,11 @@ import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateFilterChip
 import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateLoadingState
+import com.slate.tv.ui.components.stripTrailingEllipsis
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -115,10 +120,21 @@ fun DetailScreen(
     }
 
     val listState = rememberLazyListState()
+    val selectedSeasonFocusRequester = remember { FocusRequester() }
+    val seasonRowState = rememberLazyListState()
     LaunchedEffect(detail?.card?.itemKey) {
         if (detail != null) {
+            withFrameNanos { }
             runCatching { playFocusRequester.requestFocus() }
+            withFrameNanos { }
             listState.scrollToItem(0) // focusing Play must not scroll the title off the top
+        }
+    }
+    LaunchedEffect(selectedSeason, detail?.seasons) {
+        val seasonNumbers = detail?.seasons?.keys?.sorted().orEmpty()
+        val idx = seasonNumbers.indexOf(selectedSeason)
+        if (idx >= 0) {
+            seasonRowState.animateScrollToItem(idx)
         }
     }
 
@@ -162,6 +178,13 @@ fun DetailScreen(
                             resumeEpisode = resumeEpisode,
                             sourcesExpanded = sourcesExpanded,
                             playFocusRequester = playFocusRequester,
+                            modifier = Modifier.onFocusChanged { focusState ->
+                                if (focusState.hasFocus &&
+                                    (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    scope.launch { listState.scrollToItem(0) }
+                                }
+                            },
                             onBack = onBack,
                             onPlay = {
                                 onPlayItem(card.itemKey, selectedSourceIndex, resumeEpisode)
@@ -223,6 +246,7 @@ fun DetailScreen(
                                 )
 
                                 LazyRow(
+                                    state = seasonRowState,
                                     contentPadding = PaddingValues(horizontal = SlateSpace.s36),
                                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                                 ) {
@@ -235,23 +259,36 @@ fun DetailScreen(
                                             label = "Season $seasonNum",
                                             selected = selectedSeason == seasonNum,
                                             onClick = { selectedSeason = seasonNum },
+                                            modifier = if (selectedSeason == seasonNum) {
+                                                Modifier.focusRequester(selectedSeasonFocusRequester)
+                                            } else {
+                                                Modifier
+                                            },
                                         )
                                     }
                                 }
                             }
                         }
 
-                        items(
+                        itemsIndexed(
                             items = episodes,
-                            key = { it.episodeId },
-                            contentType = { "episode_row" },
-                        ) { episode ->
+                            key = { _, ep -> ep.episodeId },
+                            contentType = { _, _ -> "episode_row" },
+                        ) { index, episode ->
                             EpisodeRowCard(
                                 episode = episode,
                                 onClick = {
                                     onPlayItem(card.itemKey, selectedSourceIndex, episode)
                                 },
-                                modifier = Modifier.padding(horizontal = SlateSpace.s36),
+                                modifier = Modifier
+                                    .padding(horizontal = SlateSpace.s36)
+                                    .then(
+                                        if (index == 0 && selectedSeason in seasonNumbers) {
+                                            Modifier.focusProperties { up = selectedSeasonFocusRequester }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                             )
                         }
                     }
@@ -309,6 +346,7 @@ private fun DetailHeroHeader(
     onPlay: () -> Unit,
     onToggleSave: () -> Unit,
     onToggleSourcesExpanded: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     val context = LocalContext.current
@@ -348,7 +386,7 @@ private fun DetailHeroHeader(
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -551,7 +589,7 @@ private fun DetailHeroHeader(
                     }
 
                     // Clean 3-line synopsis
-                    val synopsis = model.overview.ifBlank { card.synopsis }
+                    val synopsis = stripTrailingEllipsis(model.overview.ifBlank { card.synopsis })
                     if (synopsis.isNotBlank()) {
                         Text(
                             text = synopsis,
@@ -1043,7 +1081,7 @@ private fun EpisodeRowCard(
                 if (episode.overview.isNotBlank()) {
                     Spacer(modifier = Modifier.height(SlateSpace.s6))
                     Text(
-                        text = episode.overview,
+                        text = stripTrailingEllipsis(episode.overview),
                         style = SlateTheme.typography.bodySynopsis,
                         color = colors.inkSecondary,
                         maxLines = 2,

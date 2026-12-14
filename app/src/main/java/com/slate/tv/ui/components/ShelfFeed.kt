@@ -18,13 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +40,7 @@ import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.theme.SlateTheme
+import kotlinx.coroutines.launch
 
 /**
  * Preserves per-carousel horizontal scroll state across vertical LazyColumn scrolling within a page,
@@ -69,6 +71,7 @@ fun ShelfRowSection(
     }
 
     val listState = rowListState ?: rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = modifier
@@ -91,42 +94,63 @@ fun ShelfRowSection(
         ) {
             when (row.cardStyle) {
                 ShelfCardStyle.LIVE_16_9 -> {
-                    items(row.liveItems, key = { it.channelKey }, contentType = { ShelfCardStyle.LIVE_16_9 }) { liveCard ->
+                    itemsIndexed(row.liveItems, key = { _, it -> it.channelKey }, contentType = { _, _ -> ShelfCardStyle.LIVE_16_9 }) { index, liveCard ->
                         val cardModifier = cardFocusRequesterForKey?.invoke(liveCard.channelKey)
                             ?.let { Modifier.focusRequester(it) }
                             ?: Modifier
                         LiveTvCard16x9(
                             liveCard = liveCard,
                             onClick = { onLiveClick(liveCard) },
-                            onFocusChanged = { focused -> if (focused) onLiveFocus(liveCard) },
+                            onFocusChanged = { focused ->
+                                if (focused) {
+                                    if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+                                        scope.launch { listState.scrollToItem(0) }
+                                    }
+                                    onLiveFocus(liveCard)
+                                }
+                            },
                             modifier = cardModifier,
                         )
                     }
                 }
 
                 ShelfCardStyle.CONTINUE_16_9 -> {
-                    items(row.vodItems, key = { it.itemKey }, contentType = { ShelfCardStyle.CONTINUE_16_9 }) { card ->
+                    itemsIndexed(row.vodItems, key = { _, it -> it.itemKey }, contentType = { _, _ -> ShelfCardStyle.CONTINUE_16_9 }) { index, card ->
                         val cardModifier = cardFocusRequesterForKey?.invoke(card.itemKey)
                             ?.let { Modifier.focusRequester(it) }
                             ?: Modifier
                         ContinueWatchingCard16x9(
                             card = card,
                             onClick = { onVodClick(card) },
-                            onFocusChanged = { focused -> if (focused) onVodFocus(card) },
+                            onFocusChanged = { focused ->
+                                if (focused) {
+                                    if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+                                        scope.launch { listState.scrollToItem(0) }
+                                    }
+                                    onVodFocus(card)
+                                }
+                            },
                             modifier = cardModifier,
                         )
                     }
                 }
 
                 ShelfCardStyle.POSTER_2_3 -> {
-                    items(row.vodItems, key = { it.itemKey }, contentType = { ShelfCardStyle.POSTER_2_3 }) { card ->
+                    itemsIndexed(row.vodItems, key = { _, it -> it.itemKey }, contentType = { _, _ -> ShelfCardStyle.POSTER_2_3 }) { index, card ->
                         val cardModifier = cardFocusRequesterForKey?.invoke(card.itemKey)
                             ?.let { Modifier.focusRequester(it) }
                             ?: Modifier
                         PosterCard2x3(
                             card = card,
                             onClick = { onVodClick(card) },
-                            onFocusChanged = { focused -> if (focused) onVodFocus(card) },
+                            onFocusChanged = { focused ->
+                                if (focused) {
+                                    if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+                                        scope.launch { listState.scrollToItem(0) }
+                                    }
+                                    onVodFocus(card)
+                                }
+                            },
                             modifier = cardModifier,
                         )
                     }

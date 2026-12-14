@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -76,6 +77,7 @@ fun PinDialog(
 
     var digits by remember { mutableStateOf("") }
     var submittedForCurrent by remember { mutableStateOf(false) }
+    var dialogHasFocus by remember { mutableStateOf(false) }
     val firstKeyFocusRequester = remember { FocusRequester() }
     val shakeOffset = remember { Animatable(0f) }
 
@@ -83,9 +85,12 @@ fun PinDialog(
         onDismiss()
     }
 
-    LaunchedEffect(Unit) {
-        delay(40)
-        runCatching { firstKeyFocusRequester.requestFocus() }
+    LaunchedEffect(title, subtitle) {
+        repeat(10) {
+            if (dialogHasFocus) return@LaunchedEffect
+            runCatching { firstKeyFocusRequester.requestFocus() }
+            delay(40)
+        }
     }
 
     // Clear and shake horizontally when a wrong-PIN error arrives
@@ -127,6 +132,7 @@ fun PinDialog(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas.copy(alpha = 0.90f))
+            .onFocusChanged { dialogHasFocus = it.hasFocus }
             .trapFocus()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

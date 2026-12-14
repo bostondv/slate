@@ -24,9 +24,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +51,7 @@ data class SubNavTabItem<T>(
  * architectural hairline separator, horizontal tabs with zero-shift 2dp bone-white underline,
  * and right-aligned tabular status cue.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun <T> SubNavBar(
     sectionTitle: String,
@@ -58,6 +63,7 @@ fun <T> SubNavBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
+    val activeTabFocusRequester = remember { FocusRequester() }
 
     Column(
         modifier = modifier
@@ -110,17 +116,22 @@ fun <T> SubNavBar(
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusProperties {
+                            enter = { activeTabFocusRequester }
+                        }
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
                     contentPadding = PaddingValues(end = SlateSpace.s24),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     itemsIndexed(tabs, key = { _, item -> item.label }) { _, tab ->
+                        val isSelected = tab.id == selectedTab
                         SubNavTabPill(
                             label = tab.label,
-                            isSelected = tab.id == selectedTab,
+                            isSelected = isSelected,
                             accentHex = tab.accentHex,
                             onClick = { onSelectTab(tab.id) },
+                            modifier = if (isSelected) Modifier.focusRequester(activeTabFocusRequester) else Modifier,
                         )
                     }
                 }
@@ -169,8 +180,10 @@ private fun SubNavTabPill(
     isSelected: Boolean,
     accentHex: Long?,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
+    val activeTabFocusRequester = remember { FocusRequester() }
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = SlateShapes.md
@@ -187,7 +200,7 @@ private fun SubNavTabPill(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .clip(shape)
             .background(bgColor)
             .then(

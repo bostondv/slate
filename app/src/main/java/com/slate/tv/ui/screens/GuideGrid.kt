@@ -1,18 +1,24 @@
 package com.slate.tv.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -20,8 +26,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,10 +41,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,60 +79,60 @@ import java.util.Locale
 private const val SLOT_MS = 30L * 60_000L
 private const val HOUR_MS = 60L * 60_000L
 private const val FUTURE_HOURS = 12L
-private const val MAX_CATCH_UP_HOURS = 24L
 private const val PREFETCH_ROWS = 20
 private val CHANNEL_COLUMN_WIDTH = 200.dp
 private val DP_PER_HOUR = 360.dp
 private val ROW_HEIGHT = 64.dp
 
+@OptIn(ExperimentalFoundationApi::class)
+private val NoOpBringIntoViewSpec = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
+
 /**
  * 2D programme guide: channels down, time across. Every row shares one horizontal scroll
- * state, so D-pad focus moving through a row scrolls the whole grid. Past programmes on
- * channels with a provider archive replay via catch-up.
+ * state, so D-pad focus moving through a row scrolls the whole grid, while vertical moves
+ * keep the horizontal time window locked across channels.
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun GuideGrid(
     repository: SlateRepositoryContract,
     refreshNonce: Int,
     onPlayLive: (String) -> Unit,
     onPlayRequest: (PlaybackRequest) -> Unit,
+    isKidsProfile: Boolean = false,
+    guideEnterRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     var channels by remember { mutableStateOf<List<GuideChannelModel>?>(null) }
     val programmes = remember { mutableStateMapOf<String, List<GuideProgrammeModel>>() }
     var focused by remember { mutableStateOf<Pair<GuideChannelModel, GuideProgrammeModel>?>(null) }
 
     val nowMs = remember(refreshNonce) { System.currentTimeMillis() }
-    val hasCatchUp = channels?.any { it.catchUpDays > 0 } == true
-    val windowStartMs = remember(nowMs, hasCatchUp) {
-        val floor = nowMs - nowMs % SLOT_MS
-        floor - if (hasCatchUp) MAX_CATCH_UP_HOURS * HOUR_MS else SLOT_MS
-    }
+    val windowStartMs = remember(nowMs) { nowMs - nowMs % SLOT_MS }
     val windowEndMs = nowMs + FUTURE_HOURS * HOUR_MS
     val totalWidth = widthFor(windowEndMs - windowStartMs)
 
     val hScroll = rememberScrollState()
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    var cursorTimeMs by remember(windowStartMs) { mutableLongStateOf(nowMs) }
 
     LaunchedEffect(refreshNonce) {
         channels = repository.getGuideChannels()
         programmes.clear()
+        focused = null
     }
 
-    // Open on "now", with half an hour of context to the left. Waits for the rows to be
-    // measured, otherwise the scroll clamps to 0.
-    LaunchedEffect(windowStartMs, channels != null) {
-        val px = with(density) { widthFor(nowMs - SLOT_MS - windowStartMs).roundToPx() }
-        snapshotFlow { hScroll.maxValue }.first { it >= px }
-        hScroll.scrollTo(px)
-    }
-
-    // Entering the grid (e.g. Down from the tabs) lands on what's on now in the first row
-    val nowCellRequester = remember { FocusRequester() }
+    // Entering the grid (e.g. Down from the tabs or returning from player) lands on the
+    // first visible row's current programme (or last focused cell via guideEnterRequester).
+    val nowCellRequester = guideEnterRequester ?: remember { FocusRequester() }
+    val rowRequesters = remember { mutableMapOf<Int, FocusRequester>() }
 
     // Load guide rows a page at a time as the list scrolls
     LaunchedEffect(channels, windowStartMs) {
@@ -125,6 +145,15 @@ fun GuideGrid(
                 if (ids.isNotEmpty()) {
                     val loaded = repository.getGuideProgrammes(ids, windowStartMs, windowEndMs)
                     ids.forEach { programmes[it] = loaded[it].orEmpty() }
+                    if (focused == null) {
+                        val firstChan = list.firstOrNull()
+                        val firstProgs = firstChan?.let { programmes[it.epgChannelId] }.orEmpty()
+                        val initialProg = firstProgs.firstOrNull { it.startMs <= nowMs && it.endMs > nowMs }
+                            ?: firstProgs.firstOrNull()
+                        if (firstChan != null && initialProg != null) {
+                            focused = firstChan to initialProg
+                        }
+                    }
                 }
             }
     }
@@ -133,8 +162,12 @@ fun GuideGrid(
     when {
         list == null -> SlateLoadingState(message = "Loading guide…")
         list.isEmpty() -> SlateEmptyState(
-            title = "No Guide Data",
-            subtitle = "Your playlist didn't include an XMLTV guide, or it hasn't synced yet.",
+            title = if (isKidsProfile) "Live TV Hidden for Kids" else "No Guide Data",
+            subtitle = if (isKidsProfile) {
+                "Live TV is hidden for Kids profiles."
+            } else {
+                "Your playlist didn't include an XMLTV guide, or it hasn't synced yet."
+            },
         )
         else -> Column(modifier = modifier.fillMaxSize().background(colors.canvas)) {
             GuideFocusHeader(focused = focused, nowMs = nowMs)
@@ -142,14 +175,21 @@ fun GuideGrid(
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clipToBounds()
                     .focusProperties { enter = { nowCellRequester } }
                     .focusGroup(),
+                contentPadding = PaddingValues(bottom = SlateSpace.s16),
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s4),
             ) {
                 itemsIndexed(list, key = { _, it -> it.channelKey }) { index, channel ->
+                    val rowRequester = remember(channel.channelKey) { FocusRequester() }
+                    rowRequesters[index] = rowRequester
                     GuideRow(
                         nowCellRequester = nowCellRequester.takeIf { index == listState.firstVisibleItemIndex },
+                        rowTargetRequester = rowRequester,
+                        cursorTimeMs = cursorTimeMs,
                         channel = channel,
                         programmes = programmes[channel.epgChannelId],
                         windowStartMs = windowStartMs,
@@ -157,7 +197,40 @@ fun GuideGrid(
                         totalWidth = totalWidth,
                         nowMs = nowMs,
                         hScroll = hScroll,
-                        onFocus = { focused = channel to it },
+                        onViewportWidthChanged = { w -> if (w > 0) viewportWidthPx = w },
+                        onExitLeftToRail = {
+                            focusManager.moveFocus(FocusDirection.Left)
+                        },
+                        onMoveVertical = { delta ->
+                            val targetIdx = (index + delta).coerceIn(0, list.lastIndex)
+                            if (targetIdx == index) {
+                                false
+                            } else {
+                                val targetReq = rowRequesters[targetIdx]
+                                if (targetReq != null && runCatching { targetReq.requestFocus() }.isSuccess) {
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        },
+                        onFocus = { prog, isHorizontalMove, startPx, endPx ->
+                            focused = channel to prog
+                            if (isHorizontalMove) {
+                                cursorTimeMs = maxOf(prog.startMs, windowStartMs)
+                                val vp = viewportWidthPx
+                                if (vp > 0) {
+                                    scope.launch {
+                                        if (startPx < hScroll.value) {
+                                            hScroll.animateScrollTo(startPx)
+                                        } else if (endPx > hScroll.value + vp) {
+                                            val target = minOf(startPx, endPx - vp).coerceAtLeast(0)
+                                            hScroll.animateScrollTo(target)
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         onSelect = { prog ->
                             when {
                                 prog.endMs <= nowMs && canReplay(channel, prog, nowMs) -> scope.launch {
@@ -166,6 +239,7 @@ fun GuideGrid(
                                 prog.endMs > nowMs -> onPlayLive(channel.channelKey)
                             }
                         },
+                        onPlayChannelFallback = { onPlayLive(channel.channelKey) },
                     )
                 }
             }
@@ -209,7 +283,13 @@ private fun GuideFocusHeader(focused: Pair<GuideChannelModel, GuideProgrammeMode
 private fun TimeRuler(windowStartMs: Long, windowEndMs: Long, totalWidth: Dp, hScroll: ScrollState) {
     val colors = SlateTheme.colors
     val type = SlateTheme.typography
-    Row(modifier = Modifier.fillMaxWidth().padding(start = SlateSpace.s36, bottom = SlateSpace.s6)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .padding(start = SlateSpace.s36, bottom = SlateSpace.s6),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Spacer(Modifier.width(CHANNEL_COLUMN_WIDTH + SlateSpace.s8))
         Row(modifier = Modifier.horizontalScroll(hScroll, enabled = false).width(totalWidth)) {
             var t = windowStartMs
@@ -218,6 +298,7 @@ private fun TimeRuler(windowStartMs: Long, windowEndMs: Long, totalWidth: Dp, hS
                     text = clock(t),
                     style = type.techReadout,
                     color = colors.inkMuted,
+                    maxLines = 1,
                     modifier = Modifier.width(widthFor(SLOT_MS)),
                 )
                 t += SLOT_MS
@@ -226,9 +307,19 @@ private fun TimeRuler(windowStartMs: Long, windowEndMs: Long, totalWidth: Dp, hS
     }
 }
 
+private data class GuideSlot(
+    val prog: GuideProgrammeModel,
+    val startMs: Long,
+    val endMs: Long,
+    val gapBeforeMs: Long,
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GuideRow(
     nowCellRequester: FocusRequester?,
+    rowTargetRequester: FocusRequester,
+    cursorTimeMs: Long,
     channel: GuideChannelModel,
     programmes: List<GuideProgrammeModel>?,
     windowStartMs: Long,
@@ -236,63 +327,238 @@ private fun GuideRow(
     totalWidth: Dp,
     nowMs: Long,
     hScroll: ScrollState,
-    onFocus: (GuideProgrammeModel) -> Unit,
+    onViewportWidthChanged: (Int) -> Unit,
+    onExitLeftToRail: () -> Unit,
+    onMoveVertical: (Int) -> Boolean,
+    onFocus: (prog: GuideProgrammeModel, isHorizontalMove: Boolean, startPx: Int, endPx: Int) -> Unit,
     onSelect: (GuideProgrammeModel) -> Unit,
+    onPlayChannelFallback: () -> Unit,
 ) {
     val colors = SlateTheme.colors
     val type = SlateTheme.typography
+    val density = LocalDensity.current
+    val channelBridgeRequester = remember { FocusRequester() }
+    var exitingLeftToRail by remember { mutableStateOf(false) }
+
+    val slots = remember(programmes, windowStartMs, windowEndMs) {
+        if (programmes == null) {
+            emptyList()
+        } else {
+            buildList {
+                var cursor = windowStartMs
+                for (prog in programmes) {
+                    val start = maxOf(prog.startMs, windowStartMs, cursor)
+                    val end = minOf(prog.endMs, windowEndMs)
+                    if (end <= start) continue
+                    add(GuideSlot(prog = prog, startMs = start, endMs = end, gapBeforeMs = start - cursor))
+                    cursor = end
+                }
+            }
+        }
+    }
+    val targetSlotIndex = remember(slots, cursorTimeMs) {
+        if (slots.isEmpty()) {
+            -1
+        } else {
+            val containing = slots.indexOfFirst { it.startMs <= cursorTimeMs && it.endMs > cursorTimeMs }
+            if (containing >= 0) {
+                containing
+            } else {
+                slots.indices.minByOrNull { idx ->
+                    val s = slots[idx]
+                    minOf(kotlin.math.abs(s.startMs - cursorTimeMs), kotlin.math.abs(s.endMs - cursorTimeMs))
+                } ?: 0
+            }
+        }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(start = SlateSpace.s36),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
-            modifier = Modifier
-                .width(CHANNEL_COLUMN_WIDTH)
-                .background(colors.card, SlateShapes.md)
-                .padding(horizontal = SlateSpace.s12, vertical = SlateSpace.s8),
-        ) {
-            Text(
-                text = (if (channel.isFavorite) "★ " else "") + channel.name,
-                style = type.cardTitle,
-                color = colors.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Box(modifier = Modifier.width(CHANNEL_COLUMN_WIDTH)) {
+            // Focus bridge anchored at the left edge of the channel column (to the left of SubNavBar tabs)
+            // so DPAD_LEFT from the leftmost EPG cell exits cleanly to the sidebar rail.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(1.dp)
+                    .focusRequester(channelBridgeRequester)
+                    .onFocusChanged { state ->
+                        if (state.isFocused && exitingLeftToRail) {
+                            exitingLeftToRail = false
+                            onExitLeftToRail()
+                        }
+                    }
+                    .focusable(),
             )
-            Text(
-                text = listOfNotNull(
-                    channel.channelNum.takeIf { it > 0 }?.toString(),
-                    "Replay ${channel.catchUpDays}d".takeIf { channel.catchUpDays > 0 },
-                ).joinToString(" · "),
-                style = type.techReadout,
-                color = colors.inkMuted,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.card, SlateShapes.md)
+                    .padding(horizontal = SlateSpace.s12, vertical = SlateSpace.s8),
+            ) {
+                Text(
+                    text = (if (channel.isFavorite) "★ " else "") + channel.name,
+                    style = type.cardTitle,
+                    color = colors.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = listOfNotNull(
+                        channel.channelNum.takeIf { it > 0 }?.toString(),
+                        "Replay ${channel.catchUpDays}d".takeIf { channel.catchUpDays > 0 },
+                    ).joinToString(" · "),
+                    style = type.techReadout,
+                    color = colors.inkMuted,
+                    maxLines = 1,
+                )
+            }
         }
         Spacer(Modifier.width(SlateSpace.s8))
-        Row(
+        Box(
             modifier = Modifier
-                .horizontalScroll(hScroll)
-                .width(totalWidth)
-                .focusGroup(),
+                .weight(1f)
+                .onSizeChanged { onViewportWidthChanged(it.width) },
         ) {
-            if (programmes == null) return@Row
-            var cursor = windowStartMs
-            for (prog in programmes) {
-                val start = maxOf(prog.startMs, windowStartMs, cursor)
-                val end = minOf(prog.endMs, windowEndMs)
-                if (end <= start) continue
-                if (start > cursor) Spacer(Modifier.width(widthFor(start - cursor)))
-                val isNow = prog.startMs <= nowMs && prog.endMs > nowMs
-                ProgrammeCell(
-                    modifier = if (isNow && nowCellRequester != null) Modifier.focusRequester(nowCellRequester) else Modifier,
-                    prog = prog,
-                    width = widthFor(end - start),
-                    isNow = isNow,
-                    isPast = prog.endMs <= nowMs,
-                    replayable = prog.endMs <= nowMs && canReplay(channel, prog, nowMs),
-                    onFocus = { onFocus(prog) },
-                    onClick = { onSelect(prog) },
-                )
-                cursor = end
+            CompositionLocalProvider(LocalBringIntoViewSpec provides NoOpBringIntoViewSpec) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(hScroll, enabled = false)
+                        .width(totalWidth)
+                        .focusGroup(),
+                ) {
+                    when {
+                        programmes == null -> return@Row
+                        slots.isEmpty() -> {
+                            var fallbackModifier = Modifier
+                                .focusRequester(rowTargetRequester)
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        when (event.key) {
+                                            Key.DirectionLeft -> {
+                                                exitingLeftToRail = true
+                                                runCatching { channelBridgeRequester.requestFocus() }
+                                                true
+                                            }
+                                            Key.DirectionDown -> onMoveVertical(1)
+                                            Key.DirectionUp -> onMoveVertical(-1)
+                                            else -> false
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                }
+                            if (nowCellRequester != null) {
+                                fallbackModifier = fallbackModifier.focusRequester(nowCellRequester)
+                            }
+                            SlateFocusableCard(
+                                onClick = onPlayChannelFallback,
+                                modifier = fallbackModifier
+                                    .width(widthFor(SLOT_MS * 2))
+                                    .height(ROW_HEIGHT)
+                                    .padding(end = SlateSpace.s2)
+                                    .alpha(0.65f),
+                                containerColor = colors.card,
+                                focusScale = 1f,
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s6)) {
+                                    Text(
+                                        text = channel.name,
+                                        style = type.cardTitle,
+                                        color = colors.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "No guide info · Watch Live",
+                                        style = type.techReadout,
+                                        color = colors.inkMuted,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            val cellRequesters = remember(slots.size) { List(slots.size) { FocusRequester() } }
+                            var pendingHorizontalMove by remember { mutableStateOf(false) }
+
+                            slots.forEachIndexed { idx, slot ->
+                                if (slot.gapBeforeMs > 0L) {
+                                    Spacer(Modifier.width(widthFor(slot.gapBeforeMs)))
+                                }
+                                val prog = slot.prog
+                                val isNow = prog.startMs <= nowMs && prog.endMs > nowMs
+                                val cellStartPx = with(density) { widthFor(slot.startMs - windowStartMs).roundToPx() }
+                                val cellEndPx = with(density) { widthFor(slot.endMs - windowStartMs).roundToPx() }
+
+                                var cellModifier = Modifier
+                                    .focusRequester(cellRequesters[idx])
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown) {
+                                            when (event.key) {
+                                                Key.DirectionLeft -> {
+                                                    if (idx == 0) {
+                                                        exitingLeftToRail = true
+                                                        runCatching { channelBridgeRequester.requestFocus() }
+                                                        true
+                                                    } else {
+                                                        pendingHorizontalMove = true
+                                                        runCatching { cellRequesters[idx - 1].requestFocus() }.isSuccess
+                                                    }
+                                                }
+                                                Key.DirectionRight -> {
+                                                    if (idx < slots.lastIndex) {
+                                                        pendingHorizontalMove = true
+                                                        runCatching { cellRequesters[idx + 1].requestFocus() }.isSuccess
+                                                    } else {
+                                                        true
+                                                    }
+                                                }
+                                                Key.DirectionDown -> {
+                                                    pendingHorizontalMove = false
+                                                    onMoveVertical(1)
+                                                }
+                                                Key.DirectionUp -> {
+                                                    pendingHorizontalMove = false
+                                                    onMoveVertical(-1)
+                                                }
+                                                else -> false
+                                            }
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                if (idx == targetSlotIndex) {
+                                    cellModifier = cellModifier.focusRequester(rowTargetRequester)
+                                }
+                                if (isNow && nowCellRequester != null) {
+                                    cellModifier = cellModifier.focusRequester(nowCellRequester)
+                                } else if (idx == 0 && nowCellRequester != null && slots.none { it.prog.startMs <= nowMs && it.prog.endMs > nowMs }) {
+                                    cellModifier = cellModifier.focusRequester(nowCellRequester)
+                                }
+
+                                ProgrammeCell(
+                                    modifier = cellModifier,
+                                    prog = prog,
+                                    width = widthFor(slot.endMs - slot.startMs),
+                                    cellStartPx = cellStartPx,
+                                    hScroll = hScroll,
+                                    isNow = isNow,
+                                    isPast = prog.endMs <= nowMs,
+                                    replayable = prog.endMs <= nowMs && canReplay(channel, prog, nowMs),
+                                    onFocus = {
+                                        val isHoriz = pendingHorizontalMove
+                                        pendingHorizontalMove = false
+                                        onFocus(prog, isHoriz, cellStartPx, cellEndPx)
+                                    },
+                                    onClick = { onSelect(prog) },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -303,6 +569,8 @@ private fun ProgrammeCell(
     modifier: Modifier,
     prog: GuideProgrammeModel,
     width: Dp,
+    cellStartPx: Int,
+    hScroll: ScrollState,
     isNow: Boolean,
     isPast: Boolean,
     replayable: Boolean,
@@ -322,7 +590,25 @@ private fun ProgrammeCell(
         focusScale = 1f,
         onFocusChanged = { if (it) onFocus() },
     ) {
-        Column(modifier = Modifier.padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s6)) {
+        // Sticky-pin title & metadata to the visible left edge when the cell starts before hScroll.value
+        Column(
+            modifier = Modifier
+                .layout { measurable, constraints ->
+                    val minVisiblePx = minOf(constraints.maxWidth, 32.dp.roundToPx())
+                    val leftInsetPx = (hScroll.value - cellStartPx)
+                        .coerceIn(0, (constraints.maxWidth - minVisiblePx).coerceAtLeast(0))
+                    val placeable = measurable.measure(
+                        constraints.copy(
+                            minWidth = 0,
+                            maxWidth = (constraints.maxWidth - leftInsetPx).coerceAtLeast(0),
+                        ),
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.placeRelative(leftInsetPx, 0)
+                    }
+                }
+                .padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s6),
+        ) {
             Text(text = prog.title, style = type.cardTitle, color = colors.inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 text = (if (replayable) "↺ " else "") + timeRange(prog),

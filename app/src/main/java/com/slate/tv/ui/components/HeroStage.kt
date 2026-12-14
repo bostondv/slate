@@ -140,7 +140,7 @@ fun HeroStage(
                 if (hero.synopsis.isNotBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = hero.synopsis,
+                        text = stripTrailingEllipsis(hero.synopsis),
                         style = SlateTheme.typography.bodySynopsis,
                         color = colors.inkSecondary,
                         maxLines = 2,
@@ -234,6 +234,18 @@ fun HeroStage(
             }
         }
     }
+}
+
+internal fun stripTrailingEllipsis(text: String): String {
+    var s = text.trimEnd()
+    while (s.endsWith("...") || s.endsWith("…")) {
+        s = when {
+            s.endsWith("...") -> s.dropLast(3).trimEnd()
+            s.endsWith("…") -> s.dropLast(1).trimEnd()
+            else -> s
+        }
+    }
+    return s
 }
 
 @Composable

@@ -14,10 +14,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
@@ -37,6 +39,7 @@ import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /**
  * Blended Netflix-style Row Engine feed with NO top app bar.
@@ -64,6 +67,7 @@ fun HomeScreen(
     val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf(cached?.second.orEmpty()) }
 
+    val scope = rememberCoroutineScope()
     val columnListState = rememberLazyListState()
     val carouselStates = rememberCarouselScrollStates(pageKey = "home")
     val cardFocusRequesters = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
@@ -208,6 +212,13 @@ fun HomeScreen(
                             val hero = activeHero!!
                             HeroStage(
                                 hero = hero,
+                                modifier = Modifier.onFocusChanged { focusState ->
+                                    if (focusState.hasFocus &&
+                                        (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
+                                    ) {
+                                        scope.launch { columnListState.scrollToItem(0) }
+                                    }
+                                },
                                 onPlayClick = {
                                     if (hero.isLive) {
                                         onPlayLive(hero.itemKey)

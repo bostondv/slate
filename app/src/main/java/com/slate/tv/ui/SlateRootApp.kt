@@ -92,6 +92,13 @@ fun SlateRootApp(
     val detailFocus = remember { FocusMemory() }
     var contentFocused by remember { mutableStateOf(false) }
     var railFocused by remember { mutableStateOf(false) }
+    var qrSetupFromBackup by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.showQrSetup) {
+        if (!uiState.showQrSetup) {
+            qrSetupFromBackup = false
+        }
+    }
 
     // Hand focus back to whichever layer is on top. Retries because screens load asynchronously
     // and have nothing focusable until their first rows arrive.
@@ -260,7 +267,14 @@ fun SlateRootApp(
                         syncProgress = syncProgress,
                         activeProfile = activeProfile,
                         setupUrl = setupUrl,
-                        onOpenQrSetup = viewModel::openQrSetup,
+                        onOpenQrSetup = {
+                            qrSetupFromBackup = false
+                            viewModel.openQrSetup()
+                        },
+                        onOpenBackupQrSetup = {
+                            qrSetupFromBackup = true
+                            viewModel.openQrSetup()
+                        },
                         onOpenProfiles = viewModel::openProfiles,
                         onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
                     )
@@ -314,22 +328,19 @@ fun SlateRootApp(
 
             // Household Profiles & Kids Mode switcher overlay
             if (uiState.showProfiles) {
+                val profilesTopMost = activePlayback == null &&
+                    !uiState.showQrSetup &&
+                    uiState.pinPrompt == null
                 ProfilesScreen(
                     profiles = allProfiles,
                     activeProfile = activeProfile,
                     onSelectProfile = viewModel::requestSwitchProfile,
                     onCreateProfile = viewModel::createProfile,
                     onDeleteProfile = viewModel::deleteProfile,
+                    onUpdateProfilePin = viewModel::updateProfilePin,
+                    isTopMostModal = profilesTopMost,
                     onBack = viewModel::closeProfiles,
-                    modifier = if (
-                        activePlayback == null &&
-                        !uiState.showQrSetup &&
-                        uiState.pinPrompt == null
-                    ) {
-                        Modifier.trapFocus()
-                    } else {
-                        Modifier
-                    },
+                    modifier = if (profilesTopMost) Modifier.trapFocus() else Modifier,
                 )
             }
 
@@ -339,8 +350,17 @@ fun SlateRootApp(
                     setupUrl = setupUrl,
                     syncProgress = syncProgress,
                     canDismiss = activePlaylist != null,
-                    onDismiss = viewModel::closeQrSetup,
+                    onDismiss = {
+                        qrSetupFromBackup = false
+                        viewModel.closeQrSetup()
+                    },
                     onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                    isBackupMode = qrSetupFromBackup,
+                    modifier = if (activePlayback == null && uiState.pinPrompt == null) {
+                        Modifier.trapFocus()
+                    } else {
+                        Modifier
+                    },
                 )
             }
 
@@ -354,6 +374,7 @@ fun SlateRootApp(
                     errorNonce = uiState.pinErrorNonce,
                     onSubmitPin = viewModel::submitPinPrompt,
                     onDismiss = viewModel::dismissPinPrompt,
+                    modifier = if (activePlayback == null) Modifier.trapFocus() else Modifier,
                 )
             }
         }
@@ -376,13 +397,20 @@ fun SlateRootApp(
             )
         }
 
-        // Transient status banner
+        // Transient status banner (pinned top-center on Profiles so it never overlaps the bottom action bar)
         val banner = uiState.bannerMessage
         if (!banner.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
+            val bannerModifier = if (uiState.showProfiles) {
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = SlateSpace.s28)
+            } else {
+                Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = SlateSpace.s28)
+            }
+            Box(
+                modifier = bannerModifier
                     .clip(SlateShapes.md)
                     .background(colors.cardElevated)
                     .border(1.dp, colors.hairlineCard, SlateShapes.md)

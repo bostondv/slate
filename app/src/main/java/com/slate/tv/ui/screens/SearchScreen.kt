@@ -51,6 +51,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -115,6 +116,7 @@ fun SearchScreen(
     var voiceStatusMessage by remember { mutableStateOf<String?>(null) }
     val voiceFocusRequester = remember { FocusRequester() }
     val searchInputFocusRequester = remember { FocusRequester() }
+    val filterRowFocusRequester = remember { FocusRequester() }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -190,7 +192,7 @@ fun SearchScreen(
                         title = "Live Channels",
                         mediaType = MediaType.LIVE_TV,
                         accentHex = 0xFFE5483B,
-                        sortCue = "${results.liveChannels.size} channels",
+                        sortCue = channelLabel(results.liveChannels.size),
                         cardStyle = ShelfCardStyle.LIVE_16_9,
                         liveItems = results.liveChannels,
                     ),
@@ -199,7 +201,12 @@ fun SearchScreen(
         }
     }
 
-    val totalHits = results.movies.size + results.series.size + results.liveChannels.size
+    val filteredHits = when (filter) {
+        SearchFilter.ALL -> results.movies.size + results.series.size + results.liveChannels.size
+        SearchFilter.MOVIES -> results.movies.size
+        SearchFilter.SERIES -> results.series.size
+        SearchFilter.LIVE -> results.liveChannels.size
+    }
     val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val carouselStates = rememberCarouselScrollStates(pageKey = query.trim() to filter)
     val onVodClick = remember(onOpenDetail, query) {
@@ -260,9 +267,9 @@ fun SearchScreen(
             }
 
             if (query.trim().length >= 2 && !isSearching) {
-                val formatted = intFormat.format(totalHits)
+                val formatted = intFormat.format(filteredHits)
                 Text(
-                    text = if (totalHits == 1) "$formatted result" else "$formatted results",
+                    text = if (filteredHits == 1) "$formatted result" else "$formatted results",
                     style = SlateTheme.typography.metaTabular,
                     color = colors.inkMuted,
                     maxLines = 1,
@@ -303,7 +310,8 @@ fun SearchScreen(
                     contentPadding = PaddingValues(horizontal = SlateSpace.s16, vertical = SlateSpace.s12),
                     modifier = Modifier
                         .height(48.dp)
-                        .focusRequester(voiceFocusRequester),
+                        .focusRequester(voiceFocusRequester)
+                        .focusProperties { down = filterRowFocusRequester },
                 ) { ink ->
                     Icon(
                         imageVector = Icons.Rounded.Mic,
@@ -372,6 +380,7 @@ fun SearchScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(searchInputFocusRequester)
+                                .focusProperties { down = filterRowFocusRequester }
                                 .onFocusChanged { isInputFocused = it.isFocused }
                                 // D-pad must be able to leave the field: Up/Down always, Left/Right at the text edges
                                 .onPreviewKeyEvent { event ->
@@ -392,10 +401,15 @@ fun SearchScreen(
 
                 if (query.isNotEmpty()) {
                     SlateActionButton(
-                        onClick = { field = TextFieldValue("") },
+                        onClick = {
+                            runCatching { searchInputFocusRequester.requestFocus() }
+                            field = TextFieldValue("")
+                        },
                         primary = false,
                         contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s12),
-                        modifier = Modifier.height(48.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .focusProperties { down = filterRowFocusRequester },
                     ) { ink ->
                         Icon(
                             imageVector = Icons.Outlined.Close,
@@ -430,6 +444,11 @@ fun SearchScreen(
                         label = option.label,
                         selected = filter == option,
                         onClick = { filter = option },
+                        modifier = if (filter == option) {
+                            Modifier.focusRequester(filterRowFocusRequester)
+                        } else {
+                            Modifier
+                        },
                     )
                 }
             }
@@ -457,6 +476,7 @@ fun SearchScreen(
                             )
                             SlateActionButton(
                                 onClick = {
+                                    runCatching { searchInputFocusRequester.requestFocus() }
                                     coroutineScope.launch {
                                         repository.clearSearchHistory()
                                         searchHistory = emptyList()
@@ -487,6 +507,7 @@ fun SearchScreen(
                             searchHistory.forEach { item ->
                                 SlateFocusableCard(
                                     onClick = {
+                                        runCatching { searchInputFocusRequester.requestFocus() }
                                         voiceStatusMessage = null
                                         field = TextFieldValue(item, TextRange(item.length))
                                         coroutineScope.launch {
@@ -566,3 +587,5 @@ fun SearchScreen(
 }
 
 private fun matchLabel(count: Int) = if (count == 1) "1 match" else "$count matches"
+
+private fun channelLabel(count: Int) = if (count == 1) "1 channel" else "$count channels"

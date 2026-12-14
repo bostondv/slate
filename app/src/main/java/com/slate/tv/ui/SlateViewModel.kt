@@ -317,6 +317,18 @@ class SlateViewModel(
         }
     }
 
+    fun updateProfilePin(profile: ProfileModel, pin: String?) {
+        viewModelScope.launch {
+            repository.setProfilePin(profile.id, pin)
+            val message = if (pin.isNullOrBlank()) {
+                "Removed PIN for ${profile.name}"
+            } else {
+                "Updated PIN for ${profile.name}"
+            }
+            _uiState.update { it.copy(bannerMessage = message) }
+        }
+    }
+
     fun openDetail(itemKey: String) {
         if (itemKey.isBlank()) return
         _uiState.update { state ->
