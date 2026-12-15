@@ -56,5 +56,6 @@ Refer to `DESIGN.md` for full specifications. Every UI change must uphold:
   ```bash
   JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew :app:compileDebugKotlin --no-watch-fs
   ```
+- **Verification skill & feature map (`.agents/skills/verify/`):** Before claiming UI, focus, player, sync, or navigation work complete, follow [`.agents/skills/verify/SKILL.md`](.agents/skills/verify/SKILL.md) and exercise the matching file(s) in [`.agents/skills/verify/references/features/`](.agents/skills/verify/references/features/README.md). Update the affected feature file in the same commit whenever a screen's behavior, tabs, or focus rules change.
 - **Emulator testing:** Run ADB / instrumentation / visual verification **only** against `ANDROID_SERIAL=emulator-5554`.
 - **Secrets hygiene:** Never print, log, echo, or commit `.env` contents, Xtream credentials, or playlist URLs.
