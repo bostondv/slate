@@ -1,21 +1,22 @@
 # Video Player
 
 ## What exists
-- Fullscreen `PlayerScreen` backed by Media3 (`ExoPlayer` + Jellyfin FFmpeg) with LibVLC fallback toggle.
-- `PlayerOsd`: title/metadata, scrubber (`VodSeekBar`), quick-seek (`-10s`/`+10s`), `Play Next` (series), `Ch-`/`Ch+` (live), `VLC`/`Media3` toggle, and `Sources` / `Audio` / `Subtitles` drawer triggers.
-- `PlayerDrawer`: side drawer for Sources, Audio tracks, and Subtitles + `Search OpenSubtitles`.
+- Fullscreen `PlayerScreen` powered by Jetpack Media3 (`ExoPlayer` + Jellyfin FFmpeg software audio decoder) with LibVLC fallback toggle.
+- **`PlayerOsd`:** Title/metadata, `VodSeekBar` progress scrubber, quick-seek (`-10s`/`+10s`), `Play Next` (series), `Ch-`/`Ch+` (live), `VLC`/`Media3` engine toggle, and `Sources` / `Audio` / `Subtitles` drawer triggers.
+- **`PlayerDrawer`:** Side drawer for switching stream `Sources`, `Audio` tracks, and `Subtitles` (embedded tracks + live **`Search OpenSubtitles`** download & attach).
+- **Overlays & hidden shortcuts:** `Up Next` series auto-play countdown, `PlaybackErrorOverlay` (retry / switch to VLC / exit), hidden-OSD VOD `DPAD_LEFT`/`RIGHT` quick-seek (clamping at `00:00`), `DPAD_DOWN` Audio drawer, `DPAD_UP`/`CENTER` OSD reveal, and Live `DPAD_UP`/`DOWN` channel zapping.
 
 ## Entry points
-- VOD: Hero `Play`, Detail `Play`/`Resume`, or Episode card.
-- Live TV: `On TV Right Now`, `Live TV` channel `Watch Fullscreen`, or `Guide` cell.
+- VOD: Home Hero `Play`, Detail `Play`/`Resume`/Source pick, Episode card, `Continue Watching`, or Live TV `Start from Beginning in VOD`.
+- Live TV: Home `On TV Right Now`, `Live TV` channel `Watch Fullscreen`, `Guide` cell, or `Library → Channels`.
 
 ## D-pad & runtime checks
-- **Real playback & single-connection safety:** Confirm real video frames + advancing timecode on VOD Movie, VOD Series (`Play Next`), and Live TV (`DPAD_UP`/`DOWN` zapping with clean teardown in logcat).
-- **Consistent `BACK` unwind (VOD & Live):** Drawer open → `BACK` closes drawer & restores focus to its OSD trigger; OSD visible → 1st `BACK` hides OSD; OSD hidden → `BACK` exits playback cleanly.
-- **Drawer focus trap:** With Audio or Subtitles drawer open, `DPAD_LEFT`/`RIGHT` stays strictly inside the drawer (cannot toggle `VLC` or OSD controls behind the scrim).
-- **OpenSubtitles focus continuity:** Click `Search OpenSubtitles` → once results populate (or 0 results), focus lands on the first result (or Search button), never lost.
-- **OSD polish:** `"1 track"` / `"1 result"` singular; scrubber stays at `0%` when duration is `--:--`; seek toast never overlaps `Buffering…`.
+- **Real playback & single-connection safety:** Confirm advancing frames & timecode on VOD Movie, VOD Series (`Play Next` advances S1E1 → S1E2), and Live TV (`DPAD_UP`/`DOWN` zapping with clean teardown in logcat).
+- **Consistent `BACK` unwind (VOD & Live):** Drawer open → `BACK` closes drawer & restores focus to its exact OSD trigger; OSD visible → 1st `BACK` hides OSD; `Up Next` visible → `BACK` dismisses it; OSD hidden → `BACK` exits playback cleanly.
+- **Drawer focus trap & OpenSubtitles:** With Audio/Subtitles/Sources drawer open, `DPAD_LEFT`/`RIGHT` stays strictly trapped inside the drawer (never toggles `VLC` behind scrim). Clicking `Search OpenSubtitles` populates results and moves focus to the first result (or Search button if 0 results), never dropping focus.
+- **Hidden shortcuts & error/progress states:** Hidden `DPAD_LEFT` near `00:02` clamps cleanly to `00:00`; VOD exit saves resume position to `Continue Watching`; `PlaybackErrorOverlay` (on bad/unreachable stream) allows retrying or switching to VLC without focus trap.
+- **OSD polish:** `"1 track"` / `"1 result"` singular; `VodSeekBar` stays at `0%` when duration is `--:--`; seek toast never overlaps `Buffering…`.
 
 ## What usually lies
-- Opening/closing `PlayerDrawer` or transitioning `isSearchingSubtitles` from `true` → `false` can unmount the focused node and drop D-pad focus completely; verify with `android layout` + `DPAD_DOWN`.
-- Emulator 4K HEVC streams auto-fallback to LibVLC (expected); verify Media3 ↔ VLC toggle cleanly tears down the prior engine.
+- Transitioning `isSearchingSubtitles` from `true` → `false` or closing a drawer unmounts the focused node — always verify with `android layout` + `DPAD_DOWN`.
+- Always check logcat for clean `ExoPlayerImpl: Release` / LibVLC release when zapping live channels or switching engines.
