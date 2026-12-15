@@ -1,22 +1,21 @@
 # Sync & Catalog Health
 
 ## What exists
-- **Startup background auto-refresh:** Non-blocking refresh on cold launch with `ETag` (`If-None-Match`) TMDB snapshot caching (`TmdbSnapshotClient`).
-- **Manual sync:** Per-playlist `Sync Now` and global `Sync All Playlists` in `Settings → Playlists`.
-- **Xtream & M3U ingestion (`XtreamClient` / `CatalogSyncer`):** Handles JSON object maps, `direct_source`, `#EXTGRP`, unquoted attributes, `/live/`/`.m3u8`/`.ts` stream priority, and EPG XMLTV parsing.
-- **Atomic search index & section isolation:** `MOVIE` and `SERIES` catalogs replace independently only on section success; `search_index` swaps atomically inside one Room transaction.
-- **Multi-playlist merging:** Deduplicates matched VOD titles across playlists and attaches multiple selectable stream sources (`Sources (N)`).
+- **Non-blocking startup refresh:** Cold start renders cached catalog data immediately while refreshing playlists, EPG, and cached metadata snapshots in the background.
+- **Manual sync controls:** Per-playlist `Sync Now` and global `Sync All Playlists` in `Settings → Playlists`.
+- **Resilient multi-format ingestion:** Supports Xtream Codes and M3U playlists plus XMLTV EPG feeds, handling varied server formats, clean UTF-8 text decoding, and multi-playlist title deduplication into selectable stream sources.
+- **Fault-isolated updates:** Movies, Series, Live TV, and EPG update independently on section success, and the search index updates atomically so partial network failures never wipe existing library data.
 
 ## Entry points
-- Cold start with an existing playlist (background sync).
+- Cold start with an existing playlist.
 - `Settings → Playlists → Sync Now` / `Sync All Playlists`.
 
 ## D-pad & runtime checks
-- **Non-blocking startup:** Home renders cached feed immediately during background sync with focus on Hero `Play`, zero ANR, and zero focus steal when sync completes.
-- **Partial-sync safety:** If a single section fails (e.g. `SocketTimeoutException` on Series or EPG), existing rows for that section remain intact — Series count never drops to `0`, and `Last sync error` surfaces clearly in `Settings → Playlists`.
-- **Search index freshness:** After sync finishes, searching a known Movie, Series, and Live channel returns hits immediately (both FTS5 and SQL `LIKE` fallback) with 0 Room/SQLite errors in logcat.
-- **EPG cleanliness:** Synced XMLTV descriptions render without stray `Â` (`\u00C2`) mojibake.
+- **Non-blocking startup:** Home renders cached shelves immediately during background refresh with focus intact, zero ANR, and zero focus steal when sync completes.
+- **Partial failure resilience:** If a section fails or times out (or network drops mid-sync), previously synced sections remain populated, search stays functional, and a clear sync error surfaces in `Settings → Playlists`.
+- **Search & catalog consistency:** After a sync completes, Movies, Series, and Live TV counts are populated and searching known titles returns results immediately with 0 database errors in logcat.
+- **Text encoding hygiene:** Synced titles, synopses, and EPG descriptions render clean UTF-8 punctuation with no mojibake or broken entities.
 
 ## What usually lies
-- A sync can appear green while silently wiping `SERIES` or leaving `search_index` empty if one endpoint times out — always verify `Movies`, `Series`, `Live TV`, and `Search` counts after sync.
-- Check logcat for `Room`, `SQLiteException`, and `CatalogSyncer` warnings even when UI doesn't crash.
+- A sync can finish without crashing while silently zeroing out one media type or leaving the search index stale — always spot-check Movies, Series, Live TV, and Search after sync.
+- Check logcat for database, parser, or network errors even when the UI looks populated from cache.

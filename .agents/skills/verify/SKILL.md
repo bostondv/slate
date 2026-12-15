@@ -19,7 +19,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 ```
 
 - Fix every `slateLint` violation (focus layout shift, raw colors, shadows, `GlobalScope`) and unit/Compose invariant test failure before touching a device.
-- For Compose stability/recomposition work (`BOZ-44`), inspect compiler metrics reports; do not rely on emulator FPS.
+- For Compose stability/recomposition work, inspect Compose Compiler metrics reports; never treat emulator frame timing as performance proof.
 
 ## 3. Target & safety rules
 
@@ -44,13 +44,13 @@ Prefer structured inspection over blind clicking:
    ```
 2. **Drive with real TV remote keys (never rely on touch/tap for TV flows):**
    ```bash
-   ANDROID_SERIAL=emulator-5554 adb shell input keyevent KEYCODE_DPAD_DOWN   # UP/DOWN/LEFT/RIGHT/CENTER/BACK
+   ANDROID_SERIAL=emulator-5554 adb shell input keyevent KEYCODE_DPAD_DOWN   # UP/DOWN/LEFT/RIGHT/CENTER/BACK/MEDIA_PLAY_PAUSE
    ```
 3. **Capture pixels when layout tree isn't enough (clipping, scrims, posters, overlays):**
    ```bash
    android screen capture --device emulator-5554 --output /tmp/slate_check.png
    ```
-   Read the PNG directly to verify zero clipping, crisp `#F4F2EC` focus ring, and no overlap.
+   Read the PNG directly to verify zero clipping, crisp `#F4F2EC` focus ring, 0px layout shift on focus, and no overlap.
 4. **Component-level visual iteration:** For `@Preview` components, use the Compose Preview sidecar (`android preview render`) before booting the emulator.
 5. **Logcat sweep (required before passing):**
    ```bash
@@ -59,15 +59,15 @@ Prefer structured inspection over blind clicking:
 
 ## 5. What usually lies (never treat as proof)
 
-- **Emulator frame times:** `swiftshader_indirect` inflates GPU frame times (~5000ms). Emulator proves layout, focus, and logic — NEVER 60fps. Measure real FPS/jank only via Macrobenchmark on physical TV hardware when explicitly approved.
-- **Silent focus loss:** A screen can look fine in a screenshot while `focused=true` is missing or trapped behind a modal scrim. Always confirm focused node bounds via `android layout` AND send a follow-up D-pad key to prove focus moves.
-- **Touch taps hiding D-pad traps:** Never use `input tap` to bypass a `BasicTextField`, modal, or drawer; TV users only have D-pad + Back.
+- **Emulator frame times:** Software GPU (`swiftshader_indirect`) inflates frame times dramatically. Emulator proves layout, focus, and behavior — NEVER 60fps. Measure real FPS/jank only via Macrobenchmark on physical TV hardware when explicitly approved.
+- **Silent focus loss:** A screen can look fine in a screenshot while no element is focused or focus is trapped behind a modal scrim. Always confirm focused node bounds via `android layout` AND send a follow-up D-pad key to prove focus moves.
+- **Touch taps hiding D-pad traps:** Never use `input tap` to bypass a text field, modal, or drawer; TV users only have a remote.
 - **Exit 0 with empty output:** Confirm the target screen actually rendered the expected state, not just that `adb` exited 0.
 
 ## 6. Clean up & keep the map current
 
 - Delete any temporary profiles, favorites, or search entries created during verification.
-- If your PR changed a screen's navigation, entry points, or behavior, update the matching file in `references/features/` in the same commit.
+- Keep `references/features/` evergreen and behavior-level: update the matching file in the same commit whenever intended behavior, tabs, or focus rules change.
 
 ## 7. Required verification summary
 

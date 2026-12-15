@@ -1,22 +1,22 @@
 # Onboarding & Phone Companion
 
 ## What exists
-- **First-run QR setup (`QrSetupOverlay`):** Shown automatically when 0 playlists exist (non-dismissible via `BACK` until a playlist is added); displays QR code + local IP/port URL.
-- **Phone Wi-Fi Companion (`LocalQrSetupServer`):** Embedded HTTP server serving a mobile-optimized (`no-zoom`, SLATE design) web form for adding Xtream Codes or M3U playlists, plus encrypted backup export/restore (`EncryptedBackupCodec`).
-- **Playlist mirror persistence:** Synchronous `SharedPreferences` playlist mirror auto-restores configured playlists across app reinstalls or DB wipes.
+- **First-run QR setup modal:** Opens automatically when no playlists are configured and displays a scannable QR code plus local LAN address. Cannot be dismissed until at least one playlist is added.
+- **Phone Wi-Fi companion web app:** Mobile-optimized (`no-zoom`, SLATE-styled) web interface served over local Wi-Fi for submitting Xtream Codes or M3U playlists and exporting/restoring encrypted backups.
+- **Playlist persistence:** Configured playlists persist reliably across app upgrades, reinstalls, and cold restarts so existing users never drop back into first-run onboarding.
 
 ## Entry points
 - Cold start with 0 configured playlists (onboarding mode).
-- `Settings → Playlists → Add Playlist` (playlist mode).
-- `Settings → Backup → Show Wi-Fi Setup QR Code` (backup mode).
+- `Settings → Playlists → Add Playlist` (add-playlist mode).
+- `Settings → Backup → Show Wi-Fi Setup QR Code` (backup/restore mode).
 
 ## D-pad & runtime checks
-- **Onboarding auto-dismiss:** Submitting a valid playlist to `LocalQrSetupServer` (or `Load Local .env Dev Playlist` in debug) automatically dismisses `QrSetupOverlay`, starts catalog sync, and lands on `Home`.
-- **Dismissal gating:** With 0 playlists, `BACK` does NOT dismiss `QrSetupOverlay`. With ≥1 playlist, `BACK` or `Close` dismisses cleanly and restores focus to `Settings`.
-- **Mode copy & focus:** Backup mode shows `Backup & Restore Over Wi-Fi` copy and focuses `Close` on open; onboarding mode shows `Connect Your Playlist`.
-- **Companion HTTP & backup round-trip:** `GET /` returns SLATE mobile HTML (`viewport` no-zoom); invalid Xtream/M3U submissions return clear validation errors; encrypted backup export → restore preserves profiles, favorites, saved items, and playlists.
-- **Persistence across reinstall:** `adb install -r` + cold launch with existing playlist goes straight to `Home`, never to QR setup.
+- **Onboarding auto-transition:** Submitting a valid playlist over Wi-Fi dismisses the QR overlay automatically, starts catalog sync, and lands on `Home` with focus on content.
+- **Dismissal rules:** With 0 playlists, `BACK` does not dismiss setup. With ≥1 playlist, `BACK` or `Close` dismisses the overlay and restores focus to `Settings`.
+- **Context-appropriate copy & focus:** Onboarding/add-playlist shows playlist setup copy; backup mode shows backup/restore copy and opens with `Close` focused.
+- **Companion web validation & backup:** Companion loads cleanly on mobile viewport without pinch-zoom; malformed credentials or URLs return clear inline validation errors; encrypted backup export → restore preserves playlists, profiles, favorites, and saved items.
+- **Upgrade/reinstall persistence:** Reinstalling over a configured build boots directly to `Home`, not onboarding.
 
 ## What usually lies
-- Opening `QrSetupOverlay` from `Backup` can accidentally show onboarding copy or leave focus behind the scrim unless `isBackupMode` and topmost `trapFocus()` are wired.
-- Never print, log, or screenshot real Xtream credentials or playlist URLs from `.env` or the companion form.
+- Opening the QR modal from Backup can display onboarding copy or leave focus behind the scrim — always test both entry points and verify D-pad stays inside the modal.
+- Never log, print, or capture real playlist URLs or Xtream credentials in screenshots or verification reports.

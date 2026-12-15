@@ -1,21 +1,22 @@
 # Library
 
 ## What exists
-- `LibraryScreen` with `SubNavBar` tabs: `Continue Watching`, `Saved`, `History`, and `Channels` (favorite Live TV channels).
-- Vertical grids for `Saved` (6-col poster grid) and `Channels` (3-col live channel grid), plus profile-scoped `Continue Watching` and `History` views.
+- Top sub-nav tabs: `Continue Watching`, `Saved`, `History`, and `Channels` (favorite Live TV channels), all scoped strictly to the active profile.
+- Multi-column vertical grids for `Saved` posters and favorite `Channels`, plus chronological `Continue Watching` and `History` views.
 
 ## Entry points
 - Sidebar → `Library`.
 
 ## D-pad & runtime checks
-- **Profile scoping:** Each tab reflects only the active profile's watch progress, saved items, watch history, and favorite channels (switching Adult ↔ Kids isolates Library completely).
+- **Profile isolation:** Switching between Adult and Kids profiles isolates `Continue Watching`, `Saved`, `History`, and `Channels` completely.
+- **Direct `Continue Watching` resume:** Clicking a `Continue Watching` item resumes playback immediately at the saved timestamp; exiting playback updates progress and returns focus cleanly.
 - **Round-trip persistence:**
-  - Play a VOD title past threshold → exits → appears in `Continue Watching` and `History`.
-  - Toggle `Save` on a Detail screen → appears in `Saved`; unsave → disappears cleanly without focus loss.
-  - Toggle `Add to Favorites` on a Live TV channel → appears in `Channels` grid and launches playback on click.
-- **SubNav `DPAD_UP` & rail entry:** From row 0 of `Saved`, `History`, or `Channels`, `DPAD_UP` focuses the active tab; `DPAD_LEFT` from col 0 enters the left sidebar rail.
-- **Empty states:** Each tab renders a clean empty state when the profile has 0 items, with `DPAD_UP` back to `SubNavBar` and `DPAD_LEFT` to the rail still working.
+  - Watching a VOD title past the resume threshold adds it to `Continue Watching` and `History`.
+  - Saving a title on Detail adds it to `Saved`; unsaving removes it cleanly without losing focus.
+  - Favoriting a Live TV channel adds it to `Channels`, and clicking it launches live playback.
+  - All library state survives a cold app restart.
+- **Navigation & empty states:** `DPAD_UP` from row 0 of any non-first tab lands on the active tab; `DPAD_LEFT` from column 0 opens the sidebar rail; empty tabs remain navigable back to sub-nav and rail.
 
 ## What usually lies
-- Empty Library tabs can drop focus if there is no focusable child and `SubNavBar` isn't reachable via `DPAD_UP`/`DPAD_LEFT`.
-- Verify changes survive a cold restart (backed by Room `UserActivityStore`, not memory-only state).
+- Empty Library tabs can leave zero focusable elements if focus doesn't fall back cleanly to the sub-nav bar or rail.
+- Removing the currently focused item (unsaving or unfavoriting) can drop focus unless focus transfers to a neighboring card or tab.

@@ -1,22 +1,26 @@
 # Profiles, Kids Mode & PIN
 
 ## What exists
-- Full-screen Netflix-style `ProfilesScreen` (`Who's watching?`) with adult initials, 6 Kids vector avatars, `+ Add Profile`, `Manage Profiles`, and `Close`.
-- `Create Profile` modal: `Profile Name`, preset chips, `Kids` toggle + avatar picker, optional 4-digit PIN, `Create Profile` / `Cancel`.
-- `Manage Profiles`: delete non-primary profiles and `Set PIN` / `Change PIN` / `Remove PIN` on Adult profiles.
-- `PinDialog`: 4-digit keypad modal protecting Adult profile switches and Settings from Kids mode.
+- Full-screen profile picker (`Who's watching?`) displaying adult initials, Kids illustrated avatars, `+ Add Profile`, `Manage Profiles`, and `Close`.
+- **Create Profile modal:** `Profile Name` input, preset name chips, `Kids` toggle + avatar picker, optional 4-digit PIN setup, and `Create Profile` / `Cancel` actions.
+- **Manage Profiles:** Delete non-primary profiles and `Set PIN` / `Change PIN` / `Remove PIN` for Adult profiles.
+- **Parental PIN modal:** 4-digit keypad protecting PIN-locked profiles, exiting Kids mode to an Adult profile, and opening `Settings` from Kids mode.
 
 ## Entry points
 - Sidebar bottom `Profile` button.
-- Sidebar `Settings` while in Kids mode (triggers `Parental PIN Required`).
+- `Settings → Backup → Open Profiles & Kids Mode`.
+- Sidebar `Settings` while in Kids mode (when a guardian PIN is configured).
 
 ## D-pad & runtime checks
-- **`Create Profile` D-pad escape:** Type a name into `Profile Name`, dismiss IME (`BACK` if open), press `DPAD_DOWN` / `ENTER` → focus exits `BasicTextField` cleanly to preset chips (never trapped).
-- **1080p Kids layout:** Toggle `Kids` on → avatar preview, character picker, and `Create Profile` / `Cancel` footer all fit 1080p with zero clipping.
-- **PIN focus continuity & trap:** Setting 4th PIN digit in `Create Profile` returns focus to `Create Profile` (not dead remote). Switching from Kids → Adult via `Who's watching?` opens `Parental PIN Required` with focus strictly trapped on digit `1` (never leaks behind scrim).
-- **Manage Profiles:** Adult profile exposes `Set PIN` / `Change PIN` / `Remove PIN`; `DPAD_UP` from `Done` moves cleanly up to profile actions; created/deleted toast never overlaps the bottom action bar.
-- **Kids content security:** In Kids mode, adult queries (`"Deadpool"`, `"Horror"`) return `0 results`, `Browse All` hides adult categories, and `Live TV` shows Kids empty copy.
+- **Text input D-pad escape:** In `Create Profile`, after typing a name (and dismissing IME if open), `DPAD_DOWN` and `ENTER` exit `Profile Name` cleanly to the next control — never trapping TV remotes without a `TAB` key.
+- **1080p fit:** Toggling `Kids` on keeps the avatar preview, character picker, and `Create Profile` / `Cancel` footer fully visible and unclipped on 1080p.
+- **PIN entry, retry, cancel & trapping:**
+  - Completing a 4-digit PIN in `Create Profile` restores focus to `Create Profile` (never dead remote).
+  - Triggering `Parental PIN Required` from `Who's watching?` (Kids → Adult) AND from `Settings` strictly traps focus on the keypad (never leaking behind the scrim).
+  - Entering a wrong PIN displays a clear inline error and resets entry while keeping keypad focus active; pressing `BACK` cancels cleanly without unlocking.
+- **Manage Profiles & banners:** Adult profiles expose PIN management; `DPAD_UP` from footer actions moves cleanly to the profile controls above; profile status toasts never overlap the bottom action bar.
+- **Kids content security:** Kids profiles enforce age-appropriate filtering across Search, Movies, Series, and Streaming, and hide Live TV with Kids-mode copy.
 
 ## What usually lies
-- Two stacked modals (`ProfilesScreen` + `PinDialog`) fight over `Modifier.trapFocus()` unless only the topmost modal traps focus; always test PIN entry from `Who's watching?`, not just from `Settings`.
-- Clean up any temporary test profiles before finishing.
+- Stacked modals (`PinDialog` over `ProfilesScreen`) are a frequent source of background focus leaks — always test PIN entry when switching from Kids → Adult inside `Who's watching?`, not only from `Settings`.
+- Clean up any temporary test profiles before finishing verification.
