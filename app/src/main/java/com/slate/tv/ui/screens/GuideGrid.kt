@@ -111,6 +111,8 @@ fun GuideGrid(
     var channels by remember { mutableStateOf<List<GuideChannelModel>?>(null) }
     val programmes = remember { mutableStateMapOf<String, List<GuideProgrammeModel>>() }
     var focused by remember { mutableStateOf<Pair<GuideChannelModel, GuideProgrammeModel>?>(null) }
+    // Row that last held focus, so returning from the player lands there rather than on the first visible row
+    var lastFocusedIndex by remember { mutableStateOf<Int?>(null) }
 
     val nowMs = remember(refreshNonce) { System.currentTimeMillis() }
     val windowStartMs = remember(nowMs) { nowMs - nowMs % SLOT_MS }
@@ -127,6 +129,7 @@ fun GuideGrid(
         channels = repository.getGuideChannels()
         programmes.clear()
         focused = null
+        lastFocusedIndex = null
     }
 
     // Entering the grid (e.g. Down from the tabs or returning from player) lands on the
@@ -187,7 +190,9 @@ fun GuideGrid(
                     val rowRequester = remember(channel.channelKey) { FocusRequester() }
                     rowRequesters[index] = rowRequester
                     GuideRow(
-                        nowCellRequester = nowCellRequester.takeIf { index == listState.firstVisibleItemIndex },
+                        nowCellRequester = nowCellRequester.takeIf {
+                            index == (lastFocusedIndex ?: listState.firstVisibleItemIndex)
+                        },
                         rowTargetRequester = rowRequester,
                         cursorTimeMs = cursorTimeMs,
                         channel = channel,
@@ -216,6 +221,7 @@ fun GuideGrid(
                         },
                         onFocus = { prog, isHorizontalMove, startPx, endPx ->
                             focused = channel to prog
+                            lastFocusedIndex = index
                             if (isHorizontalMove) {
                                 cursorTimeMs = maxOf(prog.startMs, windowStartMs)
                                 val vp = viewportWidthPx

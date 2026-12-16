@@ -367,7 +367,8 @@ class SlateRepository(
                     totalVodCount = result.totalVodCount,
                     liveCount = result.totalLiveCount,
                     lastSyncMs = finishedMs,
-                    error = null,
+                    error = result.partialErrors.takeIf { it.isNotEmpty() }
+                        ?.let { "Partial sync, kept previous data for: ${it.joinToString("; ")}" },
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -668,6 +669,11 @@ class SlateRepository(
                 .toHashSet()
             allCategories.filter { it.categoryId in allowedCategoryIds }
         }
+
+    override suspend fun getVodCount(mediaType: MediaType): Int = withContext(Dispatchers.IO) {
+        if (!isKidsProfileActive()) return@withContext vodDao.countActiveByMediaType(mediaType.name)
+        vodDao.getAllActiveItemsByMediaType(mediaType.name).count { KidsFilter.isSafeForKids(it) }
+    }
 
     override suspend fun getLiveCategories(): List<LiveCategoryEntity> =
         withContext(Dispatchers.IO) {
@@ -1218,6 +1224,7 @@ class SlateRepository(
             .putString(KEY_PREFERRED_AUDIO_LANG, settings.preferredAudioLanguage)
             .putString(KEY_PREFERRED_SUBTITLE_LANG, settings.preferredSubtitleLanguage)
             .putBoolean(KEY_LOUDNESS_NORMALIZATION, settings.enableLoudnessNormalization)
+            .putBoolean(KEY_PREFER_VLC_ENGINE, settings.preferVlcEngine)
             .apply()
     }
 
@@ -1775,6 +1782,7 @@ class SlateRepository(
             preferredAudioLanguage = prefs.getString(KEY_PREFERRED_AUDIO_LANG, "en") ?: "en",
             preferredSubtitleLanguage = prefs.getString(KEY_PREFERRED_SUBTITLE_LANG, "") ?: "",
             enableLoudnessNormalization = prefs.getBoolean(KEY_LOUDNESS_NORMALIZATION, false),
+            preferVlcEngine = prefs.getBoolean(KEY_PREFER_VLC_ENGINE, false),
         )
     }
 
@@ -1808,6 +1816,7 @@ class SlateRepository(
         private const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_language"
         private const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_language"
         private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
+        private const val KEY_PREFER_VLC_ENGINE = "prefer_vlc_engine"
         private const val KEY_PLAYLISTS_MIRROR = "playlists_mirror_json"
         private const val KEY_SEARCH_HISTORY_PREFIX = "search_history_"
         internal const val MAX_SEARCH_HISTORY = 12

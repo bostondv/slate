@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -139,7 +140,11 @@ fun LiveTvScreen(
     }
 
     LaunchedEffect(selectedSubTab, selectedCategoryId, syncProgress.lastSyncMs, refreshNonce) {
-        if (selectedSubTab == LiveSubTab.GUIDE) return@LaunchedEffect
+        if (selectedSubTab == LiveSubTab.GUIDE) {
+            // Guide zapping steps through every channel, not whichever category was browsed last
+            onChannelsUpdated(repository.getLiveChannels(subTab = LiveSubTab.ALL, categoryId = null))
+            return@LaunchedEffect
+        }
         isLoading = channels.isEmpty()
         val loaded = repository.getLiveChannels(
             subTab = selectedSubTab,
@@ -246,8 +251,10 @@ fun LiveTvScreen(
                         .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s18),
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
-                    // Left: 1D scrollable hairline channel list
+                    // Left: 1D scrollable hairline channel list (fresh scroll position per category)
+                    val channelListState = remember(selectedSubTab, selectedCategoryId) { LazyListState() }
                     LazyColumn(
+                        state = channelListState,
                         modifier = Modifier
                             .weight(0.56f)
                             .fillMaxHeight()
@@ -547,7 +554,8 @@ private fun LiveChannelDetailPanel(
                 }
             }
 
-            val hasProgrammeTitle = channel.nowTitle.isNotBlank()
+            // nowTitle falls back to the channel name when there is no EPG, so gate on hasGuide
+            val hasProgrammeTitle = channel.hasGuide && channel.nowTitle.isNotBlank()
             if (hasProgrammeTitle) {
                 Text(
                     text = channel.channelName,
@@ -568,7 +576,8 @@ private fun LiveChannelDetailPanel(
                 it.isNotBlank() && !it.equals("LIVE", ignoreCase = true)
             }
             val metaParts = listOfNotNull(
-                categoryDisplay ?: if (!hasProgrammeTitle) "No guide info" else null,
+                categoryDisplay,
+                if (!hasProgrammeTitle) "No guide info" else null,
                 channel.remainingLabel.ifBlank { null },
                 channel.qualityLabel.ifBlank { null },
             ).joinToString(" · ")

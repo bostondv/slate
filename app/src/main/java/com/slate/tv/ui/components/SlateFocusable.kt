@@ -64,6 +64,9 @@ class FocusMemory {
 
 val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
 
+/** The shell's rail target, so left-edge content (e.g. the Hero Play button) can route D-pad Left to it. */
+val LocalRailFocusRequester = staticCompositionLocalOf<FocusRequester?> { null }
+
 /** Place immediately before the focusable/clickable modifier it should track. */
 @Composable
 fun Modifier.rememberAsLastFocused(): Modifier {

@@ -30,6 +30,7 @@ import com.slate.tv.player.PlayerScreen
 import com.slate.tv.player.SlatePlayerManager
 import com.slate.tv.ui.components.FocusMemory
 import com.slate.tv.ui.components.LocalFocusMemory
+import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.QrSetupOverlay
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SlateSidebarOverlay
@@ -93,6 +94,9 @@ fun SlateRootApp(
     var contentFocused by remember { mutableStateOf(false) }
     var railFocused by remember { mutableStateOf(false) }
     var qrSetupFromBackup by remember { mutableStateOf(false) }
+    var restoreRelatedKey by remember { mutableStateOf<String?>(null) }
+    // True while an overlay (Detail, QR setup, Profiles) covered the shell, so we know to put focus back
+    var shellOverlayWasOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.showQrSetup) {
         if (!uiState.showQrSetup) {
@@ -118,11 +122,22 @@ fun SlateRootApp(
             uiState.showProfiles ||
             uiState.pinPrompt != null
         ) {
+            if (uiState.showQrSetup || uiState.showProfiles) shellOverlayWasOpen = true
             return@LaunchedEffect
         }
         if (activeDetailKey != null) {
+            shellOverlayWasOpen = true
             detailFocus.restore()
             return@LaunchedEffect
+        }
+        if (shellOverlayWasOpen) {
+            // Compose's unmount recovery parks focus on the first focusable (a tab) before this runs,
+            // so contentFocused is already true. Force the remembered control back anyway.
+            shellOverlayWasOpen = false
+            repeat(10) {
+                delay(FOCUS_RETRY_MS)
+                if (shellFocus.restore()) return@LaunchedEffect
+            }
         }
         // Let HomeScreen's key-based lastPlayedKey FocusRequester win first on playback exit
         if (uiState.activeDestination == NavDestination.HOME && uiState.lastPlayedKey != null) {
@@ -141,19 +156,36 @@ fun SlateRootApp(
     BackHandler(enabled = uiState.showQrSetup && activePlaylist != null) {
         viewModel.closeQrSetup()
     }
-    BackHandler(
-        enabled = !uiState.showQrSetup &&
-            !uiState.showProfiles &&
-            uiState.pinPrompt == null &&
-            uiState.detailStack.isNotEmpty(),
-    ) {
+    val popDetail: () -> Unit = {
+        // Remember which "More Like This" card launched the title we are leaving
+        restoreRelatedKey = if (uiState.detailStack.size > 1) uiState.detailStack.last() else null
         viewModel.popDetail()
     }
     BackHandler(
         enabled = !uiState.showQrSetup &&
             !uiState.showProfiles &&
             uiState.pinPrompt == null &&
+            uiState.detailStack.isNotEmpty(),
+    ) {
+        popDetail()
+    }
+    // Back from content opens the rail on the current destination first
+    BackHandler(
+        enabled = !uiState.showQrSetup &&
+            !uiState.showProfiles &&
+            uiState.pinPrompt == null &&
             uiState.detailStack.isEmpty() &&
+            !railFocused,
+    ) {
+        runCatching { railFocusRequester.requestFocus() }
+    }
+    // Back from the rail: non-Home goes Home; on Home the default handler exits the app
+    BackHandler(
+        enabled = !uiState.showQrSetup &&
+            !uiState.showProfiles &&
+            uiState.pinPrompt == null &&
+            uiState.detailStack.isEmpty() &&
+            railFocused &&
             uiState.activeDestination != NavDestination.HOME,
     ) {
         shellFocus.clear()
@@ -176,7 +208,10 @@ fun SlateRootApp(
             SlateLoadingState(message = "Starting SLATE…")
         } else {
             // Main content anchored cleanly after the 72dp collapsed rail
-            CompositionLocalProvider(LocalFocusMemory provides shellFocus) { Box(
+            CompositionLocalProvider(
+                LocalFocusMemory provides shellFocus,
+                LocalRailFocusRequester provides railFocusRequester,
+            ) { Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = SlateSize.railCollapsed)
@@ -256,6 +291,7 @@ fun SlateRootApp(
                         syncProgress = syncProgress,
                         refreshNonce = uiState.refreshNonce,
                         onOpenDetail = viewModel::openDetail,
+                        onPlayVod = onPlayVod,
                         onPlayLive = viewModel::playLive,
                     )
 
@@ -307,11 +343,15 @@ fun SlateRootApp(
                         itemKey = activeDetailKey,
                         repository = repository,
                         refreshNonce = uiState.refreshNonce,
-                        onBack = viewModel::popDetail,
+                        onBack = popDetail,
+                        restoreRelatedKey = restoreRelatedKey,
                         onPlayItem = { key, sourceIndex, episode ->
                             viewModel.playVod(key, sourceIndex, episode)
                         },
-                        onOpenRelated = viewModel::openDetail,
+                        onOpenRelated = { key ->
+                            restoreRelatedKey = null
+                            viewModel.openDetail(key)
+                        },
                         modifier = if (
                             activePlayback == null &&
                             !uiState.showProfiles &&

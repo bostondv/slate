@@ -226,6 +226,8 @@ data class PlaybackSettings(
     val preferredAudioLanguage: String = "en",
     val preferredSubtitleLanguage: String = "", // "" = Off by default
     val enableLoudnessNormalization: Boolean = false,
+    /** Default to the LibVLC engine instead of Media3 for every stream. */
+    val preferVlcEngine: Boolean = false,
 )
 
 data class ProfileModel(

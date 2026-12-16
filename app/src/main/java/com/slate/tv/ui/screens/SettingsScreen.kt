@@ -69,10 +69,10 @@ private val AudioLanguageOptions = listOf(
     "es" to "ES",
     "fr" to "FR",
     "de" to "DE",
-    "" to "Original",
+    "" to "ORIGINAL",
 )
 private val SubtitleLanguageOptions = listOf(
-    "" to "Off",
+    "" to "OFF",
     "en" to "EN",
     "es" to "ES",
     "fr" to "FR",
@@ -354,6 +354,43 @@ fun SettingsScreen(
                                         },
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    item(key = "default_player") {
+                        SettingsSectionCard(title = "Default Player") {
+                            Text(
+                                text = "Media3 is the default. Choose LibVLC to open every stream with it; you can still switch engines from the player.",
+                                style = SlateTheme.typography.bodySynopsis,
+                                color = colors.inkSecondary,
+                            )
+                            Row(
+                                modifier = Modifier.focusGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                            ) {
+                                SlateFilterChip(
+                                    label = "Media3",
+                                    selected = !playbackSettings.preferVlcEngine,
+                                    onClick = {
+                                        scope.launch {
+                                            repository.updatePlaybackSettings(
+                                                playbackSettings.copy(preferVlcEngine = false),
+                                            )
+                                        }
+                                    },
+                                )
+                                SlateFilterChip(
+                                    label = "LibVLC",
+                                    selected = playbackSettings.preferVlcEngine,
+                                    onClick = {
+                                        scope.launch {
+                                            repository.updatePlaybackSettings(
+                                                playbackSettings.copy(preferVlcEngine = true),
+                                            )
+                                        }
+                                    },
+                                )
                             }
                         }
                     }

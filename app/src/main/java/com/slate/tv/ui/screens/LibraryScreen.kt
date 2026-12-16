@@ -64,6 +64,7 @@ fun LibraryScreen(
     syncProgress: SyncProgress,
     refreshNonce: Int,
     onOpenDetail: (String) -> Unit,
+    onPlayVod: (String) -> Unit,
     onPlayLive: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -80,6 +81,7 @@ fun LibraryScreen(
     val gridState = remember(selectedSubTab) { LazyGridState() }
     val carouselStates = rememberCarouselScrollStates(pageKey = selectedSubTab)
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onContinueClick = remember(onPlayVod) { { card: MediaCardModel -> onPlayVod(card.itemKey) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
     val noOpFocus = remember { { _: Boolean -> } }
 
@@ -239,6 +241,7 @@ fun LibraryScreen(
                             row = row,
                             onVodClick = onVodClick,
                             onLiveClick = onLiveClick,
+                            onContinueClick = onContinueClick,
                             rowListState = carouselStates.stateFor(row.id),
                         )
                     }

@@ -149,11 +149,17 @@ fun ProfilesScreen(
         }
     }
 
-    LaunchedEffect(showCreateForm, profiles.size, isTopMostModal) {
+    // When a focused control unmounts (Create panel, Remove PIN, Delete) Compose parks focus on the shell
+    // behind this modal, and the remembered requester may be dead. Pull focus back, falling through
+    // last control -> first tile until something attaches.
+    LaunchedEffect(showCreateForm, profiles, isManaging, isTopMostModal) {
         if (!showCreateForm && isTopMostModal && managePinTarget == null) {
-            delay(40)
-            if (!rootHasFocus) {
-                runCatching { (lastProfileStageRequester ?: firstProfileRequester).requestFocus() }
+            repeat(8) {
+                delay(40)
+                if (rootHasFocus) return@LaunchedEffect
+                val restored = lastProfileStageRequester?.let { runCatching { it.requestFocus() }.isSuccess } == true ||
+                    runCatching { firstProfileRequester.requestFocus() }.isSuccess
+                if (restored) return@LaunchedEffect
             }
         }
     }
@@ -296,7 +302,7 @@ fun ProfilesScreen(
                             showActiveBadge = isCurrent && profiles.size > 1,
                             showPinActions = isManaging && canManagePin,
                             showDeleteAction = isManaging && canDelete,
-                            onSelect = { onSelectProfile(profile) },
+                            onSelect = { if (!isManaging) onSelectProfile(profile) },
                             onSetOrChangePin = { managePinTarget = profile },
                             onRemovePin = { onUpdateProfilePin(profile, null) },
                             onDelete = { onDeleteProfile(profile) },
@@ -312,8 +318,13 @@ fun ProfilesScreen(
             }
 
             // Clean centered footer controls; DPAD_UP returns directly to the profile stage above
-            val footerUpModifier = Modifier.focusProperties {
-                up = lastProfileStageRequester ?: firstProfileRequester
+            // While managing, let geometry pick the Set PIN / Delete controls directly above
+            val footerUpModifier = if (isManaging) {
+                Modifier
+            } else {
+                Modifier.focusProperties {
+                    up = lastProfileStageRequester ?: firstProfileRequester
+                }
             }
             Row(
                 modifier = Modifier
@@ -719,7 +730,7 @@ private fun CreateProfilePanel(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 860.dp)
-            .heightIn(max = 492.dp)
+            .heightIn(max = 600.dp)
             .clip(SlateShapes.lg)
             .background(colors.rail)
             .border(1.dp, colors.hairlineRail, SlateShapes.lg)

@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -154,8 +155,14 @@ fun HeroStage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                 ) {
+                    val railRequester = LocalRailFocusRequester.current
                     SlateActionButton(
                         onClick = onPlayClick,
+                        modifier = if (railRequester != null) {
+                            Modifier.focusProperties { left = railRequester }
+                        } else {
+                            Modifier
+                        },
                         primary = true,
                         contentPadding = PaddingValues(horizontal = SlateSpace.s18, vertical = 9.dp),
                     ) { ink ->
@@ -236,17 +243,15 @@ fun HeroStage(
     }
 }
 
-internal fun stripTrailingEllipsis(text: String): String {
-    var s = text.trimEnd()
-    while (s.endsWith("...") || s.endsWith("…")) {
-        s = when {
-            s.endsWith("...") -> s.dropLast(3).trimEnd()
-            s.endsWith("…") -> s.dropLast(1).trimEnd()
-            else -> s
-        }
-    }
-    return s
-}
+private val TrailingEllipsisRegex = Regex("""(?:\s*(?:\.{2,}|…))+$""")
+private val RepeatedEllipsisRegex = Regex("""…(?:\s*…)+""")
+
+/** Drops provider-truncated tails ("...", "....", "… …") so Compose's own overflow ellipsis never doubles them. */
+internal fun stripTrailingEllipsis(text: String): String =
+    text.trim()
+        .replace(RepeatedEllipsisRegex, "…")
+        .replace(TrailingEllipsisRegex, "")
+        .trimEnd()
 
 @Composable
 private fun HeroMetadataLine(hero: HeroStageModel) {

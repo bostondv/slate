@@ -91,10 +91,14 @@ fun DetailScreen(
     onPlayItem: (itemKey: String, sourceIndex: Int, episode: EpisodeModel?) -> Unit,
     onOpenRelated: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** When unwinding from a "More Like This" title, the related card (by item key) that launched it. */
+    restoreRelatedKey: String? = null,
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
     val playFocusRequester = remember { FocusRequester() }
+    val relatedRestoreRequester = remember { FocusRequester() }
+    val relatedRowState = rememberLazyListState()
 
     var isLoading by remember(itemKey) { mutableStateOf(true) }
     var detail by remember(itemKey) { mutableStateOf<TitleDetailModel?>(null) }
@@ -125,6 +129,17 @@ fun DetailScreen(
     LaunchedEffect(detail?.card?.itemKey) {
         if (detail != null) {
             withFrameNanos { }
+            val relatedList = detail?.relatedPlayable.orEmpty()
+            val restoreIdx = relatedList.indexOfFirst { it.itemKey == restoreRelatedKey }
+            if (restoreRelatedKey != null && restoreIdx >= 0) {
+                // Unwinding More Like This: land on the card that launched the child title.
+                listState.scrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+                relatedRowState.scrollToItem(restoreIdx)
+                repeat(6) {
+                    withFrameNanos { }
+                    if (runCatching { relatedRestoreRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+                }
+            }
             runCatching { playFocusRequester.requestFocus() }
             withFrameNanos { }
             listState.scrollToItem(0) // focusing Play must not scroll the title off the top
@@ -311,6 +326,7 @@ fun DetailScreen(
                                 )
 
                                 LazyRow(
+                                    state = relatedRowState,
                                     contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s6),
                                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
                                 ) {
@@ -323,6 +339,11 @@ fun DetailScreen(
                                             card = related,
                                             onClick = { onOpenRelated(related.itemKey) },
                                             onFocusChanged = {},
+                                            modifier = if (related.itemKey == restoreRelatedKey) {
+                                                Modifier.focusRequester(relatedRestoreRequester)
+                                            } else {
+                                                Modifier
+                                            },
                                         )
                                     }
                                 }

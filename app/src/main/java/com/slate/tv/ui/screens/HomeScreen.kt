@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +76,7 @@ fun HomeScreen(
         cardFocusRequesters.getOrPut(rowId to key) { FocusRequester() }
 
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onContinueClick = remember(onPlayVod) { { card: MediaCardModel -> onPlayVod(card.itemKey) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
     val onVodFocus = remember(pendingHeroFlow) {
         { card: MediaCardModel ->
@@ -237,7 +238,28 @@ fun HomeScreen(
                         }
                     }
 
-                    items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                    itemsIndexed(rows, key = { _, it -> it.id }, contentType = { _, it -> it.cardStyle }) { rowIndex, row ->
+                        // Focusing the first shelf (e.g. on return from Detail) must keep the Hero fully in view
+                        val rowVodFocus = remember(rowIndex, onVodFocus) {
+                            { card: MediaCardModel ->
+                                if (rowIndex == 0 &&
+                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    scope.launch { columnListState.scrollToItem(0) }
+                                }
+                                onVodFocus(card)
+                            }
+                        }
+                        val rowLiveFocus = remember(rowIndex, onLiveFocus) {
+                            { live: LiveCardModel ->
+                                if (rowIndex == 0 &&
+                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    scope.launch { columnListState.scrollToItem(0) }
+                                }
+                                onLiveFocus(live)
+                            }
+                        }
                         val rowFocusRequesterLookup = remember(row.id) {
                             { key: String -> requesterFor(row.id, key) }
                         }
@@ -245,10 +267,11 @@ fun HomeScreen(
                             row = row,
                             onVodClick = onVodClick,
                             onLiveClick = onLiveClick,
-                            onVodFocus = onVodFocus,
-                            onLiveFocus = onLiveFocus,
+                            onVodFocus = rowVodFocus,
+                            onLiveFocus = rowLiveFocus,
                             showMediaTypeTag = true,
                             rowListState = carouselStates.stateFor(row.id),
+                            onContinueClick = onContinueClick,
                             cardFocusRequesterForKey = rowFocusRequesterLookup,
                         )
                     }

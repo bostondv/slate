@@ -127,6 +127,7 @@ fun CatalogSectionScreen(
     var selectedProviderBit by remember(mediaType) { mutableStateOf<Long?>(ProviderBits.MAJOR_PROVIDERS.first().bit) }
     var categories by remember(mediaType) { mutableStateOf<List<VodCategoryEntity>>(emptyList()) }
     var selectedCategoryId by remember(mediaType) { mutableStateOf<String?>(null) }
+    var userPickedCategory by remember(mediaType) { mutableStateOf(false) }
 
     var isLoading by remember { mutableStateOf(true) }
     var sectionTotalCount by remember(mediaType) { mutableIntStateOf(0) }
@@ -175,12 +176,8 @@ fun CatalogSectionScreen(
         } else if (selectedCategoryId == null || categories.none { it.categoryId == selectedCategoryId }) {
             selectedCategoryId = categories.first().categoryId
         }
-        val (_, allRows) = repository.buildCatalogSectionFeed(
-            mediaType = mediaType,
-            subTab = CatalogSubTab.GENRES,
-            genreId = null,
-        )
-        sectionTotalCount = allRows.firstOrNull()?.vodItems?.size ?: 0
+        // Whole library (matched or not), not just the TMDB-matched Genres subset
+        sectionTotalCount = repository.getVodCount(mediaType)
     }
 
     LaunchedEffect(
@@ -204,6 +201,15 @@ fun CatalogSectionScreen(
         activeHero = hero
         pendingHeroFlow.value = null
         isLoading = false
+    }
+
+    // The auto-selected first Browse All folder can hold nothing for this profile (e.g. Kids);
+    // step forward to the first folder with titles until the user picks one themselves.
+    LaunchedEffect(isLoading, rows, selectedSubTab, selectedCategoryId, categories) {
+        if (selectedSubTab != CatalogSubTab.FOLDERS || isLoading || userPickedCategory) return@LaunchedEffect
+        if (rows.isNotEmpty()) return@LaunchedEffect
+        val idx = categories.indexOfFirst { it.categoryId == selectedCategoryId }
+        if (idx >= 0 && idx < categories.lastIndex) selectedCategoryId = categories[idx + 1].categoryId
     }
 
     LaunchedEffect(pendingHeroFlow, columnListState) {
@@ -303,7 +309,10 @@ fun CatalogSectionScreen(
                             SlateFilterChip(
                                 label = cat.name,
                                 selected = selectedCategoryId == cat.categoryId,
-                                onClick = { selectedCategoryId = cat.categoryId },
+                                onClick = {
+                                    userPickedCategory = true
+                                    selectedCategoryId = cat.categoryId
+                                },
                             )
                         }
                     }

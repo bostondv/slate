@@ -63,4 +63,12 @@ class MigrationTest {
             db.close()
         }
     }
+
+    @Test
+    fun v2ToV3AddsVodPlaylistIndex() = runTest {
+        helper.createDatabase(dbName, 2).apply {
+            close()
+        }
+        helper.runMigrationsAndValidate(dbName, 3, true)
+    }
 }

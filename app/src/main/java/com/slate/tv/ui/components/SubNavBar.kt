@@ -121,7 +121,8 @@ fun <T> SubNavBar(
                         }
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
-                    contentPadding = PaddingValues(end = SlateSpace.s24),
+                    // Vertical inset keeps the 2dp focus ring off the viewport's top edge
+                    contentPadding = PaddingValues(top = SlateSpace.s6, end = SlateSpace.s24, bottom = SlateSpace.s6),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     itemsIndexed(tabs, key = { _, item -> item.label }) { _, tab ->

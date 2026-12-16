@@ -401,8 +401,7 @@ fun PlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(SlatePlayerColors.Canvas)
-            .focusRequester(canvasFocusRequester)
-            .focusable(enabled = canvasFocusable)
+            // onPreviewKeyEvent must wrap the focus target so it still sees keys when the canvas itself is focused.
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val native = keyEvent.nativeKeyEvent
@@ -544,7 +543,9 @@ fun PlayerScreen(
                         }
                     }
                 }
-            },
+            }
+            .focusRequester(canvasFocusRequester)
+            .focusable(enabled = canvasFocusable),
     ) {
         // Video Surface: Media3 PlayerView by default, or LibVLC VLCVideoLayout when fallback is active
         if (uiState.usingVlcFallback) {

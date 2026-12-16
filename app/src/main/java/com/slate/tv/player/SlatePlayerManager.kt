@@ -642,7 +642,7 @@ class SlatePlayerManager(
                     )
                 }
                 showTransientStatus("Switched to Media3 engine")
-                prepareSource(source, resumePos)
+                prepareSource(source, resumePos, honorPreferredEngine = false)
             } else {
                 startVlcForSource(source, resumePos, "Switched to VLC engine")
             }
@@ -1000,7 +1000,15 @@ class SlatePlayerManager(
         _playerFlow.value = null
     }
 
-    private fun prepareSource(source: SourceOption, startPositionMs: Long) {
+    private fun prepareSource(
+        source: SourceOption,
+        startPositionMs: Long,
+        honorPreferredEngine: Boolean = true,
+    ) {
+        if (honorPreferredEngine && settings.preferVlcEngine && !vlcFallbackAttemptedForCurrentSource) {
+            startVlcForSource(source, startPositionMs, "Playing with VLC engine")
+            return
+        }
         val player = ensurePlayer()
         val mediaItem = MediaItem.Builder()
             .setUri(source.streamUrl)

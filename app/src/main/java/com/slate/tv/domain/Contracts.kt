@@ -45,6 +45,8 @@ interface SlateRepositoryContract {
     suspend fun buildProviderFeed(provider: StreamingProvider): Pair<HeroStageModel?, List<ShelfRowModel>>
     suspend fun buildLibraryFeed(subTab: LibrarySubTab): List<ShelfRowModel>
     suspend fun getVodCategories(mediaType: MediaType): List<VodCategoryEntity>
+    /** Total playable titles of [mediaType] in active playlists (matched or not), Kids-filtered when a Kids profile is active. */
+    suspend fun getVodCount(mediaType: MediaType): Int = 0
     suspend fun getLiveCategories(): List<LiveCategoryEntity>
     suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String? = null): List<LiveCardModel>
 

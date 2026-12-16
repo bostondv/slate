@@ -162,6 +162,8 @@ internal class CatalogSyncer(
         val totalVodCount: Int,
         val matchedVodCount: Int,
         val totalLiveCount: Int,
+        /** Sections that failed while others succeeded, e.g. "Primary IPTV: Movies". Empty on a clean sync. */
+        val partialErrors: List<String> = emptyList(),
     )
 
     internal suspend fun syncAllActivePlaylists(
@@ -188,6 +190,11 @@ internal class CatalogSyncer(
         var totalLiveCount = 0
         var anyMoviesSucceeded = false
         var anySeriesSucceeded = false
+        // A failed section keeps its stored rows: replacing the whole type from the other playlists
+        // would silently wipe the failed playlist's titles.
+        var anyMovieSectionFailed = false
+        var anySeriesSectionFailed = false
+        val partialErrors = ArrayList<String>()
         var lastError: Exception? = null
         var succeededCount = 0
 
@@ -230,6 +237,7 @@ internal class CatalogSyncer(
                     }.onFailure { if (it is CancellationException) throw it }
                     liveCount = liveResult.getOrElse { e ->
                         sectionErrors.add(e)
+                        partialErrors.add("${playlist.name}: Live TV")
                         Log.w(TAG, "Live TV sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
                         liveDao.countChannels(playlist.id)
                     }
@@ -278,6 +286,14 @@ internal class CatalogSyncer(
                 }
 
                 totalLiveCount += liveCount
+                if (!moviesOk) {
+                    anyMovieSectionFailed = true
+                    partialErrors.add("${playlist.name}: Movies")
+                }
+                if (!seriesOk) {
+                    anySeriesSectionFailed = true
+                    partialErrors.add("${playlist.name}: Series")
+                }
                 if (moviesOk) {
                     anyMoviesSucceeded = true
                     allMovieCategories.addAll(movieCats)
@@ -324,7 +340,7 @@ internal class CatalogSyncer(
             throw lastError
         }
 
-        if (anyMoviesSucceeded) {
+        if (anyMoviesSucceeded && !anyMovieSectionFailed) {
             vodDao.replaceAllVodDataForType(
                 mediaType = "MOVIE",
                 categories = allMovieCategories,
@@ -332,7 +348,7 @@ internal class CatalogSyncer(
                 sources = mergedMovieSources,
             )
         }
-        if (anySeriesSucceeded) {
+        if (anySeriesSucceeded && !anySeriesSectionFailed) {
             vodDao.replaceAllVodDataForType(
                 mediaType = "SERIES",
                 categories = allSeriesCategories,
@@ -357,6 +373,7 @@ internal class CatalogSyncer(
             totalVodCount = totalVod,
             matchedVodCount = matchedCount,
             totalLiveCount = totalLiveCount,
+            partialErrors = partialErrors,
         )
     }
 

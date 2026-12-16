@@ -130,6 +130,49 @@ fun PosterCard2x3(
             .width(SlateSize.posterWidth)
             .aspectRatio(2f / 3f),
     ) {
+        // Honest matte title fallback sits underneath so cards never render blank while the poster loads
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.card),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(SlateSize.hairline)
+                    .background(colors.subtleHighlight),
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(SlateSpace.s12),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 20.dp, height = 4.dp)
+                        .background(Color(card.providerAccentHex)),
+                )
+                Text(
+                    text = card.title,
+                    style = SlateTheme.typography.cardTitle,
+                    color = colors.inkPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (card.year > 0) {
+                    Text(
+                        text = card.year.toString(),
+                        style = SlateTheme.typography.metaTabular,
+                        color = colors.inkMuted,
+                    )
+                }
+            }
+        }
+
         if (card.posterUrl.isNotBlank() && !imageFailed) {
             val posterRequest = remember(card.posterUrl) {
                 ImageRequest.Builder(context)
@@ -145,49 +188,6 @@ fun PosterCard2x3(
                 onError = { imageFailed = true },
                 modifier = Modifier.fillMaxSize(),
             )
-        } else {
-            // Honest matte fallback when poster is missing
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.card),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(SlateSize.hairline)
-                        .background(colors.subtleHighlight),
-                )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(SlateSpace.s12),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 20.dp, height = 4.dp)
-                            .background(Color(card.providerAccentHex)),
-                    )
-                    Text(
-                        text = card.title,
-                        style = SlateTheme.typography.cardTitle,
-                        color = colors.inkPrimary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (card.year > 0) {
-                        Text(
-                            text = card.year.toString(),
-                            style = SlateTheme.typography.metaTabular,
-                            color = colors.inkMuted,
-                        )
-                    }
-                }
-            }
         }
 
         // Subtle bottom legibility scrim only when bottom badge or resume progress bar is present

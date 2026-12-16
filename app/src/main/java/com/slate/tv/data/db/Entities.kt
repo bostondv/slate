@@ -71,6 +71,7 @@ data class TmdbCatalogEntity(
 @Entity(
     tableName = "vod_items",
     indices = [
+        Index(value = ["playlistId", "mediaType"]),
         Index(value = ["mediaType", "tmdbId"]),
         Index(value = ["mediaType", "matchConfidence", "qualityScore"]),
         Index(value = ["mediaType", "categoryId"]),

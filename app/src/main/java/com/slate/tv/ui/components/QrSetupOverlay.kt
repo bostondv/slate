@@ -131,21 +131,8 @@ fun QrSetupOverlay(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s14),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
-                ) {
-                    SlateRgbMark(modifier = Modifier.size(22.dp))
-                    Text(
-                        text = if (isBackupMode) {
-                            "SLATE · WI-FI BACKUP & RESTORE"
-                        } else {
-                            "SLATE · WI-FI PLAYLIST SETUP"
-                        },
-                        style = SlateTheme.typography.techReadout,
-                        color = colors.inkMuted,
-                    )
-                }
+                // Brand mark only: no uppercase kicker above the hero heading
+                SlateRgbMark(modifier = Modifier.size(22.dp))
 
                 Text(
                     text = if (isBackupMode) "Backup & Restore Over Wi-Fi" else "Connect Your Playlist",

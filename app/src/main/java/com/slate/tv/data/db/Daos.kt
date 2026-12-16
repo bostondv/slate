@@ -352,6 +352,15 @@ interface VodDao {
 
     @Query(
         """
+        SELECT COUNT(*) FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1 AND v.mediaType = :mediaType
+        """,
+    )
+    suspend fun countActiveByMediaType(mediaType: String): Int
+
+    @Query(
+        """
         SELECT v.* FROM vod_items v
         INNER JOIN playlists p ON p.id = v.playlistId
         WHERE p.isActive = 1 AND v.mediaType = :mediaType AND v.matchConfidence > 0
