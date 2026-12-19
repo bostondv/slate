@@ -41,6 +41,26 @@ Refer to `DESIGN.md` for full specifications. Every UI change must uphold:
 
 ---
 
+## Definition of done (required)
+Before you say a change is done, fixed, ready or passing, and before you commit, push or open a PR as finished work:
+- Run every required check below on the final code. Any later edit means running them again.
+- Report each command and whether it passed.
+- A check that fails or cannot run means the work is **not done**, even if the failure predates your change: say so and show the error. Never skip, disable or weaken a check or test to get a pass.
+
+Agents run these themselves; there is no hook or CI that will do it for you.
+
+Required for every code or build change:
+```bash
+JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew --no-watch-fs slateLint :app:lintDebug :app:compileDebugKotlin :app:testDebugUnitTest
+```
+If `snapshot-builder/` changed:
+```bash
+cd snapshot-builder && python3 -m unittest test_snapshot
+```
+UI, focus, player, sync or navigation changes also require the verify skill (below). Markdown-only changes need no checks.
+
+---
+
 ## 3. Build, Lint & Verification Rules
 
 - **JDK 17 is required for every Gradle command:**
@@ -48,14 +68,6 @@ Refer to `DESIGN.md` for full specifications. Every UI change must uphold:
   export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
   ```
 - **Always pass `--no-watch-fs` to `./gradlew`** to avoid macOS file-watcher issues.
-- **Run `slateLint` before considering any UI or player task complete:**
-  ```bash
-  JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew slateLint --no-watch-fs
-  ```
-- **Compile check:**
-  ```bash
-  JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew :app:compileDebugKotlin --no-watch-fs
-  ```
 - **Verification skill & feature map (`.agents/skills/verify/`):** Before claiming UI, focus, player, sync, or navigation work complete, follow [`.agents/skills/verify/SKILL.md`](.agents/skills/verify/SKILL.md) and exercise the matching file(s) in [`.agents/skills/verify/references/features/`](.agents/skills/verify/references/features/README.md). Update the affected feature file in the same commit whenever a screen's behavior, tabs, or focus rules change.
 - **Emulator testing:** Run ADB / instrumentation / visual verification **only** against `ANDROID_SERIAL=emulator-5554`.
 - **Secrets hygiene:** Never print, log, echo, or commit `.env` contents, Xtream credentials, or playlist URLs.
