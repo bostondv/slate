@@ -11,7 +11,7 @@
 
 ## D-pad & runtime checks
 - **Initial focus & framing:** Cold start focuses the Hero primary action with 0px layout shift; Hero artwork, title, and focus border are never clipped at the top or left edges.
-- **Direct `Continue Watching` resume:** Clicking any card in `Continue Watching` resumes playback immediately at the saved timestamp (single click to resume), and exiting playback restores focus cleanly to that card with updated progress.
+- **Direct `Continue Watching` resume:** Clicking any card in `Continue Watching` resumes playback immediately at the saved timestamp (single click to resume), and exiting playback restores focus cleanly to that card with updated progress. Holding OK on the card opens Detail.
 - **Per-shelf scroll memory:** Scroll right several cards in a shelf, move vertically down 2+ shelves, and return up — the shelf preserves its horizontal position; switching to another top-level destination and returning to Home resets shelf positions cleanly.
 - **Copy & visual polish:** Hero and card synopses truncate cleanly (no double ellipses) and posters/backdrops match real aspect ratios with zero broken placeholders.
 

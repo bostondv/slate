@@ -150,6 +150,16 @@ fun HomeScreen(
 
         val requester = requesterFor(matchedRowId, targetKey)
         withFrameNanos { }
+        // The reload moves the played card to the front of its row, which can leave it off-screen
+        val rowState = carouselStates.stateFor(matchedRowId)
+        val layout = rowState.layoutInfo
+        val visibleCard = layout.visibleItemsInfo.firstOrNull { it.index == matchedItemIndex }
+        if (!isRefreshing &&
+            (visibleCard == null || visibleCard.offset < 0 || visibleCard.offset + visibleCard.size > layout.viewportEndOffset)
+        ) {
+            rowState.scrollToItem(matchedItemIndex)
+            withFrameNanos { }
+        }
         val immediateOk = runCatching { requester.requestFocus() }.isSuccess
         if (!immediateOk) {
             val hasHero = activeHero != null

@@ -21,6 +21,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -40,6 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -84,6 +91,31 @@ fun Modifier.trapFocus(): Modifier = this
     .focusGroup()
 
 /**
+ * Held D-pad OK (foundation 1.7 clickables only see short presses). Fires on release, so the key-up
+ * can't click whatever the long press opens.
+ */
+@Composable
+private fun Modifier.onHeldSelect(action: () -> Unit): Modifier {
+    var held by remember { mutableStateOf(false) }
+    return onPreviewKeyEvent { event ->
+        val isSelect = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+        when {
+            !isSelect -> false
+            event.type == KeyEventType.KeyDown -> {
+                held = event.nativeKeyEvent.repeatCount > 0
+                held
+            }
+            held -> {
+                held = false
+                action()
+                true
+            }
+            else -> false
+        }
+    }
+}
+
+/**
  * Shared 10-foot D-pad focusable archival card container:
  * - Zero neon glow
  * - Crisp 2dp bone-white #F4F2EC focus border (1dp HairlineCard at rest)
@@ -99,6 +131,7 @@ fun SlateFocusableCard(
     unfocusedBorderColor: Color = SlateTheme.colors.hairlineCard,
     focusScale: Float = 1.04f,
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.(isFocused: Boolean) -> Unit,
 ) {
     val colors = SlateTheme.colors
@@ -139,6 +172,7 @@ fun SlateFocusableCard(
             .background(containerColor)
             .border(borderStroke, shape)
             .rememberAsLastFocused()
+            .then(if (onLongClick != null) Modifier.onHeldSelect(onLongClick) else Modifier)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

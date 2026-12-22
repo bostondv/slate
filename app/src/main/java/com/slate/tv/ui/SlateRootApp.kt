@@ -293,6 +293,13 @@ fun SlateRootApp(
                         onOpenDetail = viewModel::openDetail,
                         onPlayVod = onPlayVod,
                         onPlayLive = viewModel::playLive,
+                        lastPlayedKey = uiState.lastPlayedKey,
+                        isReturnTarget = activePlayback == null &&
+                            activeDetailKey == null &&
+                            !uiState.showQrSetup &&
+                            !uiState.showProfiles &&
+                            uiState.pinPrompt == null,
+                        onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
                     )
 
                     NavDestination.SETTINGS -> SettingsScreen(

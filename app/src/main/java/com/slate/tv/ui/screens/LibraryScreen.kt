@@ -30,8 +30,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,7 @@ import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.theme.SlateTheme
+import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -67,11 +70,17 @@ fun LibraryScreen(
     onPlayVod: (String) -> Unit,
     onPlayLive: (String) -> Unit,
     modifier: Modifier = Modifier,
+    lastPlayedKey: String? = null,
+    isReturnTarget: Boolean = true,
+    onConsumeLastPlayedKey: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     var selectedSubTab by remember { mutableStateOf(LibrarySubTab.CONTINUE) }
     var isLoading by remember { mutableStateOf(true) }
     var rows by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
+    var loadedTab by remember { mutableStateOf<LibrarySubTab?>(null) }
+    var loadedNonce by remember { mutableStateOf<Int?>(null) }
+    val cardFocusRequesters = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
 
     val tabs = remember {
         LibrarySubTab.entries.map { SubNavTabItem(it, it.label) }
@@ -86,9 +95,33 @@ fun LibraryScreen(
     val noOpFocus = remember { { _: Boolean -> } }
 
     LaunchedEffect(selectedSubTab, syncProgress.lastSyncMs, refreshNonce) {
-        isLoading = true
+        // Returning from the player keeps the shelves composed so scroll and focus survive
+        if (loadedTab != selectedSubTab || lastPlayedKey == null) isLoading = true
         rows = repository.buildLibraryFeed(selectedSubTab)
+        loadedTab = selectedSubTab
+        loadedNonce = refreshNonce
         isLoading = false
+    }
+
+    // After playback, follow the played card to its new position; if it was finished, take the first card
+    LaunchedEffect(isReturnTarget, lastPlayedKey, refreshNonce, loadedNonce) {
+        val key = lastPlayedKey
+        if (!isReturnTarget || key == null || loadedNonce != refreshNonce) return@LaunchedEffect
+        val rowIndex = rows.indexOfFirst { row -> row.vodItems.any { it.itemKey == key } }.coerceAtLeast(0)
+        val row = rows.getOrNull(rowIndex)
+        if (selectedSubTab == LibrarySubTab.CONTINUE && row != null) {
+            val itemIndex = row.vodItems.indexOfFirst { it.itemKey == key }.coerceAtLeast(0)
+            val targetKey = row.vodItems[itemIndex].itemKey
+            columnListState.scrollToItem(rowIndex)
+            carouselStates.stateFor(row.id).scrollToItem(itemIndex)
+            val requester = cardFocusRequesters.getOrPut(row.id to targetKey) { FocusRequester() }
+            for (attempt in 0 until 6) {
+                withFrameNanos { }
+                if (runCatching { requester.requestFocus() }.isSuccess) break
+                delay(24)
+            }
+        }
+        onConsumeLastPlayedKey()
     }
 
     val totalCount = rows.sumOf { it.vodItems.size + it.liveItems.size }
@@ -241,8 +274,11 @@ fun LibraryScreen(
                             row = row,
                             onVodClick = onVodClick,
                             onLiveClick = onLiveClick,
-                            onContinueClick = onContinueClick,
+                            onContinueClick = onContinueClick.takeIf { selectedSubTab == LibrarySubTab.CONTINUE },
                             rowListState = carouselStates.stateFor(row.id),
+                            cardFocusRequesterForKey = { key ->
+                                cardFocusRequesters.getOrPut(row.id to key) { FocusRequester() }
+                            },
                         )
                     }
                 }

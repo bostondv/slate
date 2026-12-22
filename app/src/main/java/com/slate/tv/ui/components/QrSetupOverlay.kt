@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,8 +75,9 @@ fun QrSetupOverlay(
         }
     }
 
-    val qrBitmapState = produceState<Bitmap?>(initialValue = null, setupUrl) {
-        value = withContext(Dispatchers.Default) {
+    val qrBitmapState = remember { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(setupUrl) {
+        qrBitmapState.value = withContext(Dispatchers.Default) {
             generateQrBitmap(setupUrl, 420)
         }
     }

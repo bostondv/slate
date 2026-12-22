@@ -61,7 +61,7 @@ fun ShelfRowSection(
     onVodFocus: (MediaCardModel) -> Unit = {},
     onLiveFocus: (LiveCardModel) -> Unit = {},
     modifier: Modifier = Modifier,
-    /** Continue Watching cards resume playback directly when provided, instead of opening Detail. */
+    /** When provided, Continue cards resume playback on click and open Detail on long-press. */
     onContinueClick: ((MediaCardModel) -> Unit)? = null,
     rowListState: LazyListState? = null,
     cardFocusRequesterForKey: ((key: String) -> FocusRequester?)? = null,
@@ -124,6 +124,7 @@ fun ShelfRowSection(
                         ContinueWatchingCard16x9(
                             card = card,
                             onClick = { (onContinueClick ?: onVodClick)(card) },
+                            onLongClick = onContinueClick?.let { { onVodClick(card) } },
                             onFocusChanged = { focused ->
                                 if (focused) {
                                     if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {

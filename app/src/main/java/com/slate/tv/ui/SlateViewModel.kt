@@ -15,11 +15,13 @@ import com.slate.tv.domain.PlaybackSettings
 import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface PinPromptState {
     val title: String
@@ -55,6 +57,8 @@ data class SlateUiState(
     val bannerMessage: String? = null,
 )
 
+private const val EXIT_SAVE_TIMEOUT_MS = 1_000L
+
 class SlateViewModel(
     private val repository: SlateRepositoryContract,
 ) : ViewModel() {
@@ -70,6 +74,7 @@ class SlateViewModel(
     val uiState: StateFlow<SlateUiState> = _uiState.asStateFlow()
 
     private var cachedLiveChannels: List<LiveCardModel> = emptyList()
+    private var progressSaveJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -477,7 +482,7 @@ class SlateViewModel(
         val current = _uiState.value.activePlayback ?: return
         if (current.mediaType == MediaType.LIVE_TV || durationMs <= 0L) return
 
-        viewModelScope.launch {
+        progressSaveJob = viewModelScope.launch {
             repository.recordVodProgress(
                 itemKey = current.itemKey,
                 mediaType = current.mediaType,
@@ -538,13 +543,19 @@ class SlateViewModel(
     }
 
     fun exitPlayback() {
-        _uiState.update {
-            // VOD exits refresh Continue Watching; live exits must NOT nuke/reorder Home's Live row
-            val wasLive = it.activePlayback?.mediaType == MediaType.LIVE_TV
-            it.copy(
-                activePlayback = null,
-                refreshNonce = if (wasLive) it.refreshNonce else it.refreshNonce + 1,
-            )
+        viewModelScope.launch {
+            // Continue Watching reloads on close, so let the final progress write land first.
+            // Bounded: a long catalog sync transaction must not strand the user in the player.
+            withTimeoutOrNull(EXIT_SAVE_TIMEOUT_MS) { progressSaveJob?.join() }
+            _uiState.update {
+                val playback = it.activePlayback ?: return@update it
+                // VOD exits refresh Continue Watching; live exits must NOT nuke/reorder Home's Live row
+                val wasLive = playback.mediaType == MediaType.LIVE_TV
+                it.copy(
+                    activePlayback = null,
+                    refreshNonce = if (wasLive) it.refreshNonce else it.refreshNonce + 1,
+                )
+            }
         }
     }
 

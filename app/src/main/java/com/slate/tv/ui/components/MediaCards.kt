@@ -543,6 +543,7 @@ fun ContinueWatchingCard16x9(
     onClick: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
     val context = LocalContext.current
@@ -552,6 +553,7 @@ fun ContinueWatchingCard16x9(
     SlateFocusableCard(
         onClick = onClick,
         onFocusChanged = onFocusChanged,
+        onLongClick = onLongClick,
         containerColor = colors.card,
         modifier = modifier
             .width(SlateSize.liveCardWidth)
