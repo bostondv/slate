@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.domain.EpisodeModel
+import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MediaType
@@ -40,6 +41,13 @@ sealed interface PinPromptState {
         override val title: String,
         override val subtitle: String,
     ) : PinPromptState
+
+    data class EditKidsLive(
+        val target: ProfileModel,
+        val verifyProfileId: Long,
+        override val title: String,
+        override val subtitle: String,
+    ) : PinPromptState
 }
 
 data class SlateUiState(
@@ -49,6 +57,8 @@ data class SlateUiState(
     val lastPlayedKey: String? = null,
     val showQrSetup: Boolean = false,
     val showProfiles: Boolean = false,
+    /** Kids profile whose Live TV allowlist a parent is editing; only set after the PIN gate. */
+    val kidsLiveEditor: ProfileModel? = null,
     val pinPrompt: PinPromptState? = null,
     val pinErrorMessage: String? = null,
     val pinErrorNonce: Int = 0,
@@ -208,6 +218,32 @@ class SlateViewModel(
         }
     }
 
+    fun requestEditKidsLive(target: ProfileModel) {
+        if (!target.isKids) return
+        when (val gate = KidsLiveGate.resolve(activeProfile.value, target, allProfiles.value)) {
+            KidsLiveGate.Open -> _uiState.update { it.copy(kidsLiveEditor = target) }
+            is KidsLiveGate.RequirePin -> _uiState.update {
+                it.copy(
+                    pinPrompt = PinPromptState.EditKidsLive(
+                        target = target,
+                        verifyProfileId = gate.guardian.id,
+                        title = "Parental PIN Required",
+                        subtitle = "Enter ${gate.guardian.name}'s 4-digit PIN to choose ${target.name}'s channels",
+                    ),
+                    pinErrorMessage = null,
+                )
+            }
+            KidsLiveGate.Blocked -> _uiState.update {
+                it.copy(bannerMessage = "A parent can add channels from their own profile")
+            }
+        }
+    }
+
+    fun closeKidsLiveEditor() {
+        cachedLiveChannels = emptyList()
+        _uiState.update { it.copy(kidsLiveEditor = null, refreshNonce = it.refreshNonce + 1) }
+    }
+
     fun submitPinPrompt(pin: String) {
         val prompt = _uiState.value.pinPrompt ?: return
         viewModelScope.launch {
@@ -221,6 +257,21 @@ class SlateViewModel(
                     }
                     if (ok) {
                         applyProfileSwitched(prompt.target)
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                pinErrorMessage = "Incorrect PIN. Try again.",
+                                pinErrorNonce = it.pinErrorNonce + 1,
+                            )
+                        }
+                    }
+                }
+
+                is PinPromptState.EditKidsLive -> {
+                    if (repository.verifyProfilePin(prompt.verifyProfileId, pin)) {
+                        _uiState.update {
+                            it.copy(pinPrompt = null, pinErrorMessage = null, kidsLiveEditor = prompt.target)
+                        }
                     } else {
                         _uiState.update {
                             it.copy(

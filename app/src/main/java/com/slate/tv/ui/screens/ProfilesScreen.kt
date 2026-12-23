@@ -110,6 +110,7 @@ fun ProfilesScreen(
     onCreateProfile: (name: String, isKids: Boolean, pin: String?, accentHex: Long) -> Unit,
     onDeleteProfile: (ProfileModel) -> Unit,
     onUpdateProfilePin: (ProfileModel, String?) -> Unit = { _, _ -> },
+    onEditKidsLive: (ProfileModel) -> Unit = {},
     isTopMostModal: Boolean = true,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -302,6 +303,8 @@ fun ProfilesScreen(
                             showActiveBadge = isCurrent && profiles.size > 1,
                             showPinActions = isManaging && canManagePin,
                             showDeleteAction = isManaging && canDelete,
+                            showLiveTvAction = isManaging && !isInKidsMode && profile.isKids,
+                            onEditLiveTv = { onEditKidsLive(profile) },
                             onSelect = { if (!isManaging) onSelectProfile(profile) },
                             onSetOrChangePin = { managePinTarget = profile },
                             onRemovePin = { onUpdateProfilePin(profile, null) },
@@ -432,6 +435,8 @@ private fun ProfileTileColumn(
     showActiveBadge: Boolean,
     showPinActions: Boolean,
     showDeleteAction: Boolean,
+    showLiveTvAction: Boolean,
+    onEditLiveTv: () -> Unit,
     onSelect: () -> Unit,
     onSetOrChangePin: () -> Unit,
     onRemovePin: () -> Unit,
@@ -445,6 +450,7 @@ private fun ProfileTileColumn(
     val pinButtonRequester = remember { FocusRequester() }
     val removePinButtonRequester = remember { FocusRequester() }
     val deleteButtonRequester = remember { FocusRequester() }
+    val liveTvButtonRequester = remember { FocusRequester() }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -540,7 +546,7 @@ private fun ProfileTileColumn(
             }
         }
 
-        if (showPinActions || showDeleteAction) {
+        if (showPinActions || showDeleteAction || showLiveTvAction) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
@@ -588,6 +594,26 @@ private fun ProfileTileColumn(
                                 color = ink,
                             )
                         }
+                    }
+                }
+
+                if (showLiveTvAction) {
+                    SlateActionButton(
+                        onClick = onEditLiveTv,
+                        primary = false,
+                        modifier = Modifier
+                            .focusRequester(liveTvButtonRequester)
+                            .onFocusChanged { if (it.isFocused) onControlFocused(liveTvButtonRequester) },
+                        contentPadding = PaddingValues(
+                            horizontal = SlateSpace.s12,
+                            vertical = SlateSpace.s6,
+                        ),
+                    ) { ink ->
+                        Text(
+                            text = "Live TV",
+                            style = SlateTheme.typography.metaTabular,
+                            color = ink,
+                        )
                     }
                 }
 

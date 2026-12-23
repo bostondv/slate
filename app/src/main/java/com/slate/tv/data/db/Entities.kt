@@ -274,3 +274,16 @@ data class SearchIndexFts(
     val title: String,
     val subtitle: String,
 )
+
+/** One parent allow for a Kids profile: a channel, or a whole playlist category. */
+@Entity(tableName = "kids_live_allow", primaryKeys = ["profileId", "kind", "targetKey"])
+data class KidsLiveAllowEntity(
+    val profileId: Long,
+    val kind: String,
+    val targetKey: String,
+) {
+    companion object {
+        const val CHANNEL = "CHANNEL"
+        const val CATEGORY = "CATEGORY"
+    }
+}

@@ -19,7 +19,7 @@ Run these end-to-end living-room journeys at the end of a broad regression sweep
 
 ## 4. Kids Mode isolation & PIN lock round-trip
 1. Sidebar → `Profile` → `+ Add Profile` → create a temporary Kids profile with a 4-digit PIN (D-pad exits `Profile Name`, modal fits 1080p, PIN completion restores focus to `Create Profile`).
-2. Switch to the Kids profile → verify Search returns `0 results` for mature titles in the Adult catalog, `Browse All` hides mature categories, `Movies`/`Series` totals reflect Kids allowlist counts, and `Live TV` shows Kids hidden copy.
+2. Switch to the Kids profile → verify Search returns `0 results` for mature titles in the Adult catalog, `Browse All` hides mature categories, `Movies`/`Series` totals reflect Kids allowlist counts, and `Live TV` shows only parent-allowed channels (`No Channels Yet` when none).
 3. Open `Who's watching?` → select an Adult profile → enter a wrong PIN (inline error, focus stays on keypad) → enter the correct PIN → unlock and delete the temporary Kids profile in `Manage Profiles`.
 
 ## 5. Upgrade/reinstall & playlist persistence

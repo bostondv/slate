@@ -47,9 +47,6 @@ interface ChannelPrefsDao {
     @Query("SELECT * FROM channel_prefs WHERE profileId = :profileId")
     suspend fun getAll(profileId: Long): List<ChannelPrefsEntity>
 
-    @Query("SELECT channelKey FROM channel_prefs WHERE profileId = :profileId AND isFavorite = 1")
-    suspend fun getApprovedChannelKeys(profileId: Long): List<String>
-
     @Query("SELECT * FROM channel_prefs")
     suspend fun getAllEntries(): List<ChannelPrefsEntity>
 
@@ -70,6 +67,27 @@ interface ChannelPrefsDao {
         val prev = get(profileId, channelKey) ?: ChannelPrefsEntity(profileId, channelKey)
         upsert(prev.copy(lastWatchedAtMs = watchedAtMs, watchCount = prev.watchCount + 1))
     }
+}
+
+@Dao
+interface KidsLiveAllowDao {
+    @Query("SELECT * FROM kids_live_allow WHERE profileId = :profileId")
+    suspend fun getForProfile(profileId: Long): List<KidsLiveAllowEntity>
+
+    @Query("SELECT * FROM kids_live_allow")
+    suspend fun getAllEntries(): List<KidsLiveAllowEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entry: KidsLiveAllowEntity)
+
+    @Query("DELETE FROM kids_live_allow WHERE profileId = :profileId AND kind = :kind AND targetKey = :targetKey")
+    suspend fun delete(profileId: Long, kind: String, targetKey: String)
+
+    @Query("DELETE FROM kids_live_allow WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: Long)
+
+    @Query("DELETE FROM kids_live_allow WHERE targetKey LIKE :playlistId || ':%'")
+    suspend fun deleteForPlaylist(playlistId: Long)
 }
 
 @Dao

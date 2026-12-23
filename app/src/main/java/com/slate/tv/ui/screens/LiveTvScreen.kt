@@ -104,6 +104,8 @@ fun LiveTvScreen(
     onOpenVod: (String) -> Unit,
     onChannelsUpdated: (List<LiveCardModel>) -> Unit,
     onPlayRequest: (PlaybackRequest) -> Unit = {},
+    /** Opens the parent channel picker (behind the PIN). Null when no one can unlock it from here. */
+    onManageKidsChannels: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -132,10 +134,10 @@ fun LiveTvScreen(
     }
     val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
-    LaunchedEffect(syncProgress.lastSyncMs) {
+    LaunchedEffect(syncProgress.lastSyncMs, refreshNonce) {
         categories = repository.getLiveCategories()
-        if (selectedCategoryId == null && categories.isNotEmpty()) {
-            selectedCategoryId = categories.first().categoryId
+        if (categories.none { it.categoryId == selectedCategoryId }) {
+            selectedCategoryId = categories.firstOrNull()?.categoryId
         }
     }
 
@@ -206,6 +208,13 @@ fun LiveTvScreen(
             }
         }
 
+        val kidsEmptyTitle = "No Channels Yet"
+        val kidsEmptySubtitle = if (onManageKidsChannels != null) {
+            "A parent can add channels and categories for this profile."
+        } else {
+            "A parent can add channels from their own profile: Profiles → Manage Profiles."
+        }
+
         when {
             selectedSubTab == LiveSubTab.GUIDE -> {
                 GuideGrid(
@@ -214,6 +223,7 @@ fun LiveTvScreen(
                     onPlayLive = onPlayLive,
                     onPlayRequest = onPlayRequest,
                     isKidsProfile = isKidsProfile,
+                    onManageKidsChannels = onManageKidsChannels,
                     guideEnterRequester = guideEnterRequester,
                 )
             }
@@ -227,19 +237,27 @@ fun LiveTvScreen(
                     LiveSubTab.FAVORITES -> "No Favorite Channels" to "Star any channel in All to pin it to Favorites."
                     LiveSubTab.RECENT -> "No Recent Channels" to "Channels you watch appear here for quick switching."
                     else -> if (isKidsProfile) {
-                        "Live TV Hidden for Kids" to "Live TV is hidden for Kids profiles."
+                        kidsEmptyTitle to kidsEmptySubtitle
                     } else {
                         "No Live Channels" to "Sync an Xtream Codes or M3U playlist with Live TV channels."
                     }
                 }
+                val showManage = isKidsProfile && onManageKidsChannels != null &&
+                    (selectedSubTab == LiveSubTab.ALL || selectedSubTab == LiveSubTab.CATEGORIES)
                 SlateEmptyState(
                     title = title,
                     subtitle = subtitle,
-                    actionLabel = if (selectedSubTab == LiveSubTab.FAVORITES) "Browse Channels" else null,
-                    onAction = if (selectedSubTab == LiveSubTab.FAVORITES) {
-                        { selectedSubTab = LiveSubTab.ALL }
-                    } else {
-                        null
+                    actionLabel = when {
+                        selectedSubTab == LiveSubTab.FAVORITES -> "Browse Channels"
+                        showManage -> "Add Channels"
+                        else -> null
+                    },
+                    onAction = when {
+                        selectedSubTab == LiveSubTab.FAVORITES -> {
+                            { selectedSubTab = LiveSubTab.ALL }
+                        }
+                        showManage -> onManageKidsChannels
+                        else -> null
                     },
                 )
             }

@@ -5,7 +5,7 @@
 - **`Guide` (2D EPG):** Time ruler aligned cleanly above channel rows, top detail header for the focused program, sticky-pinned program titles for in-progress shows, and focusable watch-live fallback cells when guide metadata is unavailable.
 - **`Channels` tab:** Category filter chip strip filtering channels by playlist group.
 - **Split-pane list (`All` / `Channels` / `Favorites`):** Scrollable numbered channel list on the left paired with a live detail panel on the right (`LIVE` indicator + progress bar, `UP NEXT` program, `Watch Fullscreen`, `Add/Remove Favorite`, and conditional `Start from Beginning in VOD` when the airing title exists in VOD).
-- **Kids Mode:** Live TV is hidden for Kids profiles, displaying dedicated Kids-mode copy rather than a playlist sync error.
+- **Kids Mode:** Live TV shows only parent-allowed channels and categories. With none allowed, a `No Channels Yet` empty state says a parent can add them, with `Add Channels` when a PIN can unlock the editor (see [profiles-kids-pin.md](profiles-kids-pin.md)).
 
 ## Entry points
 - Sidebar → `Live TV`.
@@ -17,7 +17,7 @@
 - **Category filtering:** On `Channels`, switching category chips updates the channel list, resets scroll to top, and keeps focus valid.
 - **Split-pane symmetry:** Highlighting any channel row → `DPAD_RIGHT` into the detail panel (`Watch Fullscreen` / favorite / VOD) → `DPAD_LEFT` returns focus to that exact channel row.
 - **Sub-nav & player return:** `DPAD_UP` from the first channel row focuses the active tab (confirm with `DPAD_CENTER`); exiting Live playback restores focus to the played channel row.
-- **Detail actions & Kids gating:** Toggling Favorite syncs immediately with `Favorites` and `Library → Channels`; `Start from Beginning in VOD` launches the matching VOD title; Kids profiles see clear Kids-mode hidden copy on both list and Guide views.
+- **Detail actions & Kids gating:** Toggling Favorite syncs immediately with `Favorites` and `Library → Channels`; `Start from Beginning in VOD` launches the matching VOD title; Kids profiles see only allowed channels, or the `No Channels Yet` state, on both list and Guide views.
 
 ## What usually lies
 - Geometric 2D focus lookup often jumps from `Watch Fullscreen` back to a Y-aligned channel row instead of the previously highlighted row — always verify with a non-first row.

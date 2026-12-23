@@ -7,6 +7,7 @@ import androidx.room.withTransaction
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.ChannelPrefsEntity
 import com.slate.tv.data.db.EpgProgrammeEntity
+import com.slate.tv.data.db.KidsLiveAllowEntity
 import com.slate.tv.data.db.LiveCategoryEntity
 import com.slate.tv.data.db.LiveChannelEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
@@ -32,6 +33,10 @@ import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.KidsFilter
+import com.slate.tv.domain.KidsLiveAllowlist
+import com.slate.tv.domain.KidsLiveCategoryModel
+import com.slate.tv.domain.KidsLiveChannelModel
+import com.slate.tv.domain.KidsLiveEditorModel
 import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.LiveCuration
@@ -71,6 +76,7 @@ import java.security.MessageDigest
 import java.util.Calendar
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 class SlateRepository(
     private val context: Context,
@@ -103,6 +109,8 @@ class SlateRepository(
     private val searchDao = database.searchDao()
     private val profileDao = database.profileDao()
     private val channelPrefsDao = database.channelPrefsDao()
+    private val kidsLiveAllowDao = database.kidsLiveAllowDao()
+    private val kidsAllowGeneration = AtomicInteger()
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -486,14 +494,14 @@ class SlateRepository(
             val nowMs = System.currentTimeMillis()
             val localHour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
             val isKids = isKidsProfileActive()
+            val builtFor = profileId
+            val generation = kidsAllowGeneration.get()
             // Independent reads run concurrently (WAL allows parallel readers)
             val moviesD = async { vodDao.getAllActiveMatchedItemsByMediaType("MOVIE") }
             val seriesD = async { vodDao.getAllActiveMatchedItemsByMediaType("SERIES") }
             val channelsD = async { liveDao.getAllActiveChannels(profileId) }
             val epgD = async { loadCurrentAndNextEpgMap(nowMs) }
-            val approvedD = async {
-                if (isKids) channelPrefsDao.getApprovedChannelKeys(profileId).toSet() else emptySet()
-            }
+            val allowD = async { kidsAllowlist(builtFor) }
             var history = watchHistoryDao.getAllHistory(profileId, limit = 60)
             var saved = savedItemDao.getAll(profileId)
             val affinities = userAffinityDao.getAll(profileId).associate { it.tagKey to it.score }
@@ -501,12 +509,12 @@ class SlateRepository(
             var series = seriesD.await()
             var channels = channelsD.await()
             val epgMap = epgD.await()
-            val approvedKeys = approvedD.await()
+            val allowlist = allowD.await()
 
             if (isKids) {
                 movies = movies.filter { KidsFilter.isSafeForKids(it) }
                 series = series.filter { KidsFilter.isSafeForKids(it) }
-                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, approvedKeys) }
+                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, allowlist) }
                 val safeKeys = HashSet<String>(movies.size + series.size).apply {
                     movies.forEach { add(it.itemKey) }
                     series.forEach { add(it.itemKey) }
@@ -526,7 +534,9 @@ class SlateRepository(
                 nowEpochMs = nowMs,
                 localHourOfDay = localHour,
             ).also {
-                if (it.second.isNotEmpty()) cachedHomeFeed = it
+                // A build that raced a profile switch or allowlist edit must not be replayed later
+                val current = builtFor == profileId && generation == kidsAllowGeneration.get()
+                if (it.second.isNotEmpty() && current) cachedHomeFeed = it
             }
         }
 
@@ -634,10 +644,10 @@ class SlateRepository(
             val epgMap = if (channels.isNotEmpty()) loadCurrentAndNextEpgMap(nowMs) else emptyMap()
 
             if (isKids) {
-                val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
+                val allowlist = kidsAllowlist()
                 movies = movies.filter { KidsFilter.isSafeForKids(it) }
                 series = series.filter { KidsFilter.isSafeForKids(it) }
-                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, approvedKeys) }
+                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, allowlist) }
                 val safeKeys = HashSet<String>(movies.size + series.size).apply {
                     movies.forEach { add(it.itemKey) }
                     series.forEach { add(it.itemKey) }
@@ -677,7 +687,13 @@ class SlateRepository(
 
     override suspend fun getLiveCategories(): List<LiveCategoryEntity> =
         withContext(Dispatchers.IO) {
-            liveDao.getAllActiveCategories()
+            val categories = liveDao.getAllActiveCategories()
+            if (!isKidsProfileActive()) return@withContext categories
+            val allowlist = kidsAllowlist()
+            val visible = liveDao.getAllActiveChannels(profileId)
+                .filter { KidsFilter.isSafeLiveForKids(it, allowlist) }
+                .mapTo(HashSet()) { KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId) }
+            categories.filter { KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId) in visible }
         }
 
     override suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String?): List<LiveCardModel> =
@@ -698,8 +714,8 @@ class SlateRepository(
                 LiveSubTab.ALL, LiveSubTab.GUIDE -> liveDao.getAllActiveChannels(profileId)
             }
             if (isKids) {
-                val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
-                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, approvedKeys) }
+                val allowlist = kidsAllowlist()
+                channels = channels.filter { KidsFilter.isSafeLiveForKids(it, allowlist) }
             }
             if (channels.isEmpty()) return@withContext emptyList()
 
@@ -929,8 +945,7 @@ class SlateRepository(
         withContext(Dispatchers.IO) {
             val channel = liveDao.getChannel(channelKey, profileId) ?: return@withContext null
             if (isKidsProfileActive()) {
-                val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
-                if (!KidsFilter.isSafeLiveForKids(channel, approvedKeys)) return@withContext null
+                if (!KidsFilter.isSafeLiveForKids(channel, kidsAllowlist())) return@withContext null
             }
             val nowMs = System.currentTimeMillis()
             val progs = if (channel.epgChannelId.isNotBlank()) {
@@ -962,28 +977,23 @@ class SlateRepository(
 
     override suspend fun getGuideChannels(): List<GuideChannelModel> = withContext(Dispatchers.IO) {
         if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
-        val isKids = isKidsProfileActive()
-        val approvedKeys = if (isKids) channelPrefsDao.getApprovedChannelKeys(profileId).toSet() else emptySet()
-        val guideChannels = liveDao.getActiveGuideChannels(profileId)
-            .ifEmpty {
-                liveDao.getAllActiveChannels(profileId)
-                    .filterNot { it.isDead }
-                    .sortedByDescending { it.isFavorite }
-            }
+        val guideChannels = if (isKidsProfileActive()) {
+            // Every allowed channel, with or without guide data
+            val allowlist = kidsAllowlist()
+            liveDao.getAllActiveChannels(profileId)
+                .filter { !it.isDead && KidsFilter.isSafeLiveForKids(it, allowlist) }
+                .sortedByDescending { it.isFavorite }
+        } else {
+            liveDao.getActiveGuideChannels(profileId)
+                .ifEmpty {
+                    liveDao.getAllActiveChannels(profileId)
+                        .filterNot { it.isDead }
+                        .sortedByDescending { it.isFavorite }
+                }
+        }
         guideChannels
             .filterNot { LiveCuration.isAdult(it.categoryName, it.name) }
-            .filter { !isKids || KidsFilter.isSafeLiveForKids(it, approvedKeys) }
-            .map { ch ->
-                GuideChannelModel(
-                    channelKey = ch.channelKey,
-                    epgChannelId = ch.epgChannelId,
-                    channelNum = ch.channelNum,
-                    name = ch.name,
-                    logoUrl = ch.logoUrl,
-                    isFavorite = ch.isFavorite,
-                    catchUpDays = if (ch.tvArchive) ch.tvArchiveDays.coerceAtLeast(1) else 0,
-                )
-            }
+            .map { it.toGuideChannel() }
     }
 
     override suspend fun getGuideProgrammes(
@@ -1021,8 +1031,7 @@ class SlateRepository(
         val channel = liveDao.getChannel(channelKey, profileId) ?: return@withContext null
         if (!channel.tvArchive) return@withContext null
         if (isKidsProfileActive()) {
-            val approvedKeys = channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
-            if (!KidsFilter.isSafeLiveForKids(channel, approvedKeys)) return@withContext null
+            if (!KidsFilter.isSafeLiveForKids(channel, kidsAllowlist())) return@withContext null
         }
         val playlist = playlistDao.getById(channel.playlistId) ?: return@withContext null
         if (playlist.protocol != "XTREAM") return@withContext null
@@ -1072,12 +1081,6 @@ class SlateRepository(
         val liveKeys = hits.filter { it.mediaType == "LIVE_TV" }.map { it.itemKey }.distinct()
 
         val isKids = isKidsProfileActive()
-        val approvedKeys = if (isKids) {
-            channelPrefsDao.getApprovedChannelKeys(profileId).toSet()
-        } else {
-            emptySet()
-        }
-
         val vodMap = LinkedHashMap<String, VodItemEntity>()
         if (vodKeys.isNotEmpty()) {
             vodDao.getItemsByKeys(vodKeys)
@@ -1093,15 +1096,22 @@ class SlateRepository(
         }
 
         val liveMap = LinkedHashMap<String, LiveChannelEntity>()
-        if (liveKeys.isNotEmpty()) {
-            liveDao.getChannelsByKeys(liveKeys, profileId)
-                .let { if (isKids) it.filter { ch -> KidsFilter.isSafeLiveForKids(ch, approvedKeys) } else it }
+        if (isKids) {
+            // Match within the allowlist so the FTS/LIKE limits can't crowd out allowed channels
+            val allowlist = kidsAllowlist()
+            val hitKeys = liveKeys.toHashSet()
+            liveDao.getAllActiveChannels(profileId)
+                .filter { KidsFilter.isSafeLiveForKids(it, allowlist) }
+                .filter { it.channelKey in hitKeys || it.name.contains(trimmed, ignoreCase = true) }
                 .forEach { liveMap[it.channelKey] = it }
-        }
-        if (liveMap.size < 10) {
-            liveDao.searchActiveChannelsByName(likePattern, profileId, limit = 80)
-                .let { if (isKids) it.filter { ch -> KidsFilter.isSafeLiveForKids(ch, approvedKeys) } else it }
-                .forEach { liveMap.putIfAbsent(it.channelKey, it) }
+        } else {
+            if (liveKeys.isNotEmpty()) {
+                liveDao.getChannelsByKeys(liveKeys, profileId).forEach { liveMap[it.channelKey] = it }
+            }
+            if (liveMap.size < 10) {
+                liveDao.searchActiveChannelsByName(likePattern, profileId, limit = 80)
+                    .forEach { liveMap.putIfAbsent(it.channelKey, it) }
+            }
         }
 
         if (vodMap.isEmpty() && liveMap.isEmpty()) {
@@ -1262,6 +1272,7 @@ class SlateRepository(
                 vodDao.deleteCategoriesForPlaylist(playlistId)
                 liveDao.deleteChannelsForPlaylist(playlistId)
                 liveDao.deleteCategoriesForPlaylist(playlistId)
+                kidsLiveAllowDao.deleteForPlaylist(playlistId)
                 playlistDao.deleteById(playlistId)
             }
             cachedHomeFeed = null
@@ -1320,6 +1331,7 @@ class SlateRepository(
             database.withTransaction {
                 profileDao.delete(profileId)
                 channelPrefsDao.deleteForProfile(profileId)
+                kidsLiveAllowDao.deleteForProfile(profileId)
                 watchHistoryDao.deleteForProfile(profileId)
                 savedItemDao.deleteForProfile(profileId)
                 userAffinityDao.deleteForProfile(profileId)
@@ -1346,11 +1358,80 @@ class SlateRepository(
         channelKey: String,
         approved: Boolean,
     ) = withContext(Dispatchers.IO) {
-        channelPrefsDao.setFavorite(profileId, channelKey, approved)
-        if (this@SlateRepository.profileId == profileId) {
-            cachedHomeFeed = null
+        if (approved) {
+            val channel = liveDao.getChannel(channelKey, profileId) ?: return@withContext
+            if (LiveCuration.isAdult(channel.categoryName, channel.name)) return@withContext
         }
+        setKidsAllow(KidsLiveAllowEntity(profileId, KidsLiveAllowEntity.CHANNEL, channelKey), approved)
     }
+
+    override suspend fun setKidsCategoryApproved(
+        profileId: Long,
+        playlistId: Long,
+        categoryId: String,
+        approved: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        val key = KidsLiveAllowlist.categoryKey(playlistId, categoryId)
+        if (approved && getKidsLiveEditor(profileId).categories.none { it.key == key }) return@withContext
+        setKidsAllow(KidsLiveAllowEntity(profileId, KidsLiveAllowEntity.CATEGORY, key), approved)
+    }
+
+    override suspend fun getKidsLiveEditor(profileId: Long): KidsLiveEditorModel = withContext(Dispatchers.IO) {
+        if (profileDao.get(profileId)?.isKids != true) return@withContext KidsLiveEditorModel()
+        val channels = liveDao.getAllActiveChannels(profileId)
+            .filterNot { it.isDead || LiveCuration.isAdult(it.categoryName, it.name) }
+        val order = liveDao.getAllActiveCategories()
+            .withIndex()
+            .associate { (index, c) -> KidsLiveAllowlist.categoryKey(c.playlistId, c.categoryId) to index }
+        // Derived from channels so a playlist whose category list failed to sync is still editable
+        val categories = channels
+            .distinctBy { KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId) }
+            .map {
+                KidsLiveCategoryModel(
+                    key = KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId),
+                    playlistId = it.playlistId,
+                    categoryId = it.categoryId,
+                    name = LiveCuration.cleanCategoryName(it.categoryName),
+                )
+            }
+            .sortedBy { order[it.key] ?: Int.MAX_VALUE }
+        KidsLiveEditorModel(
+            categories = categories,
+            channels = channels.map {
+                KidsLiveChannelModel(KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId), it.toGuideChannel())
+            },
+            allowlist = kidsAllowlist(profileId),
+        )
+    }
+
+    private suspend fun setKidsAllow(entry: KidsLiveAllowEntity, approved: Boolean) {
+        if (approved) {
+            if (profileDao.get(entry.profileId)?.isKids != true) return
+            kidsLiveAllowDao.insert(entry)
+        } else {
+            kidsLiveAllowDao.delete(entry.profileId, entry.kind, entry.targetKey)
+        }
+        kidsAllowGeneration.incrementAndGet()
+        cachedHomeFeed = null
+    }
+
+    private suspend fun kidsAllowlist(forProfileId: Long = profileId): KidsLiveAllowlist {
+        val entries = kidsLiveAllowDao.getForProfile(forProfileId)
+        return KidsLiveAllowlist(
+            channelKeys = entries.filter { it.kind == KidsLiveAllowEntity.CHANNEL }.mapTo(HashSet()) { it.targetKey },
+            categoryKeys = entries.filter { it.kind == KidsLiveAllowEntity.CATEGORY }.mapTo(HashSet()) { it.targetKey },
+        )
+    }
+
+    private fun LiveChannelEntity.toGuideChannel() = GuideChannelModel(
+        channelKey = channelKey,
+        epgChannelId = epgChannelId,
+        channelNum = channelNum,
+        name = name,
+        logoUrl = logoUrl,
+        isFavorite = isFavorite,
+        catchUpDays = if (tvArchive) tvArchiveDays.coerceAtLeast(1) else 0,
+    )
 
     // Phase 3: User-Owned Sync / Backup
 
@@ -1363,6 +1444,7 @@ class SlateRepository(
             val saved = savedItemDao.getAllEntries()
             val channelPrefs = channelPrefsDao.getAllEntries()
             val affinities = userAffinityDao.getAllEntries()
+            val kidsAllows = kidsLiveAllowDao.getAllEntries()
 
             val root = JSONObject().apply {
                 put("version", BACKUP_VERSION)
@@ -1385,6 +1467,7 @@ class SlateRepository(
                         playlists.forEach { p ->
                             put(
                                 JSONObject().apply {
+                                    put("id", p.id)
                                     put("name", p.name)
                                     put("protocol", p.protocol)
                                     put("host", p.host)
@@ -1475,6 +1558,20 @@ class SlateRepository(
                     },
                 )
                 put(
+                    "kidsLiveAllow",
+                    JSONArray().apply {
+                        kidsAllows.forEach { a ->
+                            put(
+                                JSONObject().apply {
+                                    put("profileId", a.profileId)
+                                    put("kind", a.kind)
+                                    put("targetKey", a.targetKey)
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
                     "userAffinity",
                     JSONArray().apply {
                         affinities.forEach { ua ->
@@ -1521,6 +1618,7 @@ class SlateRepository(
 
                     val existingPlaylists = playlistDao.getAll()
                     val playlistsArr = root.optJSONArray("playlists")
+                    val restoredPlaylistIds = HashMap<Long, Long>()
                     if (playlistsArr != null) {
                         for (i in 0 until playlistsArr.length()) {
                             val obj = playlistsArr.getJSONObject(i)
@@ -1534,7 +1632,7 @@ class SlateRepository(
                                     it.username == username &&
                                     it.m3uUrl == m3uUrl
                             }
-                            if (duplicate != null) {
+                            val restoredId = if (duplicate != null) {
                                 playlistDao.insertOrReplace(
                                     duplicate.copy(
                                         name = obj.optString("name", duplicate.name),
@@ -1561,6 +1659,7 @@ class SlateRepository(
                                     ),
                                 )
                             }
+                            restoredPlaylistIds[obj.optLong("id", 0L)] = restoredId
                         }
                     }
 
@@ -1617,6 +1716,22 @@ class SlateRepository(
                                     lastWatchedAtMs = obj.optLong("lastWatchedAtMs", 0L),
                                     watchCount = obj.optInt("watchCount", 0),
                                 ),
+                            )
+                        }
+                    }
+
+                    val allowArr = root.optJSONArray("kidsLiveAllow")
+                    if (allowArr != null) {
+                        for (i in 0 until (profilesArr?.length() ?: 0)) {
+                            kidsLiveAllowDao.deleteForProfile(profilesArr!!.getJSONObject(i).getLong("id"))
+                        }
+                        for (i in 0 until allowArr.length()) {
+                            val obj = allowArr.getJSONObject(i)
+                            // Keys embed the source device's playlist id; unmappable allows are dropped
+                            val target = KidsLiveAllowlist.remapTarget(obj.getString("targetKey"), restoredPlaylistIds)
+                                ?: continue
+                            kidsLiveAllowDao.insert(
+                                KidsLiveAllowEntity(obj.getLong("profileId"), obj.getString("kind"), target),
                             )
                         }
                     }

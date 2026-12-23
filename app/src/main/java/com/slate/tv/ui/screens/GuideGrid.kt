@@ -90,6 +90,17 @@ private val NoOpBringIntoViewSpec = object : BringIntoViewSpec {
 }
 
 /**
+ * Turns the guide into a channel picker: it shows [channels] instead of the profile's own guide,
+ * OK toggles the focused row's channel, and nothing plays.
+ */
+class GuideSelection(
+    val channels: List<GuideChannelModel>,
+    val statusOf: (channelKey: String) -> String,
+    val isAllowed: (channelKey: String) -> Boolean,
+    val onToggle: (channelKey: String) -> Unit,
+)
+
+/**
  * 2D programme guide: channels down, time across. Every row shares one horizontal scroll
  * state, so D-pad focus moving through a row scrolls the whole grid, while vertical moves
  * keep the horizontal time window locked across channels.
@@ -103,6 +114,8 @@ fun GuideGrid(
     onPlayRequest: (PlaybackRequest) -> Unit,
     isKidsProfile: Boolean = false,
     guideEnterRequester: FocusRequester? = null,
+    onManageKidsChannels: (() -> Unit)? = null,
+    selection: GuideSelection? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -126,10 +139,18 @@ fun GuideGrid(
     var cursorTimeMs by remember(windowStartMs) { mutableLongStateOf(nowMs) }
 
     LaunchedEffect(refreshNonce) {
-        channels = repository.getGuideChannels()
+        if (selection == null) channels = repository.getGuideChannels()
         programmes.clear()
         focused = null
         lastFocusedIndex = null
+    }
+    val list = selection?.channels ?: channels
+    // A different set of rows (another category in the picker) starts from the top
+    LaunchedEffect(selection?.channels) {
+        if (selection == null) return@LaunchedEffect
+        focused = null
+        lastFocusedIndex = null
+        listState.scrollToItem(0)
     }
 
     // Entering the grid (e.g. Down from the tabs or returning from player) lands on the
@@ -138,8 +159,8 @@ fun GuideGrid(
     val rowRequesters = remember { mutableMapOf<Int, FocusRequester>() }
 
     // Load guide rows a page at a time as the list scrolls
-    LaunchedEffect(channels, windowStartMs) {
-        val list = channels ?: return@LaunchedEffect
+    LaunchedEffect(list, windowStartMs) {
+        if (list == null) return@LaunchedEffect
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { first ->
@@ -161,16 +182,17 @@ fun GuideGrid(
             }
     }
 
-    val list = channels
     when {
         list == null -> SlateLoadingState(message = "Loading guide…")
         list.isEmpty() -> SlateEmptyState(
-            title = if (isKidsProfile) "Live TV Hidden for Kids" else "No Guide Data",
-            subtitle = if (isKidsProfile) {
-                "Live TV is hidden for Kids profiles."
-            } else {
-                "Your playlist didn't include an XMLTV guide, or it hasn't synced yet."
+            title = if (isKidsProfile) "No Channels Yet" else "No Guide Data",
+            subtitle = when {
+                !isKidsProfile -> "Your playlist didn't include an XMLTV guide, or it hasn't synced yet."
+                onManageKidsChannels != null -> "A parent can add channels and categories for this profile."
+                else -> "A parent can add channels from their own profile: Profiles → Manage Profiles."
             },
+            actionLabel = if (isKidsProfile && onManageKidsChannels != null) "Add Channels" else null,
+            onAction = onManageKidsChannels.takeIf { isKidsProfile },
         )
         else -> Column(modifier = modifier.fillMaxSize().background(colors.canvas)) {
             GuideFocusHeader(focused = focused, nowMs = nowMs)
@@ -237,15 +259,24 @@ fun GuideGrid(
                                 }
                             }
                         },
+                        selectionStatus = selection?.statusOf?.invoke(channel.channelKey),
+                        isAllowed = selection?.isAllowed?.invoke(channel.channelKey) == true,
                         onSelect = { prog ->
                             when {
+                                selection != null -> selection.onToggle(channel.channelKey)
                                 prog.endMs <= nowMs && canReplay(channel, prog, nowMs) -> scope.launch {
                                     repository.buildCatchUpPlaybackRequest(channel.channelKey, prog)?.let(onPlayRequest)
                                 }
                                 prog.endMs > nowMs -> onPlayLive(channel.channelKey)
                             }
                         },
-                        onPlayChannelFallback = { onPlayLive(channel.channelKey) },
+                        onPlayChannelFallback = {
+                            if (selection != null) {
+                                selection.onToggle(channel.channelKey)
+                            } else {
+                                onPlayLive(channel.channelKey)
+                            }
+                        },
                     )
                 }
             }
@@ -339,6 +370,8 @@ private fun GuideRow(
     onFocus: (prog: GuideProgrammeModel, isHorizontalMove: Boolean, startPx: Int, endPx: Int) -> Unit,
     onSelect: (GuideProgrammeModel) -> Unit,
     onPlayChannelFallback: () -> Unit,
+    selectionStatus: String? = null,
+    isAllowed: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     val type = SlateTheme.typography
@@ -412,12 +445,12 @@ private fun GuideRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = listOfNotNull(
+                    text = selectionStatus ?: listOfNotNull(
                         channel.channelNum.takeIf { it > 0 }?.toString(),
                         "Replay ${channel.catchUpDays}d".takeIf { channel.catchUpDays > 0 },
                     ).joinToString(" · "),
                     style = type.techReadout,
-                    color = colors.inkMuted,
+                    color = if (isAllowed) colors.inkPrimary else colors.inkMuted,
                     maxLines = 1,
                 )
             }
@@ -478,7 +511,7 @@ private fun GuideRow(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "No guide info · Watch Live",
+                                        text = selectionStatus ?: "No guide info · Watch Live",
                                         style = type.techReadout,
                                         color = colors.inkMuted,
                                         maxLines = 1,

@@ -80,8 +80,8 @@ class KidsFilterTest {
         val disney = makeChannel("1:live:10")
         val news = makeChannel("1:live:20")
 
-        assertFalse(KidsFilter.isSafeLiveForKids(disney, emptySet()))
-        assertTrue(KidsFilter.isSafeLiveForKids(disney, setOf("1:live:10")))
-        assertFalse(KidsFilter.isSafeLiveForKids(news, setOf("1:live:10")))
+        assertFalse(KidsFilter.isSafeLiveForKids(disney, KidsLiveAllowlist()))
+        assertTrue(KidsFilter.isSafeLiveForKids(disney, KidsLiveAllowlist(channelKeys = setOf("1:live:10"))))
+        assertFalse(KidsFilter.isSafeLiveForKids(news, KidsLiveAllowlist(channelKeys = setOf("1:live:10"))))
     }
 }

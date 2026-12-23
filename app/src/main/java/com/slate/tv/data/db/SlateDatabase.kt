@@ -24,12 +24,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SearchIndexFts::class,
         ProfileEntity::class,
         ChannelPrefsEntity::class,
+        KidsLiveAllowEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
         AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4, spec = SlateDatabase.Migration3To4::class),
     ],
 )
 abstract class SlateDatabase : RoomDatabase() {
@@ -44,6 +46,7 @@ abstract class SlateDatabase : RoomDatabase() {
     abstract fun searchDao(): SearchDao
     abstract fun profileDao(): ProfileDao
     abstract fun channelPrefsDao(): ChannelPrefsDao
+    abstract fun kidsLiveAllowDao(): KidsLiveAllowDao
 
     /**
      * v2 introduces profiles. Existing history/saved/affinity rows default to profile 1,
@@ -57,6 +60,20 @@ abstract class SlateDatabase : RoomDatabase() {
                 INSERT OR REPLACE INTO channel_prefs (profileId, channelKey, isFavorite, lastWatchedAtMs, watchCount)
                 SELECT 1, channelKey, isFavorite, lastWatchedAtMs, watchCount FROM live_channels
                 WHERE isFavorite = 1 OR lastWatchedAtMs > 0
+                """.trimIndent(),
+            )
+        }
+    }
+
+    /** v4 gives Kids approvals their own table; until now they were the Kids profile's favorites. */
+    class Migration3To4 : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO kids_live_allow (profileId, kind, targetKey)
+                SELECT cp.profileId, 'CHANNEL', cp.channelKey FROM channel_prefs cp
+                INNER JOIN profiles p ON p.id = cp.profileId
+                WHERE p.isKids = 1 AND cp.isFavorite = 1
                 """.trimIndent(),
             )
         }

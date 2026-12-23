@@ -698,7 +698,7 @@ internal class CatalogSyncer(
                     channelNum = s.num,
                     name = s.name,
                     categoryId = s.categoryId,
-                    categoryName = categoryNameById[s.categoryId] ?: "Live TV",
+                    categoryName = categoryNameById[s.categoryId] ?: prev?.categoryName ?: "Live TV",
                     logoUrl = s.streamIcon,
                     epgChannelId = s.epgChannelId,
                     streamUrl = s.streamUrl,

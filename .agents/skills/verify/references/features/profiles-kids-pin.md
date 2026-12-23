@@ -19,7 +19,9 @@
   - Triggering `Parental PIN Required` from `Who's watching?` (Kids → Adult) AND from `Settings` strictly traps focus on the keypad (never leaking behind the scrim).
   - Entering a wrong PIN displays a clear inline error and resets entry while keeping keypad focus active; pressing `BACK` cancels cleanly without unlocking.
 - **Manage Profiles & banners:** Adult profiles expose PIN management; `DPAD_UP` from footer actions moves cleanly to the profile controls above; profile status toasts never overlap the bottom action bar.
-- **Kids content security:** Kids profiles enforce age-appropriate filtering across Search, Movies, Series, and Streaming, and hide Live TV with Kids-mode copy.
+- **Kids content security:** Kids profiles enforce age-appropriate filtering across Search, Movies, Series, and Streaming.
+- **Kids Live TV allowlist:** Nothing is allowed by default. Only channels or whole playlist categories a parent allows appear or play (Guide, list tabs, Search, Home, Library, channel up/down). Allowed categories cover channels added by later syncs; adult categories are never listed.
+- **Kids Live TV editor:** Opens from `Manage Profiles` → Kids tile `Live TV` (adult profile), or from the Kids profile's empty Live TV `Add Channels` action, behind the parent PIN. With no PIN set anywhere it cannot be opened from Kids mode. Category chips (`✓` when allowed) over the Guide; `Allow whole category` / `Remove category`; OK on a programme toggles its channel; `BACK` or `Done` closes. Focus stays trapped in the editor.
 
 ## What usually lies
 - Stacked modals (`PinDialog` over `ProfilesScreen`) are a frequent source of background focus leaks — always test PIN entry when switching from Kids → Adult inside `Who's watching?`, not only from `Settings`.

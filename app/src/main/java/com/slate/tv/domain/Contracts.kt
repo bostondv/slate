@@ -109,6 +109,8 @@ interface SlateRepositoryContract {
     suspend fun deleteProfile(profileId: Long): Boolean = false
     suspend fun setProfilePin(profileId: Long, pin: String?) {}
     suspend fun setKidsChannelApproved(profileId: Long, channelKey: String, approved: Boolean) {}
+    suspend fun setKidsCategoryApproved(profileId: Long, playlistId: Long, categoryId: String, approved: Boolean) {}
+    suspend fun getKidsLiveEditor(profileId: Long): KidsLiveEditorModel = KidsLiveEditorModel()
 
     // Phase 3: User-Owned Sync / Backup
     suspend fun exportEncryptedBackup(passphrase: String): String = ""

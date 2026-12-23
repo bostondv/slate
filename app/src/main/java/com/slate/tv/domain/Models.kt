@@ -134,6 +134,25 @@ data class GuideChannelModel(
     val catchUpDays: Int,
 )
 
+data class KidsLiveCategoryModel(
+    val key: String,
+    val playlistId: Long,
+    val categoryId: String,
+    val name: String,
+)
+
+data class KidsLiveChannelModel(
+    val categoryKey: String,
+    val channel: GuideChannelModel,
+)
+
+/** Everything a parent may allow for a Kids profile. Adult content is never listed. */
+data class KidsLiveEditorModel(
+    val categories: List<KidsLiveCategoryModel> = emptyList(),
+    val channels: List<KidsLiveChannelModel> = emptyList(),
+    val allowlist: KidsLiveAllowlist = KidsLiveAllowlist(),
+)
+
 data class GuideProgrammeModel(
     val epgChannelId: String,
     val title: String,

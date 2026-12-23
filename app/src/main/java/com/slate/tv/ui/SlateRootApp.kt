@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
+import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
 import com.slate.tv.domain.SlateRepositoryContract
@@ -39,6 +41,7 @@ import com.slate.tv.ui.screens.CatalogSectionScreen
 import com.slate.tv.ui.screens.DetailScreen
 import com.slate.tv.ui.screens.HomeScreen
 import com.slate.tv.ui.screens.LibraryScreen
+import com.slate.tv.ui.screens.KidsLiveEditorScreen
 import com.slate.tv.ui.screens.LiveTvScreen
 import com.slate.tv.ui.screens.PinDialog
 import com.slate.tv.ui.screens.ProfilesScreen
@@ -113,6 +116,7 @@ fun SlateRootApp(
         activePlayback == null,
         uiState.showQrSetup,
         uiState.showProfiles,
+        uiState.kidsLiveEditor == null,
         uiState.pinPrompt == null,
     ) {
         if (
@@ -120,9 +124,12 @@ fun SlateRootApp(
             activePlayback != null ||
             uiState.showQrSetup ||
             uiState.showProfiles ||
+            uiState.kidsLiveEditor != null ||
             uiState.pinPrompt != null
         ) {
-            if (uiState.showQrSetup || uiState.showProfiles) shellOverlayWasOpen = true
+            if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null) {
+                shellOverlayWasOpen = true
+            }
             return@LaunchedEffect
         }
         if (activeDetailKey != null) {
@@ -164,6 +171,7 @@ fun SlateRootApp(
     BackHandler(
         enabled = !uiState.showQrSetup &&
             !uiState.showProfiles &&
+            uiState.kidsLiveEditor == null &&
             uiState.pinPrompt == null &&
             uiState.detailStack.isNotEmpty(),
     ) {
@@ -173,6 +181,7 @@ fun SlateRootApp(
     BackHandler(
         enabled = !uiState.showQrSetup &&
             !uiState.showProfiles &&
+            uiState.kidsLiveEditor == null &&
             uiState.pinPrompt == null &&
             uiState.detailStack.isEmpty() &&
             !railFocused,
@@ -183,6 +192,7 @@ fun SlateRootApp(
     BackHandler(
         enabled = !uiState.showQrSetup &&
             !uiState.showProfiles &&
+            uiState.kidsLiveEditor == null &&
             uiState.pinPrompt == null &&
             uiState.detailStack.isEmpty() &&
             railFocused &&
@@ -219,108 +229,117 @@ fun SlateRootApp(
                     .focusRequester(contentFocusRequester)
                     .focusGroup(),
             ) {
-                when (uiState.activeDestination) {
-                    NavDestination.SEARCH -> SearchScreen(
-                        repository = repository,
-                        onOpenDetail = viewModel::openDetail,
-                        onPlayLive = viewModel::playLive,
-                    )
+                // Sections hold rows in composition; rebuild them when the profile changes so
+                // nothing loaded for another profile stays on screen.
+                key(activeProfile?.id) {
+                    when (uiState.activeDestination) {
+                        NavDestination.SEARCH -> SearchScreen(
+                            repository = repository,
+                            onOpenDetail = viewModel::openDetail,
+                            onPlayLive = viewModel::playLive,
+                        )
 
-                    NavDestination.HOME -> {
-                        val isHomeReturnTarget = !uiState.isBootstrapping &&
-                            activePlayback == null &&
-                            activeDetailKey == null &&
-                            !uiState.showQrSetup &&
-                            !uiState.showProfiles &&
-                            uiState.pinPrompt == null
-                        HomeScreen(
+                        NavDestination.HOME -> {
+                            val isHomeReturnTarget = !uiState.isBootstrapping &&
+                                activePlayback == null &&
+                                activeDetailKey == null &&
+                                !uiState.showQrSetup &&
+                                !uiState.showProfiles &&
+                                uiState.kidsLiveEditor == null &&
+                                uiState.pinPrompt == null
+                            HomeScreen(
+                                repository = repository,
+                                syncProgress = syncProgress,
+                                refreshNonce = uiState.refreshNonce,
+                                onOpenDetail = viewModel::openDetail,
+                                onPlayVod = onPlayVod,
+                                onPlayLive = viewModel::playLive,
+                                onOpenQrSetup = viewModel::openQrSetup,
+                                lastPlayedKey = uiState.lastPlayedKey,
+                                isReturnTarget = isHomeReturnTarget,
+                                onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
+                            )
+                        }
+
+                        NavDestination.LIVE_TV -> LiveTvScreen(
+                            repository = repository,
+                            syncProgress = syncProgress,
+                            refreshNonce = uiState.refreshNonce,
+                            onPlayLive = viewModel::playLive,
+                            onOpenVod = viewModel::openDetail,
+                            onChannelsUpdated = viewModel::updateCachedLiveChannels,
+                            onPlayRequest = viewModel::playRequest,
+                            onManageKidsChannels = activeProfile
+                                ?.takeIf { it.isKids && KidsLiveGate.resolve(it, it, allProfiles) != KidsLiveGate.Blocked }
+                                ?.let { kid -> { viewModel.requestEditKidsLive(kid) } },
+                        )
+
+                        NavDestination.MOVIES -> CatalogSectionScreen(
+                            mediaType = MediaType.MOVIE,
                             repository = repository,
                             syncProgress = syncProgress,
                             refreshNonce = uiState.refreshNonce,
                             onOpenDetail = viewModel::openDetail,
                             onPlayVod = onPlayVod,
                             onPlayLive = viewModel::playLive,
-                            onOpenQrSetup = viewModel::openQrSetup,
+                        )
+
+                        NavDestination.SERIES -> CatalogSectionScreen(
+                            mediaType = MediaType.SERIES,
+                            repository = repository,
+                            syncProgress = syncProgress,
+                            refreshNonce = uiState.refreshNonce,
+                            onOpenDetail = viewModel::openDetail,
+                            onPlayVod = onPlayVod,
+                            onPlayLive = viewModel::playLive,
+                        )
+
+                        NavDestination.PROVIDERS -> ProvidersScreen(
+                            repository = repository,
+                            syncProgress = syncProgress,
+                            refreshNonce = uiState.refreshNonce,
+                            onOpenDetail = viewModel::openDetail,
+                            onPlayVod = onPlayVod,
+                            onPlayLive = viewModel::playLive,
+                        )
+
+                        NavDestination.LIBRARY -> LibraryScreen(
+                            repository = repository,
+                            syncProgress = syncProgress,
+                            refreshNonce = uiState.refreshNonce,
+                            onOpenDetail = viewModel::openDetail,
+                            onPlayVod = onPlayVod,
+                            onPlayLive = viewModel::playLive,
                             lastPlayedKey = uiState.lastPlayedKey,
-                            isReturnTarget = isHomeReturnTarget,
+                            isReturnTarget = activePlayback == null &&
+                                activeDetailKey == null &&
+                                !uiState.showQrSetup &&
+                                !uiState.showProfiles &&
+                                uiState.kidsLiveEditor == null &&
+                                uiState.pinPrompt == null,
                             onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
                         )
+
+                        NavDestination.SETTINGS -> SettingsScreen(
+                            repository = repository,
+                            activePlaylist = activePlaylist,
+                            allPlaylists = allPlaylists,
+                            playbackSettings = playbackSettings,
+                            syncProgress = syncProgress,
+                            activeProfile = activeProfile,
+                            setupUrl = setupUrl,
+                            onOpenQrSetup = {
+                                qrSetupFromBackup = false
+                                viewModel.openQrSetup()
+                            },
+                            onOpenBackupQrSetup = {
+                                qrSetupFromBackup = true
+                                viewModel.openQrSetup()
+                            },
+                            onOpenProfiles = viewModel::openProfiles,
+                            onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                        )
                     }
-
-                    NavDestination.LIVE_TV -> LiveTvScreen(
-                        repository = repository,
-                        syncProgress = syncProgress,
-                        refreshNonce = uiState.refreshNonce,
-                        onPlayLive = viewModel::playLive,
-                        onOpenVod = viewModel::openDetail,
-                        onChannelsUpdated = viewModel::updateCachedLiveChannels,
-                        onPlayRequest = viewModel::playRequest,
-                    )
-
-                    NavDestination.MOVIES -> CatalogSectionScreen(
-                        mediaType = MediaType.MOVIE,
-                        repository = repository,
-                        syncProgress = syncProgress,
-                        refreshNonce = uiState.refreshNonce,
-                        onOpenDetail = viewModel::openDetail,
-                        onPlayVod = onPlayVod,
-                        onPlayLive = viewModel::playLive,
-                    )
-
-                    NavDestination.SERIES -> CatalogSectionScreen(
-                        mediaType = MediaType.SERIES,
-                        repository = repository,
-                        syncProgress = syncProgress,
-                        refreshNonce = uiState.refreshNonce,
-                        onOpenDetail = viewModel::openDetail,
-                        onPlayVod = onPlayVod,
-                        onPlayLive = viewModel::playLive,
-                    )
-
-                    NavDestination.PROVIDERS -> ProvidersScreen(
-                        repository = repository,
-                        syncProgress = syncProgress,
-                        refreshNonce = uiState.refreshNonce,
-                        onOpenDetail = viewModel::openDetail,
-                        onPlayVod = onPlayVod,
-                        onPlayLive = viewModel::playLive,
-                    )
-
-                    NavDestination.LIBRARY -> LibraryScreen(
-                        repository = repository,
-                        syncProgress = syncProgress,
-                        refreshNonce = uiState.refreshNonce,
-                        onOpenDetail = viewModel::openDetail,
-                        onPlayVod = onPlayVod,
-                        onPlayLive = viewModel::playLive,
-                        lastPlayedKey = uiState.lastPlayedKey,
-                        isReturnTarget = activePlayback == null &&
-                            activeDetailKey == null &&
-                            !uiState.showQrSetup &&
-                            !uiState.showProfiles &&
-                            uiState.pinPrompt == null,
-                        onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
-                    )
-
-                    NavDestination.SETTINGS -> SettingsScreen(
-                        repository = repository,
-                        activePlaylist = activePlaylist,
-                        allPlaylists = allPlaylists,
-                        playbackSettings = playbackSettings,
-                        syncProgress = syncProgress,
-                        activeProfile = activeProfile,
-                        setupUrl = setupUrl,
-                        onOpenQrSetup = {
-                            qrSetupFromBackup = false
-                            viewModel.openQrSetup()
-                        },
-                        onOpenBackupQrSetup = {
-                            qrSetupFromBackup = true
-                            viewModel.openQrSetup()
-                        },
-                        onOpenProfiles = viewModel::openProfiles,
-                        onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
-                    )
                 }
             } }
 
@@ -362,6 +381,7 @@ fun SlateRootApp(
                         modifier = if (
                             activePlayback == null &&
                             !uiState.showProfiles &&
+                            uiState.kidsLiveEditor == null &&
                             !uiState.showQrSetup &&
                             uiState.pinPrompt == null
                         ) {
@@ -377,6 +397,7 @@ fun SlateRootApp(
             if (uiState.showProfiles) {
                 val profilesTopMost = activePlayback == null &&
                     !uiState.showQrSetup &&
+                    uiState.kidsLiveEditor == null &&
                     uiState.pinPrompt == null
                 ProfilesScreen(
                     profiles = allProfiles,
@@ -385,9 +406,23 @@ fun SlateRootApp(
                     onCreateProfile = viewModel::createProfile,
                     onDeleteProfile = viewModel::deleteProfile,
                     onUpdateProfilePin = viewModel::updateProfilePin,
+                    onEditKidsLive = viewModel::requestEditKidsLive,
                     isTopMostModal = profilesTopMost,
                     onBack = viewModel::closeProfiles,
                     modifier = if (profilesTopMost) Modifier.trapFocus() else Modifier,
+                )
+            }
+
+            // Parent editor for a Kids profile's Live TV allowlist (opened only through the PIN gate)
+            val kidsLiveEditor = uiState.kidsLiveEditor
+            if (kidsLiveEditor != null) {
+                val editorTopMost = activePlayback == null && uiState.pinPrompt == null
+                BackHandler(enabled = editorTopMost) { viewModel.closeKidsLiveEditor() }
+                KidsLiveEditorScreen(
+                    profile = kidsLiveEditor,
+                    repository = repository,
+                    onDone = viewModel::closeKidsLiveEditor,
+                    modifier = if (editorTopMost) Modifier.trapFocus() else Modifier,
                 )
             }
 
