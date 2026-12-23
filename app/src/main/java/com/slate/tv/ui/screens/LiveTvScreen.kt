@@ -134,19 +134,24 @@ fun LiveTvScreen(
     }
     val intFormat = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
+    var categoriesLoaded by remember { mutableStateOf(false) }
+
     LaunchedEffect(syncProgress.lastSyncMs, refreshNonce) {
-        categories = repository.getLiveCategories()
-        if (categories.none { it.categoryId == selectedCategoryId }) {
-            selectedCategoryId = categories.firstOrNull()?.categoryId
+        val loadedCategories = repository.getLiveCategories()
+        categories = loadedCategories
+        if (loadedCategories.none { it.categoryId == selectedCategoryId }) {
+            selectedCategoryId = loadedCategories.firstOrNull()?.categoryId
         }
+        categoriesLoaded = true
     }
 
-    LaunchedEffect(selectedSubTab, selectedCategoryId, syncProgress.lastSyncMs, refreshNonce) {
+    LaunchedEffect(selectedSubTab, selectedCategoryId, categoriesLoaded, syncProgress.lastSyncMs, refreshNonce) {
         if (selectedSubTab == LiveSubTab.GUIDE) {
             // Guide zapping steps through every channel, not whichever category was browsed last
             onChannelsUpdated(repository.getLiveChannels(subTab = LiveSubTab.ALL, categoryId = null))
             return@LaunchedEffect
         }
+        if (selectedSubTab == LiveSubTab.CATEGORIES && !categoriesLoaded) return@LaunchedEffect
         isLoading = channels.isEmpty()
         val loaded = repository.getLiveChannels(
             subTab = selectedSubTab,

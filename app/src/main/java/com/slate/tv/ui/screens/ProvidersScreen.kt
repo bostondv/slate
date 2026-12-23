@@ -8,15 +8,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
@@ -62,6 +64,7 @@ fun ProvidersScreen(
     val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
 
+    val scope = rememberCoroutineScope()
     val columnListState = remember(selectedProvider) { LazyListState() }
     val carouselStates = rememberCarouselScrollStates(pageKey = selectedProvider)
 
@@ -155,13 +158,34 @@ fun ProvidersScreen(
                         }
                     }
 
-                    items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                    itemsIndexed(rows, key = { _, it -> it.id }, contentType = { _, it -> it.cardStyle }) { rowIndex, row ->
+                        // Returning focus to the first shelf after Hero scrolling must reveal the full Hero stage
+                        val rowVodFocus = remember(rowIndex, onVodFocus, columnListState) {
+                            { card: MediaCardModel ->
+                                if (rowIndex == 0 &&
+                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    scope.launch { columnListState.scrollToItem(0) }
+                                }
+                                onVodFocus(card)
+                            }
+                        }
+                        val rowLiveFocus = remember(rowIndex, onLiveFocus, columnListState) {
+                            { live: LiveCardModel ->
+                                if (rowIndex == 0 &&
+                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    scope.launch { columnListState.scrollToItem(0) }
+                                }
+                                onLiveFocus(live)
+                            }
+                        }
                         ShelfRowSection(
                             row = row,
                             onVodClick = onVodClick,
                             onLiveClick = onLiveClick,
-                            onVodFocus = onVodFocus,
-                            onLiveFocus = onLiveFocus,
+                            onVodFocus = rowVodFocus,
+                            onLiveFocus = rowLiveFocus,
                             showMediaTypeTag = true,
                             rowListState = carouselStates.stateFor(row.id),
                         )

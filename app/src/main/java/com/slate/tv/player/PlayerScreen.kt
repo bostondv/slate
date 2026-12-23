@@ -401,7 +401,7 @@ fun PlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(SlatePlayerColors.Canvas)
-            // onPreviewKeyEvent must wrap the focus target so it still sees keys when the canvas itself is focused.
+            // onPreviewKeyEvent wraps the whole player so keys from any child focus target (canvas sink, OSD, drawers) bubble through it
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val native = keyEvent.nativeKeyEvent
@@ -543,10 +543,17 @@ fun PlayerScreen(
                         }
                     }
                 }
-            }
-            .focusRequester(canvasFocusRequester)
-            .focusable(enabled = canvasFocusable),
+            },
     ) {
+        // Dedicated child focus target when OSD, drawers, errors, and Up Next are hidden so key events
+        // reliably bubble up to the parent Box's onPreviewKeyEvent on Compose TV.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusRequester(canvasFocusRequester)
+                .focusable(enabled = canvasFocusable),
+        )
+
         // Video Surface: Media3 PlayerView by default, or LibVLC VLCVideoLayout when fallback is active
         if (uiState.usingVlcFallback) {
             AndroidView(

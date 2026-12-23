@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 private data class TmdbGenreOption(val id: Int?, val label: String)
 
@@ -126,6 +129,7 @@ fun CatalogSectionScreen(
     var selectedGenreId by remember(mediaType) { mutableStateOf<Int?>(null) }
     var selectedProviderBit by remember(mediaType) { mutableStateOf<Long?>(ProviderBits.MAJOR_PROVIDERS.first().bit) }
     var categories by remember(mediaType) { mutableStateOf<List<VodCategoryEntity>>(emptyList()) }
+    var categoriesLoaded by remember(mediaType) { mutableStateOf(false) }
     var selectedCategoryId by remember(mediaType) { mutableStateOf<String?>(null) }
     var userPickedCategory by remember(mediaType) { mutableStateOf(false) }
 
@@ -135,6 +139,7 @@ fun CatalogSectionScreen(
     val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
 
+    val scope = rememberCoroutineScope()
     val pageKey = mediaType to selectedSubTab
     val columnListState = remember(pageKey) { LazyListState() }
     val gridState = remember(mediaType, selectedSubTab, selectedGenreId, selectedCategoryId) { LazyGridState() }
@@ -170,12 +175,14 @@ fun CatalogSectionScreen(
     }
 
     LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
-        categories = repository.getVodCategories(mediaType)
-        if (categories.isEmpty()) {
+        val loadedCategories = repository.getVodCategories(mediaType)
+        categories = loadedCategories
+        if (loadedCategories.isEmpty()) {
             selectedCategoryId = null
-        } else if (selectedCategoryId == null || categories.none { it.categoryId == selectedCategoryId }) {
-            selectedCategoryId = categories.first().categoryId
+        } else if (selectedCategoryId == null || loadedCategories.none { it.categoryId == selectedCategoryId }) {
+            selectedCategoryId = loadedCategories.first().categoryId
         }
+        categoriesLoaded = true
         // Whole library (matched or not), not just the TMDB-matched Genres subset
         sectionTotalCount = repository.getVodCount(mediaType)
     }
@@ -186,9 +193,11 @@ fun CatalogSectionScreen(
         selectedGenreId,
         selectedProviderBit,
         selectedCategoryId,
+        categoriesLoaded,
         syncProgress.lastSyncMs,
         refreshNonce,
     ) {
+        if (selectedSubTab == CatalogSubTab.FOLDERS && !categoriesLoaded) return@LaunchedEffect
         isLoading = true
         val (hero, feedRows) = repository.buildCatalogSectionFeed(
             mediaType = mediaType,
@@ -437,13 +446,35 @@ fun CatalogSectionScreen(
                         }
                     }
 
-                    items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                    itemsIndexed(rows, key = { _, it -> it.id }, contentType = { _, it -> it.cardStyle }) { rowIndex, row ->
+                        val rowVodFocus = remember(rowIndex, onVodFocus, columnListState, selectedSubTab) {
+                            { card: MediaCardModel ->
+                                if (rowIndex == 0 &&
+                                    selectedSubTab == CatalogSubTab.DISCOVER &&
+                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    scope.launch { columnListState.scrollToItem(0) }
+                                }
+                                onVodFocus(card)
+                            }
+                        }
+                        val rowLiveFocus = remember(rowIndex, onLiveFocus, columnListState, selectedSubTab) {
+                            { live: LiveCardModel ->
+                                if (rowIndex == 0 &&
+                                    selectedSubTab == CatalogSubTab.DISCOVER &&
+                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
+                                ) {
+                                    scope.launch { columnListState.scrollToItem(0) }
+                                }
+                                onLiveFocus(live)
+                            }
+                        }
                         ShelfRowSection(
                             row = row,
                             onVodClick = onVodClick,
                             onLiveClick = onLiveClick,
-                            onVodFocus = onVodFocus,
-                            onLiveFocus = onLiveFocus,
+                            onVodFocus = rowVodFocus,
+                            onLiveFocus = rowLiveFocus,
                             showMediaTypeTag = false,
                             rowListState = carouselStates.stateFor(row.id),
                         )

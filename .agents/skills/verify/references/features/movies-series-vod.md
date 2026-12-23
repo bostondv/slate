@@ -11,6 +11,7 @@
 
 ## D-pad & runtime checks
 - **Scoped totals:** `Movies` displays only the movie count; `Series` displays only the series count. Under a Kids profile, both totals reflect only Kids-allowlisted items.
+- **Hero reveal:** On `Discover`, scroll down several shelves, then `DPAD_UP` back to the first shelf: the full hero is visible again.
 - **Vertical grid navigation:** In `Genres` and `Browse All`, scroll rapidly down multiple rows — focus stays clearly visible and centered with zero clipped or broken posters; `DPAD_LEFT` from column 0 opens the sidebar rail; switching chips resets grid scroll to row 0.
 - **Sub-nav active-tab entry:** From row 0 of `Genres` or `Browse All`, `DPAD_UP` focuses the active tab (confirm with `DPAD_CENTER`).
 - **Kids filtering:** Under a Kids profile, `Browse All` omits mature, restricted, or zero-item category chips completely, and `Genres` displays only age-appropriate allowlisted titles.

@@ -497,8 +497,20 @@ class SlateRepository(
             val builtFor = profileId
             val generation = kidsAllowGeneration.get()
             // Independent reads run concurrently (WAL allows parallel readers)
-            val moviesD = async { vodDao.getAllActiveMatchedItemsByMediaType("MOVIE") }
-            val seriesD = async { vodDao.getAllActiveMatchedItemsByMediaType("SERIES") }
+            val moviesD = async {
+                if (isKids) {
+                    vodDao.getAllActiveKidsMatchedItemsByMediaType("MOVIE")
+                } else {
+                    vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
+                }
+            }
+            val seriesD = async {
+                if (isKids) {
+                    vodDao.getAllActiveKidsMatchedItemsByMediaType("SERIES")
+                } else {
+                    vodDao.getAllActiveMatchedItemsByMediaType("SERIES")
+                }
+            }
             val channelsD = async { liveDao.getAllActiveChannels(profileId) }
             val epgD = async { loadCurrentAndNextEpgMap(nowMs) }
             val allowD = async { kidsAllowlist(builtFor) }
@@ -551,26 +563,59 @@ class SlateRepository(
         val nowMs = System.currentTimeMillis()
         val typeStr = mediaType.name
         val isKids = isKidsProfileActive()
-        val itemsD = async {
-            when (subTab) {
-                CatalogSubTab.FOLDERS -> vodDao.getAllActiveItemsByMediaType(typeStr)
-                CatalogSubTab.SAVED, CatalogSubTab.HISTORY -> {
-                    val hist = watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80)
-                    val sv = savedItemDao.getByMediaType(profileId, typeStr)
-                    val keys = (hist.map { it.itemKey } + sv.map { it.itemKey }).distinct()
-                    if (keys.isEmpty()) emptyList() else vodDao.getItemsByKeys(keys)
-                }
-                else -> vodDao.getAllActiveMatchedItemsByMediaType(typeStr)
-            }
-        }
         val categoriesD = async {
-            if (subTab == CatalogSubTab.FOLDERS) vodDao.getAllActiveCategories(typeStr) else emptyList()
+            if (subTab == CatalogSubTab.FOLDERS) {
+                if (isKids) {
+                    vodDao.getAllActiveKidsCategories(typeStr)
+                } else {
+                    vodDao.getAllActiveNonEmptyCategories(typeStr)
+                }
+            } else {
+                emptyList()
+            }
         }
         val historyD = async { watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80) }
         val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
         val affinitiesD = async { userAffinityDao.getAll(profileId).associate { it.tagKey to it.score } }
-        var items = itemsD.await()
         var categories = categoriesD.await()
+        val effectiveFolderCatId = if (subTab == CatalogSubTab.FOLDERS) {
+            categoryId?.takeIf { id -> categories.any { it.categoryId == id } }
+                ?: categories.firstOrNull()?.categoryId
+        } else {
+            categoryId
+        }
+        var items = when (subTab) {
+            CatalogSubTab.FOLDERS -> {
+                if (!effectiveFolderCatId.isNullOrBlank()) {
+                    if (isKids) {
+                        vodDao.getActiveKidsItemsByCategory(typeStr, effectiveFolderCatId)
+                    } else {
+                        vodDao.getActiveItemsByCategory(typeStr, effectiveFolderCatId)
+                    }
+                } else if (categories.isEmpty()) {
+                    if (isKids) {
+                        vodDao.getAllActiveKidsMatchedItemsByMediaType(typeStr)
+                    } else {
+                        vodDao.getAllActiveItemsByMediaType(typeStr)
+                    }
+                } else {
+                    emptyList()
+                }
+            }
+            CatalogSubTab.SAVED, CatalogSubTab.HISTORY -> {
+                val hist = historyD.await()
+                val sv = savedD.await()
+                val keys = (hist.map { it.itemKey } + sv.map { it.itemKey }).distinct()
+                if (keys.isEmpty()) emptyList() else vodDao.getItemsByKeys(keys)
+            }
+            else -> {
+                if (isKids) {
+                    vodDao.getAllActiveKidsMatchedItemsByMediaType(typeStr)
+                } else {
+                    vodDao.getAllActiveMatchedItemsByMediaType(typeStr)
+                }
+            }
+        }
         var history = historyD.await()
         var saved = savedD.await()
         val affinities = affinitiesD.await()
@@ -578,7 +623,9 @@ class SlateRepository(
         if (isKids) {
             items = items.filter { KidsFilter.isSafeForKids(it) }
             val allowedCategoryIds = items.mapTo(HashSet()) { it.categoryId }
-            categories = categories.filter { it.categoryId in allowedCategoryIds }
+            if (effectiveFolderCatId == null) {
+                categories = categories.filter { it.categoryId in allowedCategoryIds }
+            }
             val safeKeys = items.mapTo(HashSet()) { it.itemKey }
             history = history.filter { it.itemKey in safeKeys }
             saved = saved.filter { it.itemKey in safeKeys }
@@ -594,7 +641,7 @@ class SlateRepository(
             affinities = affinities,
             genreId = genreId,
             providerBit = providerBit,
-            categoryId = categoryId,
+            categoryId = effectiveFolderCatId,
             nowEpochMs = nowMs,
         )
     }
@@ -605,8 +652,16 @@ class SlateRepository(
         if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null to emptyList()
         val nowMs = System.currentTimeMillis()
         val isKids = isKidsProfileActive()
-        var movies = vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
-        var series = vodDao.getAllActiveMatchedItemsByMediaType("SERIES")
+        var movies = if (isKids) {
+            vodDao.getAllActiveKidsMatchedItemsByMediaType("MOVIE")
+        } else {
+            vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
+        }
+        var series = if (isKids) {
+            vodDao.getAllActiveKidsMatchedItemsByMediaType("SERIES")
+        } else {
+            vodDao.getAllActiveMatchedItemsByMediaType("SERIES")
+        }
 
         if (isKids) {
             movies = movies.filter { KidsFilter.isSafeForKids(it) }
@@ -670,19 +725,19 @@ class SlateRepository(
 
     override suspend fun getVodCategories(mediaType: MediaType): List<VodCategoryEntity> =
         withContext(Dispatchers.IO) {
-            val allCategories = vodDao.getAllActiveCategories(mediaType.name)
-            if (!isKidsProfileActive()) return@withContext allCategories
-            val allowedCategoryIds = vodDao.getAllActiveItemsByMediaType(mediaType.name)
-                .asSequence()
-                .filter { KidsFilter.isSafeForKids(it) }
-                .map { it.categoryId }
-                .toHashSet()
-            allCategories.filter { it.categoryId in allowedCategoryIds }
+            if (isKidsProfileActive()) {
+                vodDao.getAllActiveKidsCategories(mediaType.name)
+            } else {
+                vodDao.getAllActiveNonEmptyCategories(mediaType.name)
+            }
         }
 
     override suspend fun getVodCount(mediaType: MediaType): Int = withContext(Dispatchers.IO) {
-        if (!isKidsProfileActive()) return@withContext vodDao.countActiveByMediaType(mediaType.name)
-        vodDao.getAllActiveItemsByMediaType(mediaType.name).count { KidsFilter.isSafeForKids(it) }
+        if (isKidsProfileActive()) {
+            vodDao.countActiveKidsByMediaType(mediaType.name)
+        } else {
+            vodDao.countActiveByMediaType(mediaType.name)
+        }
     }
 
     override suspend fun getLiveCategories(): List<LiveCategoryEntity> =
@@ -720,10 +775,20 @@ class SlateRepository(
             if (channels.isEmpty()) return@withContext emptyList()
 
             val epgMap = loadCurrentAndNextEpgMap(nowMs)
-            val movieByTmdb = vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
-                .let { if (isKids) it.filter { m -> KidsFilter.isSafeForKids(m) } else it }
-                .mapNotNull { m -> m.tmdbId?.let { it to m } }
-                .toMap()
+            val epgTmdbIds = epgMap.values.asSequence()
+                .flatten()
+                .mapNotNull { it.matchedTmdbId }
+                .distinct()
+                .toList()
+            val movieByTmdb = if (epgTmdbIds.isEmpty()) {
+                emptyMap()
+            } else {
+                epgTmdbIds.chunked(500)
+                    .flatMap { batch -> vodDao.getAllActiveMatchedItemsByTmdbIds("MOVIE", batch) }
+                    .let { if (isKids) it.filter { m -> KidsFilter.isSafeForKids(m) } else it }
+                    .mapNotNull { m -> m.tmdbId?.let { it to m } }
+                    .toMap()
+            }
 
             channels.map { ch ->
                 RowEngine.toLiveCard(ch, epgMap[ch.epgChannelId].orEmpty(), movieByTmdb, nowMs)
@@ -1459,6 +1524,7 @@ class SlateRepository(
                         put("preferredAudioLanguage", settings.preferredAudioLanguage)
                         put("preferredSubtitleLanguage", settings.preferredSubtitleLanguage)
                         put("enableLoudnessNormalization", settings.enableLoudnessNormalization)
+                        put("preferVlcEngine", settings.preferVlcEngine)
                     },
                 )
                 put(
@@ -1764,6 +1830,7 @@ class SlateRepository(
                         preferredAudioLanguage = ps.optString("preferredAudioLanguage", "en"),
                         preferredSubtitleLanguage = ps.optString("preferredSubtitleLanguage", ""),
                         enableLoudnessNormalization = ps.optBoolean("enableLoudnessNormalization", false),
+                        preferVlcEngine = ps.optBoolean("preferVlcEngine", false),
                     ),
                 )
             }

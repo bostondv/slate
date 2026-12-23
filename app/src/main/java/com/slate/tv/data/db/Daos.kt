@@ -360,6 +360,64 @@ interface VodDao {
 
     @Query(
         """
+        SELECT c.* FROM vod_categories c
+        INNER JOIN playlists p ON p.id = c.playlistId
+        WHERE p.isActive = 1 AND c.mediaType = :mediaType
+          AND EXISTS (
+              SELECT 1 FROM vod_items v
+              INNER JOIN playlists p2 ON p2.id = v.playlistId
+              WHERE p2.isActive = 1 AND v.mediaType = :mediaType AND v.categoryId = c.categoryId
+          )
+        ORDER BY p.priority DESC, c.sortOrder ASC
+        """,
+    )
+    suspend fun getAllActiveNonEmptyCategories(mediaType: String): List<VodCategoryEntity>
+
+    @Query(
+        """
+        SELECT c.* FROM vod_categories c
+        INNER JOIN playlists p ON p.id = c.playlistId
+        WHERE p.isActive = 1 AND c.mediaType = :mediaType
+          AND EXISTS (
+              SELECT 1 FROM vod_items v
+              INNER JOIN playlists p2 ON p2.id = v.playlistId
+              WHERE p2.isActive = 1
+                AND v.mediaType = :mediaType
+                AND v.categoryId = c.categoryId
+                AND v.matchConfidence >= 2
+                AND UPPER(TRIM(v.certification)) IN ('G', 'PG', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG')
+          )
+        ORDER BY p.priority DESC, c.sortOrder ASC
+        """,
+    )
+    suspend fun getAllActiveKidsCategories(mediaType: String): List<VodCategoryEntity>
+
+    @Query(
+        """
+        SELECT v.* FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1 AND v.mediaType = :mediaType AND v.categoryId = :categoryId
+        ORDER BY v.qualityScore DESC, v.addedEpochSec DESC
+        """,
+    )
+    suspend fun getActiveItemsByCategory(mediaType: String, categoryId: String): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT v.* FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1
+          AND v.mediaType = :mediaType
+          AND v.categoryId = :categoryId
+          AND v.matchConfidence >= 2
+          AND UPPER(TRIM(v.certification)) IN ('G', 'PG', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG')
+        ORDER BY v.qualityScore DESC, v.addedEpochSec DESC
+        """,
+    )
+    suspend fun getActiveKidsItemsByCategory(mediaType: String, categoryId: String): List<VodItemEntity>
+
+    @Query(
+        """
         SELECT v.* FROM vod_items v
         INNER JOIN playlists p ON p.id = v.playlistId
         WHERE p.isActive = 1 AND v.mediaType = :mediaType
@@ -379,6 +437,18 @@ interface VodDao {
 
     @Query(
         """
+        SELECT COUNT(*) FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1
+          AND v.mediaType = :mediaType
+          AND v.matchConfidence >= 2
+          AND UPPER(TRIM(v.certification)) IN ('G', 'PG', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG')
+        """,
+    )
+    suspend fun countActiveKidsByMediaType(mediaType: String): Int
+
+    @Query(
+        """
         SELECT v.* FROM vod_items v
         INNER JOIN playlists p ON p.id = v.playlistId
         WHERE p.isActive = 1 AND v.mediaType = :mediaType AND v.matchConfidence > 0
@@ -386,6 +456,19 @@ interface VodDao {
         """,
     )
     suspend fun getAllActiveMatchedItemsByMediaType(mediaType: String): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT v.* FROM vod_items v
+        INNER JOIN playlists p ON p.id = v.playlistId
+        WHERE p.isActive = 1
+          AND v.mediaType = :mediaType
+          AND v.matchConfidence >= 2
+          AND UPPER(TRIM(v.certification)) IN ('G', 'PG', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG')
+        ORDER BY v.qualityScore DESC
+        """,
+    )
+    suspend fun getAllActiveKidsMatchedItemsByMediaType(mediaType: String): List<VodItemEntity>
 
     @Query(
         """
