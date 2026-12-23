@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,9 @@ fun HomeScreen(
     var activeHero by remember { mutableStateOf(cached?.first) }
     val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
     var rows by remember { mutableStateOf(cached?.second.orEmpty()) }
+
+    // The list only needs to know a hero exists; reading activeHero there would rebuild it on every focus settle
+    val showHero by remember { derivedStateOf { activeHero != null } }
 
     val scope = rememberCoroutineScope()
     val columnListState = rememberLazyListState()
@@ -218,7 +222,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(bottom = SlateSpace.s44),
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
-                    if (activeHero != null) {
+                    if (showHero) {
                         item(key = "hero_stage", contentType = "hero") {
                             val hero = activeHero!!
                             HeroStage(

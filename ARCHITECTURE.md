@@ -129,6 +129,31 @@ SLATE follows **Factory Records / Saville Archival Catalog Discipline** ([DESIGN
 
 ---
 
+## Compose Stability
+
+Audit with compiler reports from a clean release compile:
+
+```bash
+./gradlew --no-watch-fs :app:compileReleaseKotlin -Pslate.composeReports=true --rerun-tasks
+```
+
+Reports land in `app/build/compose_reports/` (`*-classes.txt`, `*-composables.txt`) and totals in `app/build/compose_metrics/`.
+
+**The bar**, for Home rails (`HomeScreen.kt`, `ShelfFeed.kt`, `HeroStage.kt`), `MediaCards.kt`, `GuideGrid.kt`, `LiveTvScreen.kt`, `SearchScreen.kt`, `DetailScreen.kt`, `domain/Models.kt` and `data/db/Entities.kt`: every restartable composable is skippable, and every unstable class or parameter is either fixed or listed below with its reason. Strong skipping compares unstable parameters by reference, so one matters when its value is rebuilt with equal contents.
+
+Fix with `@Immutable` / `@Stable`, or for `domain` types (no Compose imports) an entry in [app/compose_stability.conf](app/compose_stability.conf). Never mark a type that something mutates after creation.
+
+| Still unstable | Reason |
+| --- | --- |
+| `PlaybackRequest` | Consumed by the player, which is outside this audit. |
+| `KidsLiveEditorModel` | Consumed only by the parent channel editor, outside this audit. |
+| `GuideSelection` (class and `GuideGrid` param) | Its lambdas read changing state, so marking it stable could leave the picker stale. |
+| `GuideRow.programmes` | The same list instance stays in the state map until the guide reloads. |
+| `SourcePickerSection.sources`, `GenresAndCastSection.genres` / `cast` | Lists owned by one `TitleDetailModel`; they change only when the detail reloads with new contents. |
+| `rememberCarouselScrollStates.pageKey` | Returns a value, so it is never skipped; `remember` compares the key with `equals()`. |
+
+---
+
 ## 6. Automated Enforcement & Definition of Done
 
 Every change must pass all gates before merging or shipping an APK:

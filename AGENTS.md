@@ -57,6 +57,10 @@ If `snapshot-builder/` changed:
 ```bash
 cd snapshot-builder && python3 -m unittest test_snapshot
 ```
+Changes to Home rails, `MediaCards.kt`, `GuideGrid.kt`, `LiveTvScreen.kt`, `SearchScreen.kt`, `DetailScreen.kt` or their models must keep the [Compose stability bar](ARCHITECTURE.md#compose-stability). Audit with:
+```bash
+./gradlew --no-watch-fs :app:compileReleaseKotlin -Pslate.composeReports=true --rerun-tasks
+```
 UI, focus, player, sync or navigation changes also require the verify skill (below). Markdown-only changes need no checks.
 
 ---

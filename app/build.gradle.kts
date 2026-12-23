@@ -98,6 +98,15 @@ android {
     }
 }
 
+// Opt-in Compose compiler reports: ./gradlew --no-watch-fs :app:compileReleaseKotlin -Pslate.composeReports=true
+composeCompiler {
+    stabilityConfigurationFile = layout.projectDirectory.file("compose_stability.conf")
+    if (providers.gradleProperty("slate.composeReports").orNull == "true") {
+        reportsDestination = layout.buildDirectory.dir("compose_reports")
+        metricsDestination = layout.buildDirectory.dir("compose_metrics")
+    }
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
     arg("room.generateKotlin", "true")
