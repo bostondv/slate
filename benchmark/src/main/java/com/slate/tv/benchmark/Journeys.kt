@@ -18,8 +18,14 @@ class Journey(val prepare: () -> Unit, val run: (MutableList<Long>) -> Unit)
 
 private fun openChannel() {
     Tv.freshScreen("Live TV")
-    // Tabs sit above the list; step down into the first channel
-    Tv.press(KEYCODE_DPAD_DOWN, 600)
+    // Tabs sit above the list and the full channel list takes seconds to load: step down until a row has focus
+    val tabs = setOf("Guide", "Favorites", "Categories", "All")
+    repeat(20) {
+        val labels = Tv.focusedLabels()
+        if (labels.isNotEmpty() && labels.none { it in tabs }) return
+        Tv.press(KEYCODE_DPAD_DOWN, 700)
+    }
+    error("no channel row took focus: ${Tv.focusedLabels()}")
 }
 
 /** Waits for the player's next rendered first frame and records the delay since [sentAt]. */

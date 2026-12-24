@@ -104,8 +104,9 @@ object Tv {
     }
 
     private fun openRail(): Int {
-        repeat(6) {
-            railIndexWithin(400)?.let { return it }
+        repeat(6) { attempt ->
+            // Wait longer after a Back: a second one sent on a stale focus report would exit the app
+            railIndexWithin(if (attempt == 0) 500 else 3000)?.let { return it }
             // Back from content (or Detail) walks towards the rail; it is never pressed once there,
             // because Back on Home's rail exits the app.
             press(KeyEvent.KEYCODE_BACK, 900)
@@ -123,7 +124,7 @@ object Tv {
             // Accessibility can lag a busy main thread; re-open the rail if focus really left it
             at = railIndexWithin(1500) ?: openRail()
         }
-        check(at == want) { "could not reach $destination" }
+        check(at == want) { "could not reach $destination: rail index $at, focus ${focusedLabels()}" }
         press(KeyEvent.KEYCODE_DPAD_CENTER, 400)
         awaitContentFocus()
         SystemClock.sleep(settleMs)
