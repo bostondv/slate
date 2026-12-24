@@ -1,5 +1,6 @@
 package com.slate.tv.player
 
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -197,6 +198,23 @@ internal fun OsdActionButton(
 }
 
 /** Small label over the picture: status, buffering and skip feedback. */
+/** Looks pressed-ready because OK acts on it without moving focus. */
+@Composable
+internal fun SkipChip(text: String, modifier: Modifier = Modifier) {
+    val colors = SlateTheme.colors
+    Row(
+        modifier = modifier
+            .clip(SlateShapes.md)
+            .background(colors.ctaPrimaryBg)
+            .padding(horizontal = SlateSpace.s16, vertical = SlateSpace.s10),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+    ) {
+        Icon(Icons.Rounded.FastForward, contentDescription = null, tint = colors.ctaPrimaryInk, modifier = Modifier.size(20.dp))
+        Text(text = text, style = playerText(16, FontWeight.Bold), color = colors.ctaPrimaryInk)
+    }
+}
+
 @Composable
 internal fun PlayerChip(
     text: String,

@@ -64,6 +64,9 @@ interface SlateRepositoryContract {
     suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String? = null): List<LiveCardModel>
 
     /** Channels that have guide data, favorites first. Adult channels are excluded. */
+    /** Recap and intro times for an episode; empty when unknown or turned off. */
+    suspend fun getSkipSegments(request: PlaybackRequest): List<SkipSegment> = emptyList()
+
     suspend fun getGuideChannels(): List<GuideChannelModel> = emptyList()
 
     /** The channel a number on the remote stands for, if this profile may watch it. */

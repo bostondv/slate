@@ -202,6 +202,9 @@ data class TitleDetailModel(
     val resumeEpisodeId: String = "",
 )
 
+/** A recap or intro the viewer can jump past. */
+data class SkipSegment(val label: String, val startMs: Long, val endMs: Long)
+
 data class PlaybackRequest(
     val itemKey: String,
     val title: String,
@@ -250,6 +253,7 @@ data class PlaybackSettings(
     val enableLoudnessNormalization: Boolean = false,
     /** Default to the LibVLC engine instead of Media3 for every stream. */
     val preferVlcEngine: Boolean = false,
+    val offerSkipIntro: Boolean = true,
 )
 
 /** Channel groups that read the same, for example one per playlist, are one row and are hidden together. */

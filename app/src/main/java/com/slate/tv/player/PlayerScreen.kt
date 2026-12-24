@@ -1,5 +1,6 @@
 package com.slate.tv.player
 
+import com.slate.tv.domain.SkipSegment
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -74,6 +75,13 @@ internal const val POST_END_NEXT_COUNTDOWN_SEC = 5
 internal const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
 
 private const val TYPED_NUMBER_WAIT_MS = 1_500L
+private const val SKIP_OFFER_MS = 10_000L
+private const val SKIP_LAST_MS = 2_000L
+private val OkKeys = setOf(
+    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+    AndroidKeyEvent.KEYCODE_ENTER,
+    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+)
 
 /** Adds a digit; a leading zero or a sixth digit starts a new number. */
 internal fun typedNumber(typed: String, digit: Int): String =
@@ -136,6 +144,8 @@ fun PlayerScreen(
     val groupChannels = remember { mutableStateMapOf<Int, List<LiveCardModel>>() }
     var sleepEndsAtMs by remember { mutableLongStateOf(0L) }
     var typed by remember { mutableStateOf("") }
+    var skipSegments by remember { mutableStateOf<List<SkipSegment>>(emptyList()) }
+    var skipOffer by remember { mutableStateOf<SkipSegment?>(null) }
     var typedChannel by remember { mutableStateOf<String?>(null) }
     val programmes = liveProgrammes(schedule, nowMs)
 
@@ -576,6 +586,18 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(request.itemKey, request.episodeId) {
+        skipSegments = emptyList()
+        skipSegments = repository.getSkipSegments(request)
+    }
+    val segment = skipSegments.firstOrNull { uiState.positionMs in it.startMs until it.endMs - SKIP_LAST_MS }
+    // Offered for a moment as the part starts, so it never sits over the picture or takes OK for long
+    LaunchedEffect(segment) {
+        skipOffer = segment
+        delay(SKIP_OFFER_MS)
+        skipOffer = null
+    }
+
     // Digits on the remote: wait for the number to be finished, then go to that channel
     LaunchedEffect(typed) {
         if (typed.isEmpty()) return@LaunchedEffect
@@ -633,6 +655,14 @@ fun PlayerScreen(
                 }
                 return true
             }
+        }
+        val offer = skipOffer
+        if (offer != null && remote.level == PlayerLevel.WATCHING && error == null && keyCode in OkKeys) {
+            if (repeat == 0) {
+                skipOffer = null
+                playerManager.seekTo(offer.endMs)
+            }
+            return true
         }
         // The error card drives itself with normal focus
         if (error != null && remote.level != PlayerLevel.PANEL) return false
@@ -903,6 +933,12 @@ fun PlayerScreen(
             )
         }
 
+        skipOffer?.takeIf { level == PlayerLevel.WATCHING && error == null }?.let { offer ->
+            SkipChip(
+                text = offer.label,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = SlateSpace.s48, bottom = SlateSpace.s44),
+            )
+        }
         if (typed.isNotEmpty()) {
             PlayerChip(
                 text = listOfNotNull(typed, typedChannel).joinToString("  "),

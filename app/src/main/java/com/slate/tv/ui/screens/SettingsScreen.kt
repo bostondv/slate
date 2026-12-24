@@ -336,6 +336,12 @@ fun SettingsScreen(
             )
             add(
                 choice(
+                    "skip_intro", "Skip intro button", "Shows when an episode's intro starts. Times come from introdb.app.",
+                    listOf(true to "On", false to "Off"), s.offerSkipIntro,
+                ) { save(s.copy(offerSkipIntro = it)) },
+            )
+            add(
+                choice(
                     "audio_out", "Audio output", "Pass through only if your receiver or soundbar decodes surround sound.",
                     listOf(false to "Decode on this TV", true to "Pass through"), s.preferAudioPassthrough,
                 ) { save(s.copy(preferAudioPassthrough = it)) },

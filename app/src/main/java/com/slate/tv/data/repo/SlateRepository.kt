@@ -1,5 +1,7 @@
 package com.slate.tv.data.repo
 
+import com.slate.tv.data.remote.SkipTimesClient
+import com.slate.tv.domain.SkipSegment
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
@@ -87,6 +89,7 @@ class SlateRepository(
     private val xtreamClient: XtreamClient = XtreamClient(),
     private val xmltvParser: XmltvParser = XmltvParser(),
     private val tmdbSnapshotClient: TmdbSnapshotClient = TmdbSnapshotClient(context),
+    private val skipTimes: SkipTimesClient = SkipTimesClient(OkHttpClient()),
 ) : SlateRepositoryContract {
 
     constructor(
@@ -99,6 +102,7 @@ class SlateRepository(
         xtreamClient = XtreamClient(httpClient),
         xmltvParser = XmltvParser(httpClient),
         tmdbSnapshotClient = TmdbSnapshotClient(context, httpClient),
+        skipTimes = SkipTimesClient(httpClient),
     )
 
     private val playlistDao = database.playlistDao()
@@ -1489,6 +1493,12 @@ class SlateRepository(
         activity.recordLiveWatch(channelKey, observedQuality)
     }
 
+    override suspend fun getSkipSegments(request: PlaybackRequest): List<SkipSegment> {
+        val tmdbId = request.tmdbId ?: return emptyList()
+        if (request.mediaType != MediaType.SERIES || !_playbackSettings.value.offerSkipIntro) return emptyList()
+        return skipTimes.segments(tmdbId, request.seasonNumber, request.episodeNumber)
+    }
+
     override suspend fun markSourceFailed(sourceId: String, errorCode: Int) =
         withContext(Dispatchers.IO) {
             vodDao.markSourceError(sourceId, errorCode)
@@ -1509,6 +1519,7 @@ class SlateRepository(
             .putString(KEY_PREFERRED_SUBTITLE_LANG, settings.preferredSubtitleLanguage)
             .putBoolean(KEY_LOUDNESS_NORMALIZATION, settings.enableLoudnessNormalization)
             .putBoolean(KEY_PREFER_VLC_ENGINE, settings.preferVlcEngine)
+            .putBoolean(KEY_SKIP_INTRO, settings.offerSkipIntro)
             .apply()
     }
 
@@ -1776,6 +1787,7 @@ class SlateRepository(
                         put("preferredAudioLanguage", settings.preferredAudioLanguage)
                         put("preferredSubtitleLanguage", settings.preferredSubtitleLanguage)
                         put("enableLoudnessNormalization", settings.enableLoudnessNormalization)
+                        put("offerSkipIntro", settings.offerSkipIntro)
                         put("preferVlcEngine", settings.preferVlcEngine)
                     },
                 )
@@ -2095,6 +2107,7 @@ class SlateRepository(
                         preferredLanguage = ps.optString("preferredLanguage", "EN"),
                         preferredAudioLanguage = ps.optString("preferredAudioLanguage", "en"),
                         preferredSubtitleLanguage = ps.optString("preferredSubtitleLanguage", ""),
+                        offerSkipIntro = ps.optBoolean("offerSkipIntro", true),
                         enableLoudnessNormalization = ps.optBoolean("enableLoudnessNormalization", false),
                         preferVlcEngine = ps.optBoolean("preferVlcEngine", false),
                     ),
@@ -2222,6 +2235,7 @@ class SlateRepository(
             preferredAudioLanguage = prefs.getString(KEY_PREFERRED_AUDIO_LANG, "en") ?: "en",
             preferredSubtitleLanguage = prefs.getString(KEY_PREFERRED_SUBTITLE_LANG, "") ?: "",
             enableLoudnessNormalization = prefs.getBoolean(KEY_LOUDNESS_NORMALIZATION, false),
+            offerSkipIntro = prefs.getBoolean(KEY_SKIP_INTRO, true),
             preferVlcEngine = prefs.getBoolean(KEY_PREFER_VLC_ENGINE, false),
         )
     }
@@ -2256,6 +2270,7 @@ class SlateRepository(
         private const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_language"
         private const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_language"
         private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"
+        private const val KEY_SKIP_INTRO = "skip_intro"
         private const val KEY_PREFER_VLC_ENGINE = "prefer_vlc_engine"
         private const val KEY_PLAYLISTS_MIRROR = "playlists_mirror_json"
         private const val KEY_SEARCH_HISTORY_PREFIX = "search_history_"
