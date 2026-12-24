@@ -535,6 +535,7 @@ class SlateRepository(
             field = value
             if (value == null) {
                 homeStore.clear()
+                screenReads.clear()
                 discoverFeeds.clear()
                 allChannels = null
             }
@@ -553,6 +554,35 @@ class SlateRepository(
     private val discoverFeeds = java.util.concurrent.ConcurrentHashMap<MediaType, List<ShelfRowModel>>()
 
     override fun cachedDiscoverFeed(mediaType: MediaType): List<ShelfRowModel>? = discoverFeeds[mediaType]
+
+    private val screenReads = ScreenReads(database)
+
+    /**
+     * A screen's read, repeated only when what it was built from has changed. While a sync is writing
+     * it always reads, so as not to queue behind the writer for the change count.
+     */
+    private suspend fun <T : Any> screenRead(
+        name: String,
+        maxAgeMs: Long,
+        inputs: List<Any?> = emptyList(),
+        build: suspend () -> T,
+    ): ScreenReads.Read<T> = withContext(Dispatchers.IO) {
+        markBusy()
+        if (_syncProgress.value.isRunning) return@withContext ScreenReads.Read(build(), System.currentTimeMillis())
+        val builtFor = profileId
+        val generation = kidsAllowGeneration.get()
+        screenReads.read(
+            name = name,
+            inputs = listOf(builtFor, generation, isKidsProfileActive()) + inputs,
+            maxAgeMs = maxAgeMs,
+            // A build that raced a profile switch or allowlist edit must not be handed out later
+            keep = { builtFor == profileId && generation == kidsAllowGeneration.get() },
+            build = build,
+        )
+    }
+
+    /** For the query timings in the test builds, which want the read itself. */
+    internal fun forgetScreenReads() = screenReads.clear()
 
     private val homeStore = HomeFeedStore(java.io.File(context.filesDir, "home_feed.json"))
 
@@ -578,12 +608,20 @@ class SlateRepository(
         }
 
     override suspend fun buildHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>> =
+        screenRead<Pair<HeroStageModel?, List<ShelfRowModel>>>(
+            name = "home",
+            maxAgeMs = ON_NOW_MAX_AGE_MS,
+            // Shelf order follows the hour
+            inputs = listOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY), hiddenGroups()),
+            build = ::readHomeFeed,
+        ).value
+
+    private suspend fun readHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>> =
         withContext(Dispatchers.IO) homeFeed@{
             if (playlistDao.getActivePlaylists().isEmpty()) return@homeFeed null to emptyList()
             val nowMs = System.currentTimeMillis()
             val localHour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
             val isKids = isKidsProfileActive()
-            markBusy()
             val noCatalogue = tmdbCatalogDao.getCount() == 0
             val builtFor = profileId
             val generation = kidsAllowGeneration.get()
@@ -660,6 +698,25 @@ class SlateRepository(
         }
 
     override suspend fun buildCatalogSectionFeed(
+        mediaType: MediaType,
+        subTab: CatalogSubTab,
+        genreId: Int?,
+        providerBit: Long?,
+        categoryId: String?,
+    ): Pair<HeroStageModel?, List<ShelfRowModel>> {
+        // The other tabs depend on what is picked in them; only Discover is what opening the screen reads
+        if (subTab != CatalogSubTab.DISCOVER) {
+            return readCatalogSectionFeed(mediaType, subTab, genreId, providerBit, categoryId)
+        }
+        return screenRead<Pair<HeroStageModel?, List<ShelfRowModel>>>(
+            name = "discover_$mediaType",
+            maxAgeMs = CATALOGUE_MAX_AGE_MS,
+            inputs = listOf(genreId, providerBit, categoryId),
+            build = { readCatalogSectionFeed(mediaType, subTab, genreId, providerBit, categoryId) },
+        ).value.also { if (it.second.isNotEmpty()) discoverFeeds[mediaType] = it.second }
+    }
+
+    private suspend fun readCatalogSectionFeed(
         mediaType: MediaType,
         subTab: CatalogSubTab,
         genreId: Int?,
@@ -790,6 +847,15 @@ class SlateRepository(
     }
 
     override suspend fun buildProviderFeed(
+        provider: StreamingProvider,
+    ): Pair<HeroStageModel?, List<ShelfRowModel>> =
+        screenRead<Pair<HeroStageModel?, List<ShelfRowModel>>>(
+            name = "provider_${provider.id}",
+            maxAgeMs = CATALOGUE_MAX_AGE_MS,
+            build = { readProviderFeed(provider) },
+        ).value
+
+    private suspend fun readProviderFeed(
         provider: StreamingProvider,
     ): Pair<HeroStageModel?, List<ShelfRowModel>> = withContext(Dispatchers.IO) {
         if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null to emptyList()
@@ -933,7 +999,23 @@ class SlateRepository(
             cachedHomeFeed = null
         }
 
-    override suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String?): List<LiveCardModel> =
+    override suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String?): List<LiveCardModel> {
+        if (subTab != LiveSubTab.ALL) return readLiveChannels(subTab, categoryId)
+        val builtFor = profileId
+        val read = screenRead<List<LiveCardModel>>(
+            name = "live_all",
+            maxAgeMs = ON_NOW_MAX_AGE_MS,
+            inputs = listOf(hiddenGroups()),
+            build = { readLiveChannels(subTab, categoryId) },
+        )
+        if (read.value.isNotEmpty() && builtFor == profileId) {
+            allChannels = read.value
+            allChannelsAtMs = read.builtAtMs
+        }
+        return read.value
+    }
+
+    private suspend fun readLiveChannels(subTab: LiveSubTab, categoryId: String?): List<LiveCardModel> =
         withContext(Dispatchers.IO) {
             if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
             val nowMs = System.currentTimeMillis()
@@ -2332,6 +2414,9 @@ class SlateRepository(
         private const val BACKUP_VERSION = 1
         /** Wrong playlist passwords count together, apart from every profile's own PIN tries. */
         private const val PIN_RESET_ATTEMPTS = -1L
+        /** How long a screen with what's on now may be shown again without reading it again. */
+        private const val ON_NOW_MAX_AGE_MS = 60_000L
+        private const val CATALOGUE_MAX_AGE_MS = 10 * 60_000L
         private const val KEY_ACTIVE_PROFILE = "active_profile_id"
         private const val TAG = "SlateRepository"
         private const val PREFS_NAME = "slate_tv_prefs"

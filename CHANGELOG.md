@@ -9,6 +9,7 @@
 - VLC 3.7.2, ready for newer TVs that need 16 KB memory pages
 - A TV that fails to link no longer uses up a place on the account
 - Search lines up with the other screens
+- Going back to a screen you've already opened no longer reloads your whole library
 
 ## v2026.12.24.1 - 2026-12-24
 

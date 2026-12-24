@@ -157,14 +157,18 @@ private object Hooks {
             )
             val result = JSONObject()
             for ((name, query) in queries) {
-                val times = JSONArray()
-                repeat(5) {
-                    val start = SystemClock.elapsedRealtimeNanos()
-                    query()
-                    times.put((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
+                // `name` reads from the database every time; `name_again` is the screen opened a second time
+                for ((label, again) in listOf(name to false, "${name}_again" to true)) {
+                    val times = JSONArray()
+                    repeat(5) {
+                        if (!again) repo.forgetScreenReads()
+                        val start = SystemClock.elapsedRealtimeNanos()
+                        query()
+                        times.put((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
+                    }
+                    result.put(label, times)
+                    Log.i("SlatePerf", "bench $label $times")
                 }
-                result.put(name, times)
-                Log.i("SlatePerf", "bench $name $times")
             }
             result.put("done", true)
             bench = result
