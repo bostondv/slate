@@ -42,9 +42,9 @@ enum class CatalogSource(
         const val TVDB_ID_BASE = 1_000_000_000
 
         val current: CatalogSource = when (BuildConfig.CATALOGUE) {
-            "tvdb" -> TVDB
+            "tmdb" -> TMDB
             "none" -> NONE
-            else -> TMDB
+            else -> TVDB
         }
 
         /** True for an id other services know as a TMDB id. */

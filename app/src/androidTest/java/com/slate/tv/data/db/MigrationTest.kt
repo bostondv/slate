@@ -71,4 +71,18 @@ class MigrationTest {
         }
         helper.runMigrationsAndValidate(dbName, 3, true)
     }
+
+    @Test
+    fun v6ToV7KeepsHistoryAndSavedTitles() = runTest {
+        helper.createDatabase(dbName, 6).apply {
+            execSQL("INSERT INTO saved_items (profileId, itemKey, mediaType, savedAtMs) VALUES (1, 'MOVIE:tmdb:2', 'MOVIE', 7)")
+            close()
+        }
+        helper.runMigrationsAndValidate(dbName, 7, true).use { db ->
+            db.query("SELECT savedAtMs FROM saved_items WHERE itemKey = 'MOVIE:tmdb:2'").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(7L, it.getLong(0))
+            }
+        }
+    }
 }

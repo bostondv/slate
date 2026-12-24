@@ -919,9 +919,64 @@ interface SearchDao {
 }
 
 @Dao
+interface TitleLinkDao {
+    /** Notes every watched or saved title the library has right now. */
+    @Query(
+        """
+        INSERT OR REPLACE INTO title_links (titleKey, itemKey, mediaType, name, releaseYear)
+        SELECT itemKey, itemKey, mediaType, normalizedTitle, releaseYear FROM vod_items
+        WHERE itemKey IN (SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items)
+        """,
+    )
+    suspend fun remember()
+
+    /** Nothing is kept about a title once its history and saved entry are gone. */
+    @Query("DELETE FROM title_links WHERE itemKey NOT IN (SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items)")
+    suspend fun prune()
+
+    @Query("UPDATE title_links SET itemKey = :new WHERE itemKey = :old")
+    suspend fun move(old: String, new: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(link: TitleLinkEntity)
+
+    @Query("SELECT * FROM title_links")
+    suspend fun getAll(): List<TitleLinkEntity>
+
+    /** Watched or saved titles the library does not have under the key they are kept by. */
+    @Query("SELECT * FROM title_links WHERE itemKey NOT IN (SELECT itemKey FROM vod_items)")
+    suspend fun getLost(): List<TitleLinkEntity>
+
+    /** Titles kept under another key than the catalogue id they had, unless the library has that id again. */
+    @Query(
+        """
+        SELECT * FROM title_links
+        WHERE titleKey != itemKey AND titleKey LIKE '%:tmdb:%' AND titleKey NOT IN (SELECT itemKey FROM vod_items)
+        ORDER BY titleKey
+        """,
+    )
+    suspend fun getMoved(): List<TitleLinkEntity>
+
+    @Query("SELECT * FROM vod_items WHERE mediaType = :mediaType AND normalizedTitle IN (:names)")
+    suspend fun getNamed(mediaType: String, names: List<String>): List<VodItemEntity>
+}
+
+@Dao
 interface SyncDao {
     @Query("DELETE FROM watch_history WHERE profileId = :profileId AND itemKey = :itemKey")
     suspend fun dropHistoryFor(profileId: Long, itemKey: String)
+
+    /** Before a move onto a title that has history of its own: the later viewing stays. */
+    @Query(
+        """
+        DELETE FROM watch_history WHERE itemKey = :new AND EXISTS (
+            SELECT 1 FROM watch_history o
+            WHERE o.itemKey = :old AND o.profileId = watch_history.profileId
+              AND o.lastWatchedAtMs > watch_history.lastWatchedAtMs
+        )
+        """,
+    )
+    suspend fun dropOlderHistory(old: String, new: String)
 
     @Query("UPDATE OR IGNORE watch_history SET itemKey = :new WHERE itemKey = :old")
     suspend fun moveHistory(old: String, new: String)

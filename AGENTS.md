@@ -6,13 +6,13 @@ SLATE is a native Kotlin + Jetpack Compose for TV Bring-Your-Own-Playlist (BYOP)
 
 ## 1. Architecture & Non-Negotiables
 
-- **Room SQLite (WAL + FTS5) is the single source of truth.** All UI screens read reactive flows from local Room repositories. Catalog matching and deduplication run locally on-device against a daily static TMDB snapshot—never proxy user streams, never bundle playlists, and never ship fake or mocked catalog data.
+- **Room SQLite (WAL + FTS5) is the single source of truth.** All UI screens read reactive flows from local Room repositories. Catalog matching and deduplication run locally on-device against a daily static catalogue file (TheTVDB, or TMDB with `-Pslate.catalogue=tmdb`)—never proxy user streams, never bundle playlists, and never ship fake or mocked catalog data.
 - **Playback stack:** Jetpack Media3 (ExoPlayer) with Jellyfin FFmpeg audio decoder extension, plus LibVLC fallback for incompatible streams.
 - **Single-connection IPTV slot safety:**
   - Always perform strict player teardown before opening a new channel or stream.
   - Never bulk-probe IPTV streams in the background.
   - Never scrape remote seek-bar thumbnails.
-- **Real asset honesty:** Design strictly around real assets supplied by TMDB (`2:3` vertical posters `w342`, `16:9` backdrops `w780`/`w1280`) and Xtream/XMLTV (`stream_icon` PNG logos + EPG text). Never fabricate live-video thumbnails.
+- **Real asset honesty:** Design strictly around real assets supplied by the catalogue source (`2:3` vertical posters, `16:9` backdrops) and Xtream/XMLTV (`stream_icon` PNG logos + EPG text). Never fabricate live-video thumbnails.
 - **Structured concurrency only:** Never use `GlobalScope` anywhere in `app/src/main/java/`. Scope coroutines to `viewModelScope`, `lifecycleScope`, or an injected application `CoroutineScope`.
 
 ---
@@ -26,7 +26,7 @@ Refer to `DESIGN.md` for full specifications. Every UI change must uphold:
   - Hairlines `#222228` (subtle), `#27272E` (card), `#2A2A31` (rail).
   - Primary ink & focus border `#F4F2EC` (warm bone-white); secondary ink `#A1A1AA`; muted ink `#868692`.
   - `#E5483B` (`stateLive`) is **strictly reserved** for `● LIVE` indicators, live progress bars, Live TV index blocks, and error states.
-  - `#F2C14E` (`stateRating`) is **strictly reserved** for TMDB star ratings.
+  - `#F2C14E` (`stateRating`) is **strictly reserved** for star ratings.
   - Never hardcode raw `Color(0xFF...)` literals in `ui/screens/` or `ui/components/` outside the lint allowlist; use `SlateTheme.colors`.
 - **Brand identity & component system (`SlateBrandMark.kt`, `brand/`):**
   - The canonical SLATE mark is the **Phosphor Triad** (3 equal 45°-rotated RGB squares `#E5483B`, `#22C55E`, `#3B82F6` in a right-pointing triad) paired with the custom condensed uppercase **`SLATE`** vector wordmark (optically raised uniform-weight `S` + crossbarless chevron `A`, zero 3P IP).

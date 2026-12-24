@@ -294,6 +294,19 @@ data class SavedItemEntity(
     val savedAtMs: Long,
 )
 
+/**
+ * What a watched or saved title is, in words. Catalogues number titles differently, so this is what finds it again
+ * after the catalogue source, its ids or the playlist change.
+ */
+@Entity(tableName = "title_links", indices = [Index(value = ["itemKey"])])
+data class TitleLinkEntity(
+    @PrimaryKey val titleKey: String, // the key it was watched or saved under
+    val itemKey: String,              // the library title it is now
+    val mediaType: String,
+    val name: String,                 // normalized title
+    val releaseYear: Int,             // 0 when unknown
+)
+
 @Entity(tableName = "user_affinity", primaryKeys = ["profileId", "tagKey"])
 data class UserAffinityEntity(
     @ColumnInfo(defaultValue = "1") val profileId: Long = ProfileEntity.DEFAULT_ID,

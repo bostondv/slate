@@ -87,6 +87,7 @@ internal class CatalogSyncer(
     private val liveDao = database.liveDao()
     private val epgDao = database.epgDao()
     private val writer = CatalogWriter(database)
+    private val titles = TitleLinks(database)
 
     /** Two sources never mix: an update that changes the source starts its catalogue from empty. */
     internal suspend fun dropOtherSource(source: CatalogSource = CatalogSource.current) {
@@ -259,10 +260,12 @@ internal class CatalogSyncer(
 
         if (syncedAt.isEmpty()) lastError?.let { throw it }
 
+        titles.remember()
         val movedItems = HashMap<String, String>()
         movedItems.putAll(writer.writeVod("MOVIE", movies))
         movedItems.putAll(writer.writeVod("SERIES", series))
         writer.moveUserData(movedItems, movedChannels)
+        titles.relink()
 
         for ((playlistId, finishedMs) in syncedAt) {
             playlistDao.updateSyncStats(
@@ -649,7 +652,7 @@ internal class CatalogSyncer(
         internal const val KEY_SNAPSHOT_UPDATED_MS = "snapshot_updated_ms"
         private const val KEY_SEED_LOADED_MS = "catalog_seed_loaded_ms"
         internal const val KEY_SNAPSHOT_ETAG = "snapshot_etag"
-        private const val KEY_CATALOG_SOURCE = "catalog_source"
+        internal const val KEY_CATALOG_SOURCE = "catalog_source"
         internal const val SNAPSHOT_TTL_MS = 24L * 3600L * 1000L
     }
 }

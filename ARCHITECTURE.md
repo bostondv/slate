@@ -6,13 +6,13 @@ This document is the technical north star for developing SLATE. Every feature, r
 
 ## 1. System Architecture
 
-SLATE is a strict **Bring-Your-Own-Playlist (BYOP)** native Android TV / Google TV app. All catalog matching, deduplication, ranking, search, and playback happen **on-device**. Developer infrastructure serves only a static, daily public TMDB catalog snapshot (`catalog.json.gz`).
+SLATE is a strict **Bring-Your-Own-Playlist (BYOP)** native Android TV / Google TV app. All catalog matching, deduplication, ranking, search, and playback happen **on-device**. Developer infrastructure serves only a static, daily title catalogue (`catalog.json.gz`) and its ratings (`ratings.json.gz`).
 
 ```mermaid
 flowchart TD
     subgraph Sources["External & Local Inputs"]
         XT["Xtream Codes / M3U<br/>& XMLTV EPG"]
-        TMDB["Daily TMDB Snapshot<br/>(ETag-cached .json.gz)"]
+        CAT["Daily title catalogue<br/>(ETag-cached .json.gz)"]
         OSUB["OpenSubtitles v1<br/>(On-demand SRT/VTT)"]
         QR["Local Wi-Fi Setup<br/>(NanoHTTPD :8765)"]
     end
@@ -34,7 +34,7 @@ flowchart TD
     end
 
     XT --> SYNC
-    TMDB --> SYNC
+    CAT --> SYNC
     QR --> DB
     SYNC --> MATCH --> DB
     DB --> ROW --> UI
@@ -91,7 +91,7 @@ SLATE follows **Factory Records / Saville Archival Catalog Discipline** ([DESIGN
 2. **Design System Tokens Only:**
    - Use `SlateTheme.colors`, `SlateTheme.typography`, `SlateShapes`, and `SlateSpace` everywhere.
    - `#E5483B` (`stateLive`) is reserved strictly for `● LIVE` pills, live progress bars, Live TV index blocks, and error states.
-   - `#F2C14E` (`stateRating`) is reserved strictly for TMDB star ratings.
+   - `#F2C14E` (`stateRating`) is reserved strictly for star ratings.
 3. **Zero Eyebrow Kickers:**
    - Never place small uppercase kicker text above section or hero headings.
    - Shelf headers follow the single-baseline rule: Saville color block + `rowHeading` + quiet inline media-type tag + optional right-aligned sort cue.
@@ -126,12 +126,13 @@ SLATE follows **Factory Records / Saville Archival Catalog Discipline** ([DESIGN
 - **Isolated Ingestion:** Live TV, Movies, and Series fetches run in isolated `runCatching` blocks so an empty or failing VOD/Series endpoint never drops Live TV channels (and vice versa).
 - **Provider Compatibility:** `XtreamClient` handles both JSON arrays and JSON object maps, `direct_source` URLs, `#EXTGRP:` directives, quoted/unquoted M3U attributes, and classifies `/live/`, `.m3u8`, and `.ts` URLs as `LIVE_TV` before episode regex matching.
 - **Startup Refresh & Manual Control:** An empty library syncs at once. A library older than a day (or from before an app update) refreshes after Home has been idle, never during playback or browsing. Settings also exposes per-playlist `Sync Now` and global `Sync All Playlists`.
-- **Catalogue source:** `-Pslate.catalogue` picks it for the whole build: `bundled` (TMDB, the default), `tvdb` (TheTVDB) or `none`. `CatalogSource` holds each one's seed file and credit; a build ships one source's data and credits only that source. See [snapshot-builder/README.md](snapshot-builder/README.md).
-- **Catalogue ids:** titles are keyed by TMDB id with either source, so history, saved titles and account sync carry over. TheTVDB lists that id for nearly every title; the few without one use 1,000,000,000 + their TheTVDB id, which is never sent to another service. Changing the source empties `tmdb_catalog` and loads the new one.
+- **Catalogue source:** `-Pslate.catalogue` picks it for the whole build: `tvdb` (TheTVDB, the default), `tmdb` (TMDB) or `none`. `CatalogSource` holds each one's seed file and credit; a build ships one source's data and credits only that source. See [snapshot-builder/README.md](snapshot-builder/README.md).
+- **Catalogue ids:** titles are keyed by TMDB id with either source. TheTVDB lists that id for nearly every title it has; the few without one use 1,000,000,000 + their TheTVDB id, which is never sent to another service. Changing the source empties `tmdb_catalog` and loads the new one.
+- **History and saved titles don't depend on the source** (schema 7): their rows are keyed by library title, and `title_links` records what each one is by name and year. When a title's key changes, `TitleLinks` moves its rows to the new one: first by the provider stream, if its name is unchanged, then by exact name and year. A title it can't find, or can't tell from another with the same name and year, keeps its row until a later update finds it. Backups carry the name and year too.
 - **Ratings file:** TheTVDB has no ratings, so its builds add `ratings.json.gz` (`TitleRatings`): critics' averages for films and TVmaze's for series, joined by IMDb id as the catalogue loads. If the download fails, the bundled copy is used. It stays a separate file because TVmaze's licence covers everything it is merged into.
-- **Catalogue is optional:** with `-Pslate.catalogue=none` the APK ships no TMDB data; Home and browse rows come from the provider's categories, artwork, year and rating. `-Pslate.store=play` shows no prices or purchase links.
+- **Catalogue is optional:** with `-Pslate.catalogue=none` the APK ships no catalogue data; Home and browse rows come from the provider's categories, artwork, year and rating. `-Pslate.store=play` shows no prices or purchase links.
 - **Setup server:** listens only while a setup, backup or restore screen is open. Every page lives under a per-session 6-character code, foreign `Host`/`Origin` is refused and wrong codes lock the caller out. Debug and benchmark builds add an adb-only hook (`app/src/debug`).
-- **Account sync (schema 5):** records are keyed the same on every TV (TMDB id, else playlist sync id + provider id), bodies are AES-GCM encrypted with a key the server never sees, last write wins, and a record this TV cannot place yet waits in `sync_state.pending`.
+- **Account sync (schema 5):** records are keyed the same on every TV (TMDB id, else playlist sync id + provider id). A title first synced under a TMDB id keeps that key when this TV's catalogue no longer uses it, and its record adds the name and year so any TV can place it, bodies are AES-GCM encrypted with a key the server never sees, last write wins, and a record this TV cannot place yet waits in `sync_state.pending`.
 - **Profile Isolation & Kids Allowlist:** Watch history, saved items, affinities, and favorite channels are scoped per `profileId`. Kids mode enforces a strict positive allowlist (`matchConfidence >= 2` and `G`/`PG`/`TV-Y`/`TV-Y7`/`TV-G`/`TV-PG` plus approved Live channels), gated behind a 4-digit PIN for exit or Settings access.
 - **Structured Concurrency & Secrets Hygiene:** Zero `GlobalScope`. Never print, log, or commit `.env` values, Xtream credentials, or API keys.
 

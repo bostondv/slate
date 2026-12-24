@@ -8,8 +8,10 @@ import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.SyncAliasEntity
+import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.repo.TitleLinks
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
@@ -68,6 +70,8 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     private val kidsDao = database.kidsLiveAllowDao()
     private val vodDao = database.vodDao()
     private val syncDao = database.syncDao()
+    private val linkDao = database.titleLinkDao()
+    private val titles = TitleLinks(database)
 
     var playlistsChanged = false
 
@@ -131,23 +135,13 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             records += LocalRecord(Collections.SETTING, name, name, JSONObject().put("value", value), null)
         }
 
+        // A title the account already knows by a catalogue id keeps it, whatever this TV's catalogue calls it now.
+        // The other TVs may use another catalogue, so the record also says what it is
+        val moved = linkDao.getMoved().associateBy { it.itemKey }
+        fun JSONObject.named(key: String) = apply { moved[key]?.let { put("name", it.name).put("year", it.releaseYear) } }
+
         val rawItems = HashMap<String, Long?>()
-        suspend fun itemKey(key: String): String? {
-            val parts = key.split(':')
-            if (parts.size < 3) return null
-            if (parts[1] == "tmdb") return (if (parts[0] == "MOVIE") "m:" else "s:") + parts[2]
-            val playlistId: Long?
-            val streamId: String
-            if (parts.size >= 4) {
-                playlistId = parts[2].toLongOrNull()
-                streamId = parts.drop(3).joinToString(":")
-            } else {
-                playlistId = rawItems.getOrPut(key) { vodDao.getItem(key)?.playlistId }
-                streamId = parts[2]
-            }
-            val sync = ids.playlists[playlistId] ?: return null
-            return "$sync:${if (parts[0] == "MOVIE") "movie" else "episode"}:$streamId"
-        }
+        suspend fun itemKey(key: String) = accountKey(moved[key]?.titleKey ?: key, ids, rawItems)
 
         suspend fun add(
             collection: String,
@@ -184,7 +178,8 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                     .put("nextSeason", h.nextSeasonNumber)
                     .put("nextEpisode", h.nextEpisodeNumber)
                     .put("nextEpisodeTitle", h.nextEpisodeTitle)
-                    .put("lastWatched", h.lastWatchedAtMs),
+                    .put("lastWatched", h.lastWatchedAtMs)
+                    .named(h.itemKey),
                 h.lastWatchedAtMs,
             )
         }
@@ -194,7 +189,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                 s.profileId,
                 itemKey(s.itemKey),
                 "${s.profileId}|${s.itemKey}",
-                JSONObject().put("mediaType", s.mediaType).put("savedAt", s.savedAtMs),
+                JSONObject().put("mediaType", s.mediaType).put("savedAt", s.savedAtMs).named(s.itemKey),
                 s.savedAtMs,
             )
         }
@@ -217,6 +212,24 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             add(Collections.KIDS, k.profileId, key, "${k.profileId}|${k.kind}|${k.targetKey}", JSONObject().put("allowed", true), null)
         }
         return records
+    }
+
+    /** The name every TV has for a title, by its catalogue id or else its stream. */
+    private suspend fun accountKey(key: String, ids: Ids, rawItems: MutableMap<String, Long?> = HashMap()): String? {
+        val parts = key.split(':')
+        if (parts.size < 3) return null
+        if (parts[1] == "tmdb") return (if (parts[0] == "MOVIE") "m:" else "s:") + parts[2]
+        val playlistId: Long?
+        val streamId: String
+        if (parts.size >= 4) {
+            playlistId = parts[2].toLongOrNull()
+            streamId = parts.drop(3).joinToString(":")
+        } else {
+            playlistId = rawItems.getOrPut(key) { vodDao.getItem(key)?.playlistId }
+            streamId = parts[2]
+        }
+        val sync = ids.playlists[playlistId] ?: return null
+        return "$sync:${if (parts[0] == "MOVIE") "movie" else "episode"}:$streamId"
     }
 
     /** `<playlist id><separator><rest>` to `<playlist sync id>:<kind>:<rest>`. */
@@ -277,8 +290,8 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         val playlistId = if (parts.size == 3) ids.playlistsBySync[parts[0]] else null
 
         val local: String? = when {
-            parts[0] == "m" -> "MOVIE:tmdb:${parts[1]}"
-            parts[0] == "s" -> "SERIES:tmdb:${parts[1]}"
+            parts[0] == "m" -> libraryKey("MOVIE:tmdb:${parts[1]}", json)
+            parts[0] == "s" -> libraryKey("SERIES:tmdb:${parts[1]}", json)
             playlistId == null -> null
             parts[1] == "live" -> "$playlistId:live:${parts[2]}"
             parts[1] == "category" -> "$playlistId:${parts[2]}"
@@ -287,6 +300,12 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             else -> null
         }
         if (local == null) return if (deleted) "" else null
+        // Another TV now knows this stream's title by catalogue id. If this one does too, the row lives on under that id
+        val byStream = parts.getOrNull(1) == "movie" || parts.getOrNull(1) == "episode"
+        if (deleted && byStream) {
+            val known = linkDao.getMoved().firstOrNull { it.itemKey == local }?.titleKey ?: local
+            if (accountKey(known, ids) != item) return ""
+        }
 
         when (collection) {
             Collections.PROGRESS -> if (deleted) {
@@ -334,6 +353,17 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             }
         }
         return "$profileId|$local"
+    }
+
+    /** Where a title the account knows by catalogue id lives in this TV's library. */
+    private suspend fun libraryKey(key: String, json: JSONObject): String {
+        linkDao.getMoved().firstOrNull { it.titleKey == key }?.let { return it.itemKey }
+        val name = json.optString("name")
+        if (name.isBlank() || vodDao.getItem(key) != null) return key
+        val link = TitleLinkEntity(key, key, json.getString("mediaType"), name, json.optInt("year"))
+        val itemKey = titles.find(link)?.itemKey ?: key // not there yet: the next library update looks again
+        linkDao.put(link.copy(itemKey = itemKey))
+        return itemKey
     }
 
     private suspend fun applyPlaylist(syncId: String, json: JSONObject, deleted: Boolean, ids: Ids): String {

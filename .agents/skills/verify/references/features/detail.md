@@ -5,7 +5,7 @@
 - Actions: `Play` / `Resume S2 E4 · 23m left`, `Start over` (when resuming), `Save` / `Saved`, and `More sources` (only with 2+ sources), which opens a bottom panel; quality, language and camera labels appear only there.
 - **Series:** season tabs and a row of episode stills (number, title, length, watched, progress); moving down from the tabs lands on the next episode to watch.
 - **Related titles:** `More like this` shelf that pushes onto the Detail stack.
-- **Rating:** with `-Pslate.catalogue=tvdb`, a film rated by the catalogue shows `critics` after the star rating. Series, and films showing the playlist's rating, show the number alone.
+- **Rating:** in the default build, a film rated by the catalogue shows `critics` after the star rating. Series, and films showing the playlist's rating, show the number alone.
 
 ## Entry points
 - Clicking any Movie or Series card from `Home`, `Search`, `Movies`, `Series`, `Streaming`, `Library`, `More Info`, or another Detail screen's `More Like This`.

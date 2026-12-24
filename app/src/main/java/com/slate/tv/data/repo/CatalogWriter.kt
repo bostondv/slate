@@ -27,6 +27,7 @@ internal class CatalogWriter(private val database: SlateDatabase) {
     private val liveDao = database.liveDao()
     private val searchDao = database.searchDao()
     private val syncDao = database.syncDao()
+    private val titles = TitleLinks(database)
 
     /** Returns channel keys that moved, old to new (M3U ids that changed). */
     suspend fun writeLive(
@@ -97,14 +98,20 @@ internal class CatalogWriter(private val database: SlateDatabase) {
             categories.chunked(BATCH).forEach { vodDao.insertCategories(it) }
         }
 
-        // The same stream under a new key: a changed M3U id, or a title the catalogue now knows
+        // The same stream under a new key: a changed M3U id, or a title the catalogue now knows, no longer knows or
+        // knows by another id
         val newBySourceId = sources.associate { it.sourceId to it.itemKey }
+        val newTitleBySourceId = sources.associate { it.sourceId to it.rawTitle }
         val newByUrl = sources.associate { (it.playlistId to it.streamUrl) to it.itemKey }
         val moved = HashMap<String, String>()
         for (source in oldSources) {
             val oldKey = source.itemKey
-            if (":raw:" !in oldKey || oldKey in items) continue
+            if (oldKey in items) continue
+            // Providers reuse stream ids. A known title only moves with a stream that still has its name
+            if (":raw:" !in oldKey && source.rawTitle != newTitleBySourceId[source.sourceId]) continue
             val newKey = newByUrl[source.playlistId to source.streamUrl] ?: newBySourceId[source.sourceId] ?: continue
+            // With copies in several places, a matched title is the better home
+            if (":raw:" in newKey && moved[oldKey] != null) continue
             moved[oldKey] = newKey
         }
         return moved
@@ -114,12 +121,7 @@ internal class CatalogWriter(private val database: SlateDatabase) {
     suspend fun moveUserData(items: Map<String, String>, channels: Map<String, String>) {
         if (items.isEmpty() && channels.isEmpty()) return
         database.withTransaction {
-            items.forEach { (old, new) ->
-                syncDao.moveHistory(old, new)
-                syncDao.dropHistory(old)
-                syncDao.moveSaved(old, new)
-                syncDao.dropSaved(old)
-            }
+            items.forEach { (old, new) -> titles.move(old, new) }
             channels.forEach { (old, new) ->
                 syncDao.moveChannelPrefs(old, new)
                 syncDao.dropChannelPrefs(old)

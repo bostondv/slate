@@ -23,15 +23,19 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Open Slate on the TV and scan the code with your phone to add a playlist. No playlist to hand? `tools/mock-provider` serves an invented one.
 
-Titles, artwork and shelves come from TMDB. For those, put your own `TMDB_API_KEY` in a `.env` file at the repo root and build the catalogue once:
+Titles, artwork and shelves come from TheTVDB, and ratings from Wikidata and TVmaze. Debug builds download both files. To bundle them, put your own `TVDB_API_KEY` in a `.env` file at the repo root and build them once:
 
 ```bash
-python3 snapshot-builder/build_snapshot.py --mode quick --out snapshot-builder/out/catalog.json.gz --copy-android-seed
+python3 snapshot-builder/build_tvdb_snapshot.py --mode full --cache snapshot-builder/out/tvdb/cache.json.gz --copy-android-seed
+python3 snapshot-builder/build_ratings.py --out snapshot-builder/out/tvdb/ratings.json.gz --copy-android-seed
 ```
+
+To use TMDB instead, build with `-Pslate.catalogue=tmdb`. Both are described in [snapshot-builder](snapshot-builder/README.md).
 
 | `.env` key | Used for |
 | --- | --- |
-| `TMDB_API_KEY` | Artwork, details and the catalogue |
+| `TVDB_API_KEY` | Building the catalogue. Never goes in the app |
+| `TMDB_API_KEY` | The same, plus details in the app, for `-Pslate.catalogue=tmdb` builds |
 | `OPENSUBTITLES_API_KEY` | Finding subtitles in the player |
 | `XTREME_HOST`, `XTREME_USER`, `XTREME_PASSWORD` | Optional playlist prefill, debug builds only |
 
@@ -61,4 +65,4 @@ Slate is free software under the [GNU General Public License](LICENSE), version 
 
 The Slate name, wordmark and symbol in `brand/` are not covered by that licence. Give your own version a different name and logo.
 
-This product uses the TMDB API but is not endorsed or certified by TMDB. Subtitles are provided by [OpenSubtitles.com](https://www.opensubtitles.com).
+Metadata provided by [TheTVDB](https://thetvdb.com). Please consider adding missing information or [subscribing](https://thetvdb.com/subscribe). Series ratings by [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), film ratings from [Wikidata](https://www.wikidata.org) (CC0). Builds made with `-Pslate.catalogue=tmdb` use the TMDB API but are not endorsed or certified by TMDB. Subtitles are provided by [OpenSubtitles.com](https://www.opensubtitles.com).

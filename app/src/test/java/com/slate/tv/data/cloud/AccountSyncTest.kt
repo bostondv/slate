@@ -8,6 +8,7 @@ import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.repo.TitleLinks
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
 import com.slate.tv.data.db.WatchHistoryEntity
@@ -249,6 +250,96 @@ class AccountSyncTest {
         b.sync()
         assertEquals(listOf("Only B"), b.db.playlistDao().getAll().map { it.name })
         assertEquals(listOf("Only B"), a.db.playlistDao().getAll().map { it.name })
+    }
+
+    @Test
+    fun `TVs whose catalogues number a title differently share one history`() = runBlocking<Unit> {
+        val a = tv("a")
+        val b = tv("b")
+        seedProfile(a)
+        seedProfile(b)
+        val pa = a.addPlaylist("sam")
+        val pb = b.addPlaylist("sam")
+        suspend fun library(tv: Tv, playlist: Long, key: String, tmdbId: Int?) {
+            tv.source(playlist, "7", key)
+            tv.db.vodDao().insertItems(
+                listOf(rawItem(key, playlist, "7").copy(tmdbId = tmdbId, normalizedTitle = "heat", releaseYear = 1995)),
+            )
+        }
+        library(a, pa, "MOVIE:tmdb:5", 5)
+        library(b, pb, "MOVIE:tmdb:5", 5)
+        a.watch("MOVIE:tmdb:5", 100)
+        a.save("MOVIE:tmdb:5")
+        a.link()
+        b.link()
+        assertEquals(100L, b.position("MOVIE:tmdb:5"))
+
+        // A's catalogue changes to one without the film
+        val links = TitleLinks(a.db)
+        links.remember()
+        a.db.vodDao().deleteItems(listOf("MOVIE:tmdb:5"))
+        library(a, pa, "MOVIE:raw:7", null)
+        links.relink()
+        assertEquals(100L, a.position("MOVIE:raw:7"))
+        a.sync()
+        b.sync()
+        assertEquals(100L, b.position("MOVIE:tmdb:5"))
+        assertTrue(b.saved("MOVIE:tmdb:5"))
+
+        // Both keep writing the same record
+        cloud.now += 10_000
+        b.watch("MOVIE:tmdb:5", 200)
+        b.sync()
+        a.sync()
+        assertEquals(200L, a.position("MOVIE:raw:7"))
+        assertNull(a.position("MOVIE:tmdb:5"))
+        cloud.now += 10_000
+        a.watch("MOVIE:raw:7", 300)
+        a.sync()
+        b.sync()
+        assertEquals(300L, b.position("MOVIE:tmdb:5"))
+
+        // A new TV with A's catalogue finds it by name
+        val c = tv("c")
+        seedProfile(c)
+        library(c, c.addPlaylist("sam"), "MOVIE:raw:7", null)
+        c.link()
+        assertEquals(300L, c.position("MOVIE:raw:7"))
+        assertTrue(c.saved("MOVIE:raw:7"))
+
+        val before = cloud.recordCount
+        for (it in listOf(a, b, c, a, b, c)) it.sync()
+        assertEquals(before, cloud.recordCount)
+
+        a.db.savedItemDao().delete(1, "MOVIE:raw:7")
+        for (it in listOf(a, b, c)) it.sync()
+        assertFalse(b.saved("MOVIE:tmdb:5"))
+        assertFalse(c.saved("MOVIE:raw:7"))
+        assertEquals(300L, b.position("MOVIE:tmdb:5"))
+    }
+
+    @Test
+    fun `a title both TVs come to know keeps its history`() = runBlocking<Unit> {
+        val a = tv("a")
+        val b = tv("b")
+        val playlists = listOf(a, b).associateWith { seedProfile(it); it.addPlaylist("sam") }
+        for ((tv, playlist) in playlists) {
+            tv.source(playlist, "7", "MOVIE:raw:7")
+            tv.db.vodDao().insertItems(listOf(rawItem("MOVIE:raw:7", playlist, "7")))
+        }
+        a.watch("MOVIE:raw:7", 100)
+        a.link()
+        b.link()
+        assertEquals(100L, b.position("MOVIE:raw:7"))
+        for ((tv, playlist) in playlists) {
+            tv.source(playlist, "7", "MOVIE:tmdb:5")
+            tv.db.vodDao().insertItems(listOf(rawItem("MOVIE:tmdb:5", playlist, "7").copy(tmdbId = 5)))
+            tv.db.vodDao().deleteItems(listOf("MOVIE:raw:7"))
+            TitleLinks(tv.db).move("MOVIE:raw:7", "MOVIE:tmdb:5")
+        }
+        for (it in listOf(a, b, a, b)) it.sync()
+        assertEquals(100L, a.position("MOVIE:tmdb:5"))
+        assertEquals(100L, b.position("MOVIE:tmdb:5"))
     }
 
     @Test

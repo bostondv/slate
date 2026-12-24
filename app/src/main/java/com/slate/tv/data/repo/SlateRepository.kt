@@ -20,6 +20,7 @@ import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SearchIndexFts
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TmdbCatalogEntity
+import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.UserAffinityEntity
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.data.db.VodItemEntity
@@ -118,6 +119,7 @@ class SlateRepository(
     private val profileDao = database.profileDao()
     private val channelPrefsDao = database.channelPrefsDao()
     private val kidsLiveAllowDao = database.kidsLiveAllowDao()
+    private val titles = TitleLinks(database)
     private val kidsAllowGeneration = AtomicInteger()
 
     private val prefs: SharedPreferences =
@@ -1578,6 +1580,7 @@ class SlateRepository(
 
     override suspend fun deletePlaylist(playlistId: Long) =
         withContext(Dispatchers.IO) {
+            titles.remember()
             database.withTransaction {
                 vodDao.deleteSourcesForPlaylist(playlistId)
                 // Deactivate first so titles other playlists also carry move to one of them
@@ -1799,6 +1802,8 @@ class SlateRepository(
             val channelPrefs = channelPrefsDao.getAllEntries()
             val affinities = userAffinityDao.getAllEntries()
             val kidsAllows = kidsLiveAllowDao.getAllEntries()
+            titles.remember()
+            val links = database.titleLinkDao().getAll().associateBy { it.itemKey }
 
             val root = JSONObject().apply {
                 put("version", BACKUP_VERSION)
@@ -1868,6 +1873,7 @@ class SlateRepository(
                                     put("itemKey", h.itemKey)
                                     put("mediaType", h.mediaType)
                                     put("title", h.title)
+                                    links[h.itemKey]?.let { put("name", it.name).put("year", it.releaseYear) }
                                     put("posterUrl", h.posterUrl)
                                     put("backdropUrl", h.backdropUrl)
                                     put("positionMs", h.positionMs)
@@ -1898,6 +1904,7 @@ class SlateRepository(
                                     put("itemKey", s.itemKey)
                                     put("mediaType", s.mediaType)
                                     put("savedAtMs", s.savedAtMs)
+                                    links[s.itemKey]?.let { put("name", it.name).put("year", it.releaseYear) }
                                 },
                             )
                         }
@@ -2054,6 +2061,7 @@ class SlateRepository(
                                     nextEpisodeTitle = obj.optString("nextEpisodeTitle", ""),
                                 ),
                             )
+                            restoreLink(obj, restoredPlaylistIds)
                         }
                     }
 
@@ -2069,6 +2077,7 @@ class SlateRepository(
                                     savedAtMs = obj.optLong("savedAtMs", 0L),
                                 ),
                             )
+                            restoreLink(obj, restoredPlaylistIds)
                         }
                     }
 
@@ -2140,6 +2149,8 @@ class SlateRepository(
                 )
             }
 
+            titles.relink()
+
             val restoredProfileId = root.optLong("activeProfileId", ProfileEntity.DEFAULT_ID)
             if (profileDao.get(restoredProfileId) != null) {
                 prefs.edit().putLong(KEY_ACTIVE_PROFILE, restoredProfileId).apply()
@@ -2151,6 +2162,13 @@ class SlateRepository(
             refreshProfiles()
             true
         }
+
+    /** What a restored title is by name, so it is found whichever catalogue the backup was made with. */
+    private suspend fun restoreLink(entry: JSONObject, playlistIds: Map<Long, Long>) {
+        val name = entry.optString("name").ifBlank { return }
+        val key = remapItemKey(entry.getString("itemKey"), playlistIds)
+        database.titleLinkDao().put(TitleLinkEntity(key, key, entry.getString("mediaType"), name, entry.optInt("year")))
+    }
 
     /** Unmatched titles scoped to a playlist (`TYPE:raw:<playlist>:<stream>`) follow its new id. */
     private fun remapItemKey(key: String, playlistIds: Map<Long, Long>): String {

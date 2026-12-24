@@ -70,7 +70,7 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 | `ctaPrimaryBg` | `#F4F2EC` | Fill of whatever row, button, tab or key has focus |
 | `ctaPrimaryInk` | `#0C0C0E` | Ink on that fill (`> 16:1` contrast) |
 | `stateLive` | `#E5483B` | **Reserved exclusively** for `● LIVE` pills, live progress bars, Live TV index blocks, and error states |
-| `stateRating` | `#F2C14E` | **Reserved exclusively** for TMDB star ratings (`★ 8.7`) |
+| `stateRating` | `#F2C14E` | **Reserved exclusively** for star ratings (`★ 8.7`) |
 | `rgbRed` / `rgbGreen` / `rgbBlue` | `#E5483B` / `#22C55E` / `#3B82F6` | Brand Phosphor Triad & status accents |
 | `accentMovie` / `accentSeries` | `#3B82F6` / `#8B5CF6` | General Movie / Series shelf index blocks |
 

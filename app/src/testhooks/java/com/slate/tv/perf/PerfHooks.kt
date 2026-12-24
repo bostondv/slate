@@ -19,6 +19,7 @@ import coil.intercept.Interceptor
 import coil.request.ImageResult
 import com.slate.tv.SlateApp
 import com.slate.tv.data.remote.TmdbSnapshotClient
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveSubTab
@@ -42,6 +43,7 @@ import java.util.Collections
 
 private const val PREFS = "slate_perf"
 private const val TMDB_IMAGES = "https://image.tmdb.org/t/p/"
+private const val TVDB_IMAGES = "https://artworks.thetvdb.com/banners/"
 
 private object Hooks {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -86,15 +88,21 @@ private object Hooks {
         }
     }
 
-    /** Sends TMDB artwork requests to the mock so runs are offline and repeatable. */
+    /** Sends the catalogue's artwork requests to the mock so runs are offline and repeatable. */
     private fun rewriteImages(app: SlateApp, base: String) {
         if (imageBase == base) return
         imageBase = base
         val rewrite = object : Interceptor {
             override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                 val url = chain.request.data as? String
-                if (url == null || !url.startsWith(TMDB_IMAGES)) return chain.proceed(chain.request)
-                val local = "$base/tmdb/${url.removePrefix(TMDB_IMAGES)}"
+                val local = when {
+                    url == null -> return chain.proceed(chain.request)
+                    url.startsWith(TMDB_IMAGES) -> "$base/tmdb/${url.removePrefix(TMDB_IMAGES)}"
+                    // TheTVDB's posters are its "_t" thumbnails; the mock tells posters from backdrops by TMDB's sizes
+                    url.startsWith(TVDB_IMAGES) ->
+                        "$base/tmdb/${if ("_t." in url) "w342" else "w1280"}/${url.removePrefix(TVDB_IMAGES)}"
+                    else -> return chain.proceed(chain.request)
+                }
                 return chain.proceed(chain.request.newBuilder().data(local).build())
             }
         }
@@ -125,7 +133,8 @@ private object Hooks {
         }
         // Mark the snapshot fresh so the sync keeps these rows instead of loading the bundled seed.
         app.getSharedPreferences("slate_tv_prefs", Context.MODE_PRIVATE).edit()
-            .putLong("snapshot_updated_ms", System.currentTimeMillis()).commit()
+            .putLong("snapshot_updated_ms", System.currentTimeMillis())
+            .putString("catalog_source", CatalogSource.current.name).commit()
     }
 
     fun sync(app: SlateApp) {

@@ -2,9 +2,9 @@
 
 Slate matches a playlist against a file of film and series details. Two builders write that file, in the same format:
 
-| | TMDB (default) | TheTVDB |
+| | TMDB | TheTVDB (default) |
 | --- | --- | --- |
-| Build the app with | nothing extra | `-Pslate.catalogue=tvdb` |
+| Build the app with | `-Pslate.catalogue=tmdb` | nothing extra |
 | Builder | `build_snapshot.py` | `build_tvdb_snapshot.py` |
 | Key, in `.env` | `TMDB_API_KEY` | `TVDB_API_KEY` (never goes in the app) |
 | Bundled file | `catalog_seed.json.gz` | `catalog_seed_tvdb.json.gz` |
@@ -35,11 +35,28 @@ This needs no key and takes about a minute. The file is bundled as `ratings_seed
 - **Films:** the average of Rotten Tomatoes' average rating and Metacritic's score, as listed on Wikidata (CC0). A film's page says "critics" after the number. Don't show either site's name or logo.
 - **Series:** TVmaze's viewer rating, under CC BY-SA 4.0. That licence covers the whole file, so never merge these ratings into the catalogue file. TVmaze must be credited with a link.
 
-## Switch the app to TheTVDB
+## Build TMDB's file
 
-1. Add the repository secret `TVDB_API_KEY` and set the repository variable `TVDB_CATALOGUE` to `on`, then run the "Build Daily Catalogue Snapshot" workflow once.
-2. In the website repo, set `SERVING_TVDB` to `on` in `catalog/wrangler.jsonc` and deploy the catalogue host.
-3. Build both files above, then the release with `-Pslate.catalogue=tvdb`.
-4. In the website repo, set `catalogue` to `tvdb` in `src/config.ts` and deploy with that release.
+```bash
+python3 snapshot-builder/build_snapshot.py --mode quick --out snapshot-builder/out/catalog.json.gz --copy-android-seed
+```
 
-Installed TMDB builds keep working until they update, because the two files have separate addresses. To stop TMDB's daily build, set the repository variable `TMDB_CATALOGUE` to `off`. To go back, build without the property: the app reloads TMDB's file by itself.
+## Daily builds
+
+The "Build Daily Catalogue Snapshot" workflow builds and uploads both sources' files.
+
+| | TheTVDB | TMDB |
+| --- | --- | --- |
+| Repository secret | `TVDB_API_KEY` | `TMDB_API_KEY` |
+| Runs when | the repository variable `TVDB_CATALOGUE` is `on` | always, unless `TMDB_CATALOGUE` is `off` |
+| Served when, in the website repo's `catalog/wrangler.jsonc` | `SERVING_TVDB` is `on` | `SERVING` is `on` |
+
+The two have separate addresses, so an installed app keeps getting its own source's files whichever is the default.
+
+## Switch the app to TMDB
+
+1. In the website repo, set `SERVING` to `on` in `catalog/wrangler.jsonc` and deploy the catalogue host. TMDB has to agree to hosting first.
+2. Build TMDB's file above, then the release with `-Pslate.catalogue=tmdb`.
+3. In the website repo, set `catalogue` to `tmdb` in `src/config.ts` and deploy with that release.
+
+The app replaces its catalogue on the first update. History and saved titles stay with their film or series, whichever way you switch.

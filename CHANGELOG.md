@@ -1,5 +1,10 @@
 # Changelog
 
+## v2026.12.24.1 - 2026-12-24
+
+- Title details, artwork and shelves come from TheTVDB, with film ratings from critics and series ratings from TVmaze
+- Watch history and saved titles stay with their film or series when the catalogue or the playlist changes
+
 ## v2026.12.24 - 2026-12-24
 
 - BOZ-48: Show subtitle names in full and keep the time under the playhead

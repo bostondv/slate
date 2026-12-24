@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TmdbCatalogEntity
+import com.slate.tv.domain.CatalogSource
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONObject
@@ -84,7 +85,8 @@ class RepoHarness {
     val provider = FakeProvider().apply { start() }
 
     suspend fun seedCatalogue() {
-        prefs.edit().putLong(CatalogSyncer.KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis()).commit()
+        prefs.edit().putLong(CatalogSyncer.KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis())
+            .putString(CatalogSyncer.KEY_CATALOG_SOURCE, CatalogSource.current.name).commit()
         database.tmdbCatalogDao().insertBatch(
             listOf(
                 TmdbCatalogEntity(

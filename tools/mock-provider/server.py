@@ -368,7 +368,9 @@ def build_parser():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8899)
     parser.add_argument("--demo", action="store_true")
-    parser.add_argument("--seed", default=os.path.join(HERE, "..", "..", "app", "src", "main", "assets", "catalog_seed.json.gz"))
+    assets = os.path.join(HERE, "..", "..", "app", "src", "main", "assets")
+    seeds = [os.path.join(assets, name) for name in ("catalog_seed.json.gz", "catalog_seed_tvdb.json.gz")]
+    parser.add_argument("--seed", default=next(filter(os.path.exists, seeds), seeds[-1]))
     parser.add_argument("--media", default=os.path.join(HERE, "media"))
     parser.add_argument("--movies", type=int, default=50000)
     parser.add_argument("--series", type=int, default=12000)

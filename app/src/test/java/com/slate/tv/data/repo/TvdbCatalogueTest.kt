@@ -1,6 +1,7 @@
 package com.slate.tv.data.repo
 
 import android.app.Application
+import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.data.remote.TitleRatings
 import com.slate.tv.data.remote.TmdbSnapshotClient
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -102,18 +104,85 @@ class TvdbCatalogueTest {
     }
 
     @Test
+    fun `history and saved titles follow a title whose id changes with the source`() = runBlocking {
+        val db = h.database
+        val user = h.provider.account("viewer")
+        fun title(id: Int, name: String) = read().first().copy(tmdbId = id, canonicalTitle = name, normalizedTitle = name.lowercase())
+        suspend fun catalogue(vararg rows: TmdbCatalogEntity) {
+            db.tmdbCatalogDao().clearAll()
+            db.tmdbCatalogDao().insertBatch(rows.toList())
+        }
+        h.seedCatalogue()
+        user.movies = listOf(Triple("1", "Gone (1999)", "1"), Triple("2", "Renumbered (1999)", "1"), Triple("3", "Replaced (1999)", "1"))
+        catalogue(title(11, "Gone"), title(12, "Renumbered"), title(13, "Replaced"))
+        h.addXtream("viewer")
+        h.repository.syncAll(forceSnapshotRefresh = false)
+        for (id in 11..13) {
+            db.savedItemDao().insert(SavedItemEntity(1, "MOVIE:tmdb:$id", "MOVIE", id.toLong()))
+        }
+
+        // The provider also gives stream 3 to a different film
+        user.movies = user.movies.dropLast(1) + Triple("3", "Another Film (1999)", "1")
+        catalogue(title(CatalogSource.TVDB_ID_BASE + 5, "Renumbered"))
+        h.repository.syncAll(forceSnapshotRefresh = false)
+        assertEquals(
+            mapOf("MOVIE:raw:1" to 11L, "MOVIE:tmdb:1000000005" to 12L, "MOVIE:tmdb:13" to 13L),
+            db.savedItemDao().getAllEntries().associate { it.itemKey to it.savedAtMs },
+        )
+    }
+
+    @Test
+    fun `a watched title is found again by name after it, its playlist or the whole app was gone`() = runBlocking {
+        val db = h.database
+        val user = h.provider.account("viewer")
+        user.movies = listOf(Triple("1", "The Matrix (1999)", "1"), Triple("2", "Home Film (2020)", "1"))
+        h.seedCatalogue()
+        h.addXtream("viewer")
+        h.repository.syncAll(forceSnapshotRefresh = false)
+        db.savedItemDao().insert(SavedItemEntity(1, "MOVIE:tmdb:603", "MOVIE", 1))
+        db.savedItemDao().insert(SavedItemEntity(1, "MOVIE:raw:2", "MOVIE", 2))
+        val backup = h.repository.exportEncryptedBackup("pass phrase")
+        suspend fun saved() = db.savedItemDao().getAllEntries().associate { it.itemKey to it.savedAtMs }
+
+        // The provider drops the film, then lists it under a new id while the catalogue no longer has it
+        user.movies = user.movies.drop(1)
+        h.repository.syncAll(forceSnapshotRefresh = false)
+        assertEquals(mapOf("MOVIE:tmdb:603" to 1L, "MOVIE:raw:2" to 2L), saved())
+        db.tmdbCatalogDao().clearAll()
+        db.tmdbCatalogDao().insertBatch(listOf(read().first().copy(tmdbId = 99, canonicalTitle = "Else", normalizedTitle = "else")))
+        user.movies = user.movies + Triple("8", "The Matrix (1999) 4K", "1")
+        h.repository.syncAll(forceSnapshotRefresh = false)
+        assertEquals(mapOf("MOVIE:raw:8" to 1L, "MOVIE:raw:2" to 2L), saved())
+
+        // The playlist is removed and added again with other stream ids
+        h.repository.deletePlaylist(db.playlistDao().getAll().single().id)
+        user.movies = listOf(Triple("51", "The Matrix (1999)", "1"), Triple("52", "Home Film (2020)", "1"))
+        h.addXtream("viewer")
+        h.repository.syncAll(forceSnapshotRefresh = false)
+        assertEquals(mapOf("MOVIE:raw:51" to 1L, "MOVIE:raw:52" to 2L), saved())
+
+        // A backup made while the film had a catalogue id
+        db.savedItemDao().deleteForProfile(1)
+        assertTrue(h.repository.importEncryptedBackup(backup, "pass phrase"))
+        assertEquals(mapOf("MOVIE:raw:51" to 1L, "MOVIE:raw:52" to 2L), saved())
+    }
+
+    @Test
     fun `changing the source starts from an empty catalogue, and only then`() = runBlocking {
         val dao = h.database.tmdbCatalogDao()
         val syncer = CatalogSyncer(
             h.database, XtreamClient(), XmltvParser(), TmdbSnapshotClient(h.context), h.prefs, MutableStateFlow(SyncProgress()), { 0L },
         )
+        fun source(name: String?) = h.prefs.edit().putString(CatalogSyncer.KEY_CATALOG_SOURCE, name).commit()
         h.seedCatalogue()
+        source(null) // as versions that only knew TMDB left it
         syncer.dropOtherSource(CatalogSource.TMDB)
         assertEquals(1, dao.getCount())
         syncer.dropOtherSource(CatalogSource.TVDB)
         assertEquals(0, dao.getCount())
         assertEquals(0L, h.prefs.getLong(CatalogSyncer.KEY_SNAPSHOT_UPDATED_MS, 0L))
         h.seedCatalogue()
+        source("TVDB")
         syncer.dropOtherSource(CatalogSource.TVDB)
         assertEquals(1, dao.getCount())
     }
