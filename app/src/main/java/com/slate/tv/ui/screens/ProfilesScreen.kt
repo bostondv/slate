@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -142,6 +143,11 @@ fun ProfilesScreen(
             Stage.Manage -> stage = Stage.Watch
             Stage.Watch -> onBack()
         }
+    }
+    // A profile made here is the one to pick next
+    val knownIds = remember { profiles.mapTo(mutableSetOf()) { it.id } }
+    LaunchedEffect(profiles) {
+        profiles.firstOrNull { knownIds.add(it.id) }?.let { lastTile = it.id }
     }
     // Put focus back on the last tile after a stage, PIN pad or panel goes away
     LaunchedEffect(stage, profiles.size, isTopMostModal) {
@@ -511,16 +517,17 @@ private fun CreateProfile(
     var pin by remember { mutableStateOf<String?>(null) }
     var settingPin by remember { mutableStateOf(false) }
     var nameFocused by remember { mutableStateOf(false) }
-    val nameRequester = remember { FocusRequester() }
     val presetRequester = remember { FocusRequester() }
     val pinRequester = remember { FocusRequester() }
+    val createRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var opened by remember { mutableStateOf(false) }
 
     LaunchedEffect(settingPin) {
         if (settingPin) return@LaunchedEffect
-        val target = if (opened) pinRequester else nameRequester
+        // Not the name: focusing it opens the keyboard over the other choices
+        val target = if (opened) pinRequester else presetRequester
         repeat(4) {
             withFrameNanos { }
             if (runCatching { target.requestFocus() }.isSuccess) {
@@ -532,6 +539,12 @@ private fun CreateProfile(
     val leaveName: () -> Unit = {
         keyboard?.hide()
         if (runCatching { presetRequester.requestFocus() }.isFailure) focusManager.moveFocus(FocusDirection.Down)
+    }
+    val chooseKids: () -> Unit = {
+        isKids = true
+        if (KidsAvatarCharacter.entries.none { it.defaultAccentHex == accent }) {
+            accent = KidsAvatarCharacter.ROCKET.defaultAccentHex
+        }
     }
     val resolvedName = name.trim().ifEmpty { if (isKids) "Kids" else defaultName }
 
@@ -552,7 +565,6 @@ private fun CreateProfile(
                 keyboardActions = KeyboardActions(onDone = { leaveName() }),
                 modifier = Modifier
                     .width(360.dp)
-                    .focusRequester(nameRequester)
                     .focusProperties { down = presetRequester }
                     .onFocusChanged { nameFocused = it.isFocused }
                     .onPreviewKeyEvent { event ->
@@ -582,31 +594,29 @@ private fun CreateProfile(
                     }
                 },
             )
-            Row(Modifier.focusGroup()) {
+            Row(Modifier.offset(x = -SlateSpace.s12).focusGroup()) {
                 QuickProfileNames.forEachIndexed { index, preset ->
                     SlateTab(
                         label = preset,
                         selected = name == preset,
-                        onClick = { name = preset },
+                        onClick = {
+                            name = preset
+                            if (preset == "Kids") chooseKids()
+                        },
                         modifier = if (index == 0) Modifier.focusRequester(presetRequester) else Modifier,
                     )
                 }
             }
-            Row(Modifier.focusGroup()) {
+            Row(Modifier.offset(x = -SlateSpace.s12).focusGroup()) {
                 SlateTab("Adult", selected = !isKids, onClick = { isKids = false })
                 SlateTab(
                     label = "Kids",
                     selected = isKids,
-                    onClick = {
-                        isKids = true
-                        if (KidsAvatarCharacter.entries.none { it.defaultAccentHex == accent }) {
-                            accent = KidsAvatarCharacter.ROCKET.defaultAccentHex
-                        }
-                    },
+                    onClick = chooseKids,
                 )
             }
             LazyRow(
-                modifier = Modifier.focusGroup(),
+                modifier = Modifier.offset(x = -SlateSpace.s12).focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
             ) {
                 if (isKids) {
@@ -623,17 +633,22 @@ private fun CreateProfile(
                     }
                 }
             }
-            Column(Modifier.width(360.dp).focusGroup()) {
+            Column(Modifier.offset(x = -SlateSpace.s14).width(360.dp).focusGroup()) {
+                // The row is wide, so "down" would otherwise pick Cancel
+                val toCreate = Modifier.focusProperties { down = createRequester }
                 SlateRow(
                     label = if (pin == null) "Set a PIN" else "Change PIN",
                     detail = if (pin == null) "Optional" else "Set",
                     onClick = { settingPin = true },
-                    modifier = Modifier.focusRequester(pinRequester),
+                    modifier = (if (pin == null) toCreate else Modifier).focusRequester(pinRequester),
                 )
-                if (pin != null) SlateRow("Remove PIN", onClick = { pin = null })
+                if (pin != null) SlateRow("Remove PIN", onClick = { pin = null }, modifier = toCreate)
             }
             SlateActionRow {
-                SlateActionButton(onClick = { onCreate(resolvedName, isKids, pin, accent) }) { ink ->
+                SlateActionButton(
+                    onClick = { onCreate(resolvedName, isKids, pin, accent) },
+                    modifier = Modifier.focusRequester(createRequester),
+                ) { ink ->
                     ActionLabel("Create profile", ink, Icons.Outlined.Add)
                 }
                 SlateActionButton(onClick = onCancel) { ink -> ActionLabel("Cancel", ink) }

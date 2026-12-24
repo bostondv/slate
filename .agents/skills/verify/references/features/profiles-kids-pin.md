@@ -2,7 +2,7 @@
 
 ## What exists
 - Full-screen profile picker (`Who's watching?`) displaying adult initials, Kids illustrated avatars, `Add`, `Manage profiles`, and `Close`.
-- **Create Profile modal:** `Profile Name` input, preset name chips, `Kids` toggle + avatar picker, optional 4-digit PIN setup, and `Create Profile` / `Cancel` actions.
+- **Create Profile modal:** opens on the preset names with the keyboard closed; `UP` goes to the `Name` field and opens it. `Name` input, preset name chips, `Kids` toggle + avatar picker, optional 4-digit PIN setup, and `Create Profile` / `Cancel` actions.
 - **Manage profiles:** picking a profile opens a two-column editor: `Set a PIN` / `Change PIN` / `Remove PIN` (adults), `Live TV channels` (Kids), `Delete profile` (not the first profile, confirm panel).
 - **Parental PIN modal:** full-screen four dots over one row of digits (remote number keys work) protecting PIN-locked profiles, exiting Kids mode to an Adult profile, and opening `Settings` from Kids mode.
 

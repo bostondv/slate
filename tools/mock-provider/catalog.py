@@ -121,11 +121,14 @@ class Catalog:
         self.series_categories = ["SERIALS", "LIMITED"]
         self.live_categories = cats(c[1] for c in demo_data.CHANNELS)
         self.movies = [dict(
-            id=100000 + i, name=m[0] + " (%d)" % m[1], title=m[0], year=m[1], tmdb=900000 + i, ext="mp4" if i % 2 else "mkv",
+            id=100000 + i, name=m[0] + " (%d)" % m[1], title=m[0], year=m[1], tmdb=90000000 + i, ext="mp4" if i % 2 else "mkv",
             cat=i % 3, added=self.hour - i * 86400, rating=m[4], art="demo/" + demo_data.movie_art(i))
             for i, m in enumerate(demo_data.MOVIES)]
+        # Providers list the same film several times, once per quality
+        self.movies += [dict(m, id=m["id"] + 1000 * n, name=m["name"] + suffix, ext="mkv", added=m["added"] - 60 * n)
+                        for m in self.movies[::3] for n, suffix in enumerate((" 4K HDR", " 1080p", " 720p"), 1)]
         self.series = [dict(
-            id=300000 + i, name=s[0], title=s[0], year=s[1], tmdb=950000 + i, cat=i % 2,
+            id=300000 + i, name=s[0], title=s[0], year=s[1], tmdb=95000000 + i, cat=i % 2,
             added=self.hour - i * 86400, rating=s[4], art="demo/" + demo_data.series_art(i))
             for i, s in enumerate(demo_data.SERIES)]
         self.live = [dict(
@@ -256,8 +259,8 @@ class Catalog:
         """TMDB-snapshot-shaped catalogue for the invented titles; artwork paths resolve back to the mock."""
         items = []
         date = lambda year, i: "%d-%02d-%02d" % (year, max(1, 11 - i % 10), 1 + i % 27)
-        for kind, first, source, art in (("M", 900000, demo_data.MOVIES, demo_data.movie_art),
-                                         ("S", 950000, demo_data.SERIES, demo_data.series_art)):
+        for kind, first, source, art in (("M", 90000000, demo_data.MOVIES, demo_data.movie_art),
+                                         ("S", 95000000, demo_data.SERIES, demo_data.series_art)):
             for i, row in enumerate(source):
                 title, year, cert, genres, vote, plot = row
                 key = art(i)

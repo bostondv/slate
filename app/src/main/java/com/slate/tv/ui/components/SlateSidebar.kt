@@ -46,6 +46,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -232,6 +233,10 @@ private fun RailIcon(icon: ImageVector, description: String, tint: Color) {
 private fun RailAvatar(profile: ProfileModel?) {
     val colors = SlateTheme.colors
     val accent = profile?.accentHex?.let { Color(it) } ?: colors.accentMovie
+    if (profile?.isKids == true) {
+        KidsAvatarArt(kidsCharacterForAccent(profile.accentHex), accent, Modifier.size(24.dp).clip(CircleShape))
+        return
+    }
     Box(
         modifier = Modifier
             .size(24.dp)

@@ -90,8 +90,9 @@ class DemoTest(unittest.TestCase):
     def test_demo_is_invented_and_self_contained(self):
         demo = catalog.Catalog(True, now=1_800_000_000)
         snapshot = json.loads(gzip.decompress(demo.demo_snapshot()))["items"]
-        self.assertEqual(len(demo.movies) + len(demo.series), len(snapshot))
-        self.assertTrue(all(item["id"] >= 900000 and item["pp"].startswith("/demo/") for item in snapshot))
+        self.assertEqual({row["tmdb"] for row in demo.movies + demo.series}, {item["id"] for item in snapshot})
+        self.assertGreater(len(demo.movies), len({row["tmdb"] for row in demo.movies}), "some films come in several qualities")
+        self.assertTrue(all(item["id"] >= 90000000 and item["pp"].startswith("/demo/") for item in snapshot))
 
 
 class TsLoopTest(unittest.TestCase):
