@@ -64,6 +64,8 @@ data class SlateUiState(
     val pinErrorMessage: String? = null,
     val pinErrorNonce: Int = 0,
     val isBootstrapping: Boolean = true,
+    /** Slate started on a profile with a PIN: nothing behind the PIN pad or the picker is shown until one is unlocked. */
+    val startLocked: Boolean = false,
     val refreshNonce: Int = 0,
     val bannerMessage: String? = null,
 )
@@ -92,10 +94,14 @@ class SlateViewModel(
         viewModelScope.launch {
             repository.bootstrapInitialState()
             val hasPlaylist = repository.activePlaylist.value != null || repository.allPlaylists.value.isNotEmpty()
+            val locked = repository.activeProfile.value?.takeIf { it.hasPin }
             _uiState.update {
                 it.copy(
                     isBootstrapping = false,
                     showQrSetup = !hasPlaylist,
+                    startLocked = locked != null,
+                    showProfiles = locked != null,
+                    pinPrompt = locked?.let(::unlockPrompt),
                 )
             }
         }
@@ -161,12 +167,20 @@ class SlateViewModel(
     }
 
     fun closeProfiles() {
-        _uiState.update { it.copy(showProfiles = false) }
+        _uiState.update { if (it.startLocked) it else it.copy(showProfiles = false) }
     }
+
+    private fun unlockPrompt(target: ProfileModel) = PinPromptState.SwitchProfile(
+        target = target,
+        verifyProfileId = target.id,
+        verifyViaSwitch = true,
+        title = "Enter ${target.name}'s PIN",
+        subtitle = "This profile is locked",
+    )
 
     fun requestSwitchProfile(target: ProfileModel) {
         val current = activeProfile.value
-        if (target.id == current?.id) {
+        if (target.id == current?.id && !_uiState.value.startLocked) {
             _uiState.update { it.copy(showProfiles = false) }
             return
         }
@@ -174,13 +188,7 @@ class SlateViewModel(
         if (target.hasPin) {
             _uiState.update {
                 it.copy(
-                    pinPrompt = PinPromptState.SwitchProfile(
-                        target = target,
-                        verifyProfileId = target.id,
-                        verifyViaSwitch = true,
-                        title = "Enter ${target.name}'s PIN",
-                        subtitle = "This profile is locked",
-                    ),
+                    pinPrompt = unlockPrompt(target),
                     pinErrorMessage = null,
                 )
             }
@@ -325,11 +333,12 @@ class SlateViewModel(
                 activeDestination = nextDestination,
                 detailStack = emptyList(),
                 lastPlayedKey = null,
+                startLocked = false,
                 showProfiles = false,
                 pinPrompt = null,
                 pinErrorMessage = null,
                 refreshNonce = state.refreshNonce + 1,
-                bannerMessage = "Switched to ${target.name}",
+                bannerMessage = if (state.startLocked) null else "Switched to ${target.name}",
             )
         }
     }

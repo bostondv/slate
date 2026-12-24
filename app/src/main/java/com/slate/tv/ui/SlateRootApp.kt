@@ -238,6 +238,15 @@ fun SlateRootApp(
     ) {
         if (uiState.isBootstrapping) {
             SlateLoadingState(message = "Starting…")
+        } else if (uiState.startLocked) {
+            ProfilesScreen(
+                profiles = allProfiles,
+                activeProfile = activeProfile,
+                onSelectProfile = viewModel::requestSwitchProfile,
+                pickOnly = true,
+                isTopMostModal = uiState.pinPrompt == null,
+                modifier = if (uiState.pinPrompt == null) Modifier.trapFocus() else Modifier,
+            )
         } else {
             // Main content anchored cleanly after the 72dp collapsed rail
             CompositionLocalProvider(
@@ -490,25 +499,25 @@ fun SlateRootApp(
                     },
                 )
             }
+        }
 
-            // 10-foot D-pad PIN overlay for Kids-mode exit / locked profiles / Settings lock
-            val pinPrompt = uiState.pinPrompt
-            if (pinPrompt != null) {
-                PinDialog(
-                    title = pinPrompt.title,
-                    subtitle = pinPrompt.subtitle,
-                    errorMessage = uiState.pinErrorMessage,
-                    errorNonce = uiState.pinErrorNonce,
-                    onSubmitPin = viewModel::submitPinPrompt,
-                    lockRemainingMs = { repository.pinLockRemainingMs(pinPrompt.verifyProfileId) },
-                    onDismiss = viewModel::dismissPinPrompt,
-                    modifier = if (activePlayback == null) Modifier.trapFocus() else Modifier,
-                )
-            }
+        // 10-foot D-pad PIN overlay for Kids-mode exit / locked profiles / Settings lock
+        val pinPrompt = uiState.pinPrompt
+        if (pinPrompt != null) {
+            PinDialog(
+                title = pinPrompt.title,
+                subtitle = pinPrompt.subtitle,
+                errorMessage = uiState.pinErrorMessage,
+                errorNonce = uiState.pinErrorNonce,
+                onSubmitPin = viewModel::submitPinPrompt,
+                lockRemainingMs = { repository.pinLockRemainingMs(pinPrompt.verifyProfileId) },
+                onDismiss = viewModel::dismissPinPrompt,
+                modifier = if (activePlayback == null) Modifier.trapFocus() else Modifier,
+            )
         }
 
         // Never over playback
-        if (account != null && activePlayback == null && uiState.pinPrompt == null) {
+        if (account != null && activePlayback == null && uiState.pinPrompt == null && !uiState.startLocked) {
             LimitPromptPanel(account)
         }
 

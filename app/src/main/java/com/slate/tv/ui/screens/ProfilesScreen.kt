@@ -108,13 +108,15 @@ fun ProfilesScreen(
     profiles: List<ProfileModel>,
     activeProfile: ProfileModel?,
     onSelectProfile: (ProfileModel) -> Unit,
-    onCreateProfile: (name: String, isKids: Boolean, pin: String?, accentHex: Long) -> Unit,
-    onDeleteProfile: (ProfileModel) -> Unit,
+    onCreateProfile: (name: String, isKids: Boolean, pin: String?, accentHex: Long) -> Unit = { _, _, _, _ -> },
+    onDeleteProfile: (ProfileModel) -> Unit = {},
     onUpdateProfilePin: (ProfileModel, String?) -> Unit = { _, _ -> },
     onRenameProfile: (ProfileModel, String) -> Unit = { _, _ -> },
     onEditKidsLive: (ProfileModel) -> Unit = {},
     isTopMostModal: Boolean = true,
-    onBack: () -> Unit,
+    /** Slate started locked: only picking a profile is possible, and Back leaves the app. */
+    pickOnly: Boolean = false,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -128,7 +130,7 @@ fun ProfilesScreen(
     LaunchedEffect(isInKidsMode) {
         if (isInKidsMode) stage = Stage.Watch
     }
-    BackHandler(enabled = isTopMostModal) {
+    BackHandler(enabled = isTopMostModal && !pickOnly) {
         when (stage) {
             is Stage.Edit, Stage.Create -> stage = if (stage is Stage.Edit) Stage.Manage else Stage.Watch
             Stage.Manage -> stage = Stage.Watch
@@ -161,7 +163,7 @@ fun ProfilesScreen(
             Stage.Watch, Stage.Manage -> ProfileRow(
                 profiles = profiles,
                 managing = current == Stage.Manage,
-                canManage = !isInKidsMode && profiles.isNotEmpty(),
+                canManage = !pickOnly && !isInKidsMode && profiles.isNotEmpty(),
                 requester = ::requester,
                 onFocused = { lastTile = it },
                 onPick = { profile ->
@@ -170,7 +172,7 @@ fun ProfilesScreen(
                 },
                 onAdd = { stage = Stage.Create },
                 onToggleManage = { stage = if (current == Stage.Manage) Stage.Watch else Stage.Manage },
-                hasActive = activeProfile != null,
+                hasActive = activeProfile != null && !pickOnly,
                 onClose = onBack,
             )
 

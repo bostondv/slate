@@ -6,6 +6,7 @@
 - **Manage profiles:** picking a profile opens a two-column editor: `Set a PIN` / `Change PIN` / `Remove PIN` (adults), `Live TV channels` (Kids), `Rename` (opens straight on the name with the keyboard; `Save` with nothing typed keeps the old name), `Delete profile` (not the first profile, confirm panel).
 - **Parental PIN modal:** full-screen four dots over one row of digits (remote number keys work) protecting PIN-locked profiles, exiting Kids mode to an Adult profile, and opening `Settings` from Kids mode.
 
+- **Start on a locked profile:** if Slate starts (after a restart or a full exit, not on return from the background) on a profile with a PIN, the PIN pad is the first thing shown and nothing behind it is drawn. `BACK` goes to `Who's watching?` with the profiles only (no `Add`, `Manage profiles` or `Close`), and `BACK` there leaves the app.
 - After too many wrong PINs the pad says `Too many tries. Wait m:ss.` and ignores digits until it reaches zero.
 
 ## Entry points
