@@ -1,0 +1,328 @@
+package com.slate.tv.data.cloud
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.slate.tv.data.db.KidsLiveAllowEntity
+import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.data.db.ProfileEntity
+import com.slate.tv.data.db.SavedItemEntity
+import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.db.VodItemEntity
+import com.slate.tv.data.db.VodSourceEntity
+import com.slate.tv.data.db.WatchHistoryEntity
+import com.slate.tv.data.sync.SyncActions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class AccountSyncTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val cloud = FakeCloud()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val tvs = ArrayList<Tv>()
+
+    /** One TV: its own database, secrets and clock, which may be wrong. */
+    private inner class Tv(val name: String, var clockError: Long = 0, playStore: Boolean = false) {
+        val db = Room.inMemoryDatabaseBuilder(context, SlateDatabase::class.java).allowMainThreadQueries().build()
+        val settings = HashMap<String, String>()
+        private val actions = object : SyncActions {
+            override suspend fun deletePlaylist(id: Long) = db.playlistDao().deleteById(id)
+            override suspend fun deleteProfile(id: Long) = db.profileDao().delete(id)
+            override fun settings() = settings.toMap()
+            override suspend fun applySetting(name: String, value: String) {
+                settings[name] = value
+            }
+            override suspend fun onDataChanged(playlistsChanged: Boolean) = Unit
+        }
+        val account = DefaultAccountRepository(
+            config = CloudConfig("https://account.example", cloud.publicKeys, playStore, "1", "TV", "android-$name"),
+            transport = cloud.transport(),
+            secrets = MemorySecretStore(),
+            prefs = context.getSharedPreferences("account_$name", Context.MODE_PRIVATE).also { it.edit().clear().commit() },
+            database = db,
+            actions = actions,
+            scope = scope,
+            clock = { cloud.now + clockError },
+        )
+        val now get() = cloud.now + clockError
+
+        suspend fun link() {
+            account.startLinking(name)
+            val waiting = withTimeout(5_000) { account.linking.first { it is LinkingState.Waiting } } as LinkingState.Waiting
+            cloud.approve(waiting.code)
+            withTimeout(5_000) { account.linking.first { it is LinkingState.Linked } }
+            // Linking starts a first sync of its own
+            withTimeout(5_000) { account.syncStatus.first { it.lastSyncMs > 0 } }
+        }
+
+        suspend fun sync() {
+            cloud.now += 1_000
+            account.syncNow()
+            assertNull("sync failed on $name", account.syncStatus.value.error)
+        }
+
+        suspend fun addPlaylist(user: String, label: String = user) = db.playlistDao().insertOrReplace(
+            PlaylistConfigEntity(
+                name = label, protocol = "XTREAM", host = "http://tv.example:8080", username = user, password = "pw-$user",
+            ),
+        )
+
+        suspend fun watch(key: String, position: Long, profile: Long = 1) = db.watchHistoryDao().upsert(
+            WatchHistoryEntity(
+                profileId = profile, itemKey = key, mediaType = "MOVIE", title = key, posterUrl = "", backdropUrl = "",
+                positionMs = position, durationMs = 1000, progressFraction = position / 1000f, completed = false,
+                lastWatchedAtMs = now,
+            ),
+        )
+
+        suspend fun save(key: String, profile: Long = 1) =
+            db.savedItemDao().insert(SavedItemEntity(profile, key, "MOVIE", now))
+
+        suspend fun position(key: String, profile: Long = 1) = db.watchHistoryDao().getForItem(profile, key)?.positionMs
+        suspend fun saved(key: String, profile: Long = 1) = db.savedItemDao().isSaved(profile, key)
+        suspend fun playlists() = db.playlistDao().getAll().map { "${it.name}:${it.syncId}" }.sorted()
+
+        suspend fun source(playlist: Long, streamId: String, itemKey: String) = db.vodDao().insertSources(
+            listOf(
+                VodSourceEntity(
+                    sourceId = "$playlist:MOVIE:$streamId", itemKey = itemKey, playlistId = playlist, streamId = streamId,
+                    containerExtension = "mp4", rawTitle = "x", streamUrl = "u", languageTag = "EN",
+                    qualityLabel = "HD", isCam = false, sourceRank = 0,
+                ),
+            ),
+        )
+    }
+
+    private fun rawItem(key: String, playlist: Long, streamId: String) = VodItemEntity(
+        itemKey = key, playlistId = playlist, mediaType = "MOVIE", tmdbId = null, matchConfidence = 0, title = "Raw",
+        normalizedTitle = "raw", releaseYear = 0, releaseDate = "", latestReleaseDate = "", categoryId = "1",
+        categoryName = "c", posterUrl = "", backdropUrl = "", voteAverage = 0f, voteCount = 0, popularity = 0f,
+        runtime = 0, genreIdsCsv = "", providerMask = 0, microGenreMask = 0, recommendedIdsCsv = "",
+        bestSourceId = "$playlist:MOVIE:$streamId", bestQualityLabel = "HD", sourceCount = 1, allSourcesAreCam = false,
+        qualityScore = 0f, addedEpochSec = 0,
+    )
+
+    private fun tv(name: String, clockError: Long = 0, playStore: Boolean = false) =
+        Tv(name, clockError, playStore).also { tvs += it }
+
+    private suspend fun seedProfile(tv: Tv, name: String = "Home", id: Long = 1) =
+        tv.db.profileDao().upsert(
+            ProfileEntity(id = id, name = name, isKids = false, pinHash = "", accentHex = 1, createdAtMs = 1),
+        )
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        tvs.forEach { it.db.close() }
+    }
+
+    @Test
+    fun `linking shows the code and, in the play build, neither price nor purchase link`() = runBlocking<Unit> {
+        val direct = tv("direct")
+        val play = tv("play", playStore = true)
+        for (it in listOf(direct, play)) it.account.refresh()
+        assertEquals(Price("$3", null, "$40"), direct.account.plan.value.price)
+        assertNull(play.account.plan.value.price)
+        assertNull(play.account.plan.value.accountUrl)
+
+        play.account.startLinking("Den")
+        val waiting = withTimeout(5_000) { play.account.linking.first { it is LinkingState.Waiting } } as LinkingState.Waiting
+        assertTrue(waiting.qrContent.endsWith("&s=play"))
+        assertEquals("account.example/link#s=play", waiting.typedUrl)
+        cloud.approve(waiting.code)
+        withTimeout(5_000) { play.account.linking.first { it is LinkingState.Linked } }
+        assertEquals(AccountState.Linked("b***@g***.com"), play.account.account.value)
+        assertTrue(play.account.plan.value.premium)
+        assertEquals("https://account.example/link#h=${CloudCrypto.b64(cloud.household)}&s=play", play.account.addAnotherTvUrl())
+    }
+
+    @Test
+    fun `two TVs converge through conflicts, deletions, an offline spell and a wrong clock`() = runBlocking<Unit> {
+        cloud.pageSize = 3 // every exchange pages
+        val a = tv("a")
+        val b = tv("b", clockError = 3L * 86_400_000) // three days fast
+        seedProfile(a)
+        seedProfile(b)
+
+        // The same account was added on both, under different local ids
+        val pa = a.addPlaylist("sam", "Sam on A")
+        b.addPlaylist("other", "Only B")
+        val pb = b.addPlaylist("sam", "Sam on B")
+        assertFalse(pa == pb)
+        a.source(pa, "7", "MOVIE:raw:7")
+        a.db.vodDao().insertItems(listOf(rawItem("MOVIE:raw:7", pa, "7")))
+        val kid = seedProfile(a, "Kid", id = 5)
+        a.db.kidsLiveAllowDao().insert(KidsLiveAllowEntity(5, KidsLiveAllowEntity.CHANNEL, "$pa:live:100"))
+        a.watch("MOVIE:tmdb:1", 100)
+        a.watch("MOVIE:raw:7", 70)
+        a.save("MOVIE:tmdb:2")
+        a.settings["audio_language"] = "fr"
+        b.settings["audio_language"] = "en"
+        cloud.now += 10_000
+        b.watch("MOVIE:tmdb:1", 200) // later than A's
+        b.save("MOVIE:tmdb:3")
+
+        a.link()
+        b.link()
+        a.sync()
+        b.sync()
+
+        // Nothing lost on either side, one copy of the shared playlist, the newer position everywhere
+        assertEquals(listOf("Only B", "Sam on A"), a.db.playlistDao().getAll().map { it.name.replace(" on B", " on A") }.sorted())
+        assertEquals(a.playlists().map { it.substringAfter(':') }, b.playlists().map { it.substringAfter(':') })
+        for (it in listOf(a, b)) {
+            assertEquals(200L, it.position("MOVIE:tmdb:1"))
+            assertTrue(it.saved("MOVIE:tmdb:2"))
+            assertTrue(it.saved("MOVIE:tmdb:3"))
+            assertEquals("fr", it.settings["audio_language"])
+        }
+        // Kid's allow list follows B's ids
+        val bKid = b.db.profileDao().getAll().single { it.name == "Kid" }
+        assertEquals("$pb:live:100", b.db.kidsLiveAllowDao().getForProfile(bKid.id).single().targetKey)
+        assertNotNull(kid)
+
+        // B has not fetched that title yet: it waits, and lands once the catalogue arrives
+        assertNull(b.position("MOVIE:raw:7"))
+        b.source(pb, "7", "MOVIE:raw:7")
+        b.db.vodDao().insertItems(listOf(rawItem("MOVIE:raw:7", pb, "7")))
+        b.sync()
+        assertEquals(70L, b.position("MOVIE:raw:7"))
+
+        // A deletion travels
+        a.db.savedItemDao().delete(1, "MOVIE:tmdb:2")
+        a.sync()
+        b.sync()
+        assertFalse(b.saved("MOVIE:tmdb:2"))
+        assertTrue(a.saved("MOVIE:tmdb:3"))
+
+        // B offline: its edit is older than A's later one and loses; its other edit survives
+        cloud.offline = true
+        cloud.now += 60_000
+        b.watch("MOVIE:tmdb:1", 300)
+        b.save("MOVIE:tmdb:4")
+        b.account.syncNow()
+        assertNotNull(b.account.syncStatus.value.error)
+        cloud.offline = false
+        cloud.now += 60_000
+        a.watch("MOVIE:tmdb:1", 400)
+        a.sync()
+        b.sync()
+        a.sync()
+        for (it in listOf(a, b)) {
+            assertEquals(400L, it.position("MOVIE:tmdb:1"))
+            assertTrue(it.saved("MOVIE:tmdb:4"))
+        }
+
+        // Once in step, nothing more is sent
+        val before = cloud.recordCount
+        a.sync()
+        b.sync()
+        assertEquals(before, cloud.recordCount)
+
+        // Removing the playlist removes it from the other TV, and only that one
+        a.db.playlistDao().deleteById(pa)
+        a.sync()
+        b.sync()
+        assertEquals(listOf("Only B"), b.db.playlistDao().getAll().map { it.name })
+        assertEquals(listOf("Only B"), a.db.playlistDao().getAll().map { it.name })
+    }
+
+    @Test
+    fun `after a resync what was deleted long ago stays deleted and unsent changes are kept`() = runBlocking<Unit> {
+        val a = tv("a")
+        val b = tv("b")
+        seedProfile(a)
+        seedProfile(b)
+        a.save("MOVIE:tmdb:1")
+        a.save("MOVIE:tmdb:2")
+        a.link()
+        b.link()
+        a.db.savedItemDao().delete(1, "MOVIE:tmdb:1")
+        a.sync()
+        cloud.forgetDeletions()
+        b.save("MOVIE:tmdb:3")
+        b.sync()
+        assertFalse(b.saved("MOVIE:tmdb:1"))
+        assertTrue(b.saved("MOVIE:tmdb:2"))
+        a.sync()
+        assertTrue(a.saved("MOVIE:tmdb:3"))
+        assertFalse(a.saved("MOVIE:tmdb:1"))
+    }
+
+    @Test
+    fun `losing the account keeps everything, and a lapsed plan only pauses sync`() = runBlocking<Unit> {
+        val a = tv("a")
+        seedProfile(a)
+        a.save("MOVIE:tmdb:1")
+        a.link()
+
+        cloud.limitsEnforced = true
+        cloud.premium = false
+        a.account.syncNow()
+        assertEquals(SyncStatus.Phase.PAUSED, a.account.syncStatus.value.phase)
+
+        cloud.revokedTokens += "token-dev-1"
+        a.account.syncNow()
+        assertEquals(AccountState.SignedOut(removedRemotely = true), a.account.account.value)
+        assertTrue(a.saved("MOVIE:tmdb:1"))
+        assertNull(a.account.addAnotherTvUrl())
+    }
+
+    @Test
+    fun `changes are pushed by themselves once they settle`() = runBlocking<Unit> {
+        val a = tv("a")
+        seedProfile(a)
+        a.account.start(quietMs = 100, maxWaitMs = 1_000)
+        a.link()
+        a.save("MOVIE:tmdb:9")
+        withTimeout(10_000) { while (cloud.recordsIn("saved") == 0) delay(50) }
+    }
+
+    @Test
+    fun `free limits apply only while enforced and never remove a playlist`() = runBlocking<Unit> {
+        val a = tv("a")
+        a.addPlaylist("one")
+        assertTrue(a.account.canAddPlaylist())
+        a.account.onForeground()
+        delay(300)
+        assertTrue("no check while limits are off", cloud.freeChecks.isEmpty())
+
+        cloud.limitsEnforced = true
+        cloud.activeElsewhere = true
+        cloud.now += 10 * 60_000
+        a.account.setPlaybackActive(true)
+        a.account.onForeground()
+        delay(300)
+        assertTrue("never during playback", cloud.freeChecks.isEmpty())
+        a.account.setPlaybackActive(false)
+        a.account.onForeground()
+        val prompt = withTimeout(5_000) { a.account.limitPrompt.first { it != null } }
+        assertTrue(prompt is LimitPrompt.ActiveElsewhere)
+        a.account.useOnThisTv()
+        assertNull(a.account.limitPrompt.value)
+        assertTrue(cloud.freeChecks.last().getBoolean("move"))
+
+        assertNull("re-saving is allowed", a.account.refusalFor("tv.example:8080", "one", ""))
+        assertNotNull(a.account.refusalFor("tv.example:8080", "two", ""))
+        assertEquals(LimitPrompt.PlaylistLimit(1), a.account.limitPrompt.value)
+        assertEquals(1, a.db.playlistDao().getAll().size)
+    }
+}

@@ -1,0 +1,435 @@
+package com.slate.tv.data.sync
+
+import com.slate.tv.data.cloud.CloudCrypto
+import com.slate.tv.data.db.ChannelPrefsEntity
+import com.slate.tv.data.db.KidsLiveAllowEntity
+import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.data.db.ProfileEntity
+import com.slate.tv.data.db.SavedItemEntity
+import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.db.SyncAliasEntity
+import com.slate.tv.data.db.WatchHistoryEntity
+import com.slate.tv.data.remote.XtreamClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
+
+/** What the engine needs from the rest of the app. */
+interface SyncActions {
+    suspend fun deletePlaylist(id: Long)
+    suspend fun deleteProfile(id: Long)
+    /** Settings that make sense on every TV, by protocol setting name. */
+    fun settings(): Map<String, String>
+    suspend fun applySetting(name: String, value: String)
+    /** [playlistsChanged]: a playlist arrived or changed and its catalogue needs fetching. */
+    suspend fun onDataChanged(playlistsChanged: Boolean)
+}
+
+object Collections {
+    const val PLAYLIST = "playlist"
+    const val PROFILE = "profile"
+    const val SETTING = "setting"
+    const val PROGRESS = "progress"
+    const val SAVED = "saved"
+    const val FAVORITE = "fav_channel"
+    const val KIDS = "kids_channel"
+
+    /** Playlists and profiles first: the other records are keyed by them. */
+    val IDENTITIES = setOf(PLAYLIST, PROFILE)
+}
+
+/** One local row as a sync record. Times are in this TV's clock. */
+internal data class LocalRecord(
+    val collection: String,
+    val plainKey: String,
+    val localKey: String,
+    val content: JSONObject,
+    /** When the row itself says it changed, if it does. */
+    val changedAt: Long?,
+) {
+    val hash: String = canonical(content)
+
+    private fun canonical(json: JSONObject): String =
+        json.keys().asSequence().toList().sorted().joinToString(",") { "$it=${json.get(it)}" }
+            .let { CloudCrypto.hex(CloudCrypto.sha256(it.toByteArray())) }
+
+    companion object {
+        /** Content fields that hold a clock time and travel in server time. */
+        val TIME_FIELDS = listOf("lastWatched", "savedAt")
+    }
+}
+
+/** Translates between Room rows, keyed by this TV's ids, and records keyed the same on every TV. */
+internal class SyncStore(database: SlateDatabase, private val actions: SyncActions) {
+    private val playlistDao = database.playlistDao()
+    private val profileDao = database.profileDao()
+    private val historyDao = database.watchHistoryDao()
+    private val savedDao = database.savedItemDao()
+    private val prefsDao = database.channelPrefsDao()
+    private val kidsDao = database.kidsLiveAllowDao()
+    private val vodDao = database.vodDao()
+    private val syncDao = database.syncDao()
+
+    var playlistsChanged = false
+
+    private inner class Ids(
+        val playlists: Map<Long, String>,
+        val profiles: Map<Long, String>,
+        val playlistsBySync: Map<String, Long>,
+        val profilesBySync: Map<String, Long>,
+    )
+
+    private suspend fun ids(): Ids {
+        syncDao.assignPlaylistIds()
+        syncDao.assignProfileIds()
+        val playlists = playlistDao.getAll().associate { it.id to it.syncId }
+        val profiles = profileDao.getAll().associate { it.id to it.syncId }
+        val aliases = syncDao.aliases()
+        fun reverse(local: Map<Long, String>, kind: String) = HashMap<String, Long>().apply {
+            aliases.filter { it.kind == kind && it.localId in local }.forEach { put(it.syncId, it.localId) }
+            local.forEach { (id, sync) -> put(sync, id) }
+        }
+        return Ids(playlists, profiles, reverse(playlists, Collections.PLAYLIST), reverse(profiles, Collections.PROFILE))
+    }
+
+    suspend fun snapshot(): List<LocalRecord> {
+        val ids = ids()
+        val records = ArrayList<LocalRecord>()
+
+        for (p in playlistDao.getAll()) {
+            records += LocalRecord(
+                Collections.PLAYLIST,
+                p.syncId,
+                p.id.toString(),
+                JSONObject()
+                    .put("type", p.protocol.lowercase())
+                    .put("name", p.name)
+                    .put("host", p.host)
+                    .put("username", p.username)
+                    .put("password", p.password)
+                    .put("url", p.m3uUrl)
+                    .put("epg", p.xmltvUrl)
+                    .put("language", p.preferredLanguage)
+                    .put("order", p.priority),
+                null,
+            )
+        }
+        for (p in profileDao.getAll()) {
+            records += LocalRecord(
+                Collections.PROFILE,
+                p.syncId,
+                p.id.toString(),
+                JSONObject()
+                    .put("name", p.name)
+                    .put("kids", p.isKids)
+                    .put("avatar", p.accentHex)
+                    .put("pin", p.pinHash)
+                    .put("order", p.createdAtMs),
+                null,
+            )
+        }
+        for ((name, value) in actions.settings()) {
+            records += LocalRecord(Collections.SETTING, name, name, JSONObject().put("value", value), null)
+        }
+
+        val rawItems = HashMap<String, Long?>()
+        suspend fun itemKey(key: String): String? {
+            val parts = key.split(':')
+            if (parts.size < 3) return null
+            if (parts[1] == "tmdb") return (if (parts[0] == "MOVIE") "m:" else "s:") + parts[2]
+            val playlistId: Long?
+            val streamId: String
+            if (parts.size >= 4) {
+                playlistId = parts[2].toLongOrNull()
+                streamId = parts.drop(3).joinToString(":")
+            } else {
+                playlistId = rawItems.getOrPut(key) { vodDao.getItem(key)?.playlistId }
+                streamId = parts[2]
+            }
+            val sync = ids.playlists[playlistId] ?: return null
+            return "$sync:${if (parts[0] == "MOVIE") "movie" else "episode"}:$streamId"
+        }
+
+        suspend fun add(
+            collection: String,
+            profileId: Long,
+            syncKey: String?,
+            localKey: String,
+            content: JSONObject,
+            changedAt: Long?,
+        ) {
+            val profile = ids.profiles[profileId] ?: return
+            if (syncKey == null) return
+            records += LocalRecord(collection, CloudCrypto.join(profile, syncKey), localKey, content, changedAt)
+        }
+
+        for (h in historyDao.getAllEntries()) {
+            add(
+                Collections.PROGRESS,
+                h.profileId,
+                itemKey(h.itemKey),
+                "${h.profileId}|${h.itemKey}",
+                JSONObject()
+                    .put("mediaType", h.mediaType)
+                    .put("title", h.title)
+                    .put("poster", h.posterUrl)
+                    .put("backdrop", h.backdropUrl)
+                    .put("position", h.positionMs)
+                    .put("duration", h.durationMs)
+                    .put("watched", h.completed)
+                    .put("season", h.seasonNumber)
+                    .put("episode", h.episodeNumber)
+                    .put("episodeId", h.episodeId)
+                    .put("episodeTitle", h.episodeTitle)
+                    .put("nextEpisodeId", h.nextEpisodeId)
+                    .put("nextSeason", h.nextSeasonNumber)
+                    .put("nextEpisode", h.nextEpisodeNumber)
+                    .put("nextEpisodeTitle", h.nextEpisodeTitle)
+                    .put("lastWatched", h.lastWatchedAtMs),
+                h.lastWatchedAtMs,
+            )
+        }
+        for (s in savedDao.getAllEntries()) {
+            add(
+                Collections.SAVED,
+                s.profileId,
+                itemKey(s.itemKey),
+                "${s.profileId}|${s.itemKey}",
+                JSONObject().put("mediaType", s.mediaType).put("savedAt", s.savedAtMs),
+                s.savedAtMs,
+            )
+        }
+        for (c in prefsDao.getAllEntries().filter { it.isFavorite }) {
+            add(
+                Collections.FAVORITE,
+                c.profileId,
+                playlistScoped(c.channelKey, ":live:", ids.playlists, "live"),
+                "${c.profileId}|${c.channelKey}",
+                JSONObject().put("order", 0),
+                null,
+            )
+        }
+        for (k in kidsDao.getAllEntries()) {
+            val key = if (k.kind == KidsLiveAllowEntity.CHANNEL) {
+                playlistScoped(k.targetKey, ":live:", ids.playlists, "live")
+            } else {
+                playlistScoped(k.targetKey, ":", ids.playlists, "category")
+            }
+            add(Collections.KIDS, k.profileId, key, "${k.profileId}|${k.kind}|${k.targetKey}", JSONObject().put("allowed", true), null)
+        }
+        return records
+    }
+
+    /** `<playlist id><separator><rest>` to `<playlist sync id>:<kind>:<rest>`. */
+    private fun playlistScoped(key: String, separator: String, playlists: Map<Long, String>, kind: String): String? {
+        val cut = key.indexOf(separator)
+        if (cut <= 0) return null
+        val sync = playlists[key.substring(0, cut).toLongOrNull()] ?: return null
+        return "$sync:$kind:${key.substring(cut + separator.length)}"
+    }
+
+    /** Whether the row behind a record is still there, even if it can no longer be given a sync key. */
+    suspend fun exists(collection: String, localKey: String): Boolean {
+        if (collection == Collections.SETTING) return true
+        if (collection == Collections.PLAYLIST) return playlistDao.getById(localKey.toLong()) != null
+        if (collection == Collections.PROFILE) return profileDao.get(localKey.toLong()) != null
+        val profileId = localKey.substringBefore('|').toLong()
+        val rest = localKey.substringAfter('|')
+        return when (collection) {
+            Collections.PROGRESS -> historyDao.getForItem(profileId, rest) != null
+            Collections.SAVED -> savedDao.isSaved(profileId, rest)
+            Collections.FAVORITE -> prefsDao.get(profileId, rest)?.isFavorite == true
+            Collections.KIDS -> kidsDao.getForProfile(profileId)
+                .any { "${it.kind}|${it.targetKey}" == rest }
+            else -> true
+        }
+    }
+
+    /**
+     * Writes a record from another TV. Returns the local key it landed on, "" when there was nothing to
+     * do, or null when this TV cannot place it yet (its playlist or title has not arrived).
+     */
+    suspend fun apply(collection: String, plainKey: String, json: JSONObject, deleted: Boolean): String? {
+        val ids = ids()
+        return when (collection) {
+            Collections.PLAYLIST -> applyPlaylist(plainKey, json, deleted, ids)
+            Collections.PROFILE -> applyProfile(plainKey, json, deleted, ids)
+            Collections.SETTING -> {
+                if (!deleted) actions.applySetting(plainKey, json.getString("value"))
+                plainKey
+            }
+            Collections.PROGRESS, Collections.SAVED, Collections.FAVORITE, Collections.KIDS ->
+                applyProfileRecord(collection, plainKey, json, deleted, ids)
+            else -> "" // a collection this version does not know; leave it alone
+        }
+    }
+
+    private suspend fun applyProfileRecord(
+        collection: String,
+        plainKey: String,
+        json: JSONObject,
+        deleted: Boolean,
+        ids: Ids,
+    ): String? {
+        val profileId = ids.profilesBySync[plainKey.substringBefore(SEPARATOR)]
+            ?: return if (deleted) "" else null
+        val item = plainKey.substringAfter(SEPARATOR)
+        val parts = item.split(':', limit = 3)
+        val playlistId = if (parts.size == 3) ids.playlistsBySync[parts[0]] else null
+
+        val local: String? = when {
+            parts[0] == "m" -> "MOVIE:tmdb:${parts[1]}"
+            parts[0] == "s" -> "SERIES:tmdb:${parts[1]}"
+            playlistId == null -> null
+            parts[1] == "live" -> "$playlistId:live:${parts[2]}"
+            parts[1] == "category" -> "$playlistId:${parts[2]}"
+            parts[1] == "movie" -> vodDao.getSource("$playlistId:MOVIE:${parts[2]}")?.itemKey
+            parts[1] == "episode" -> vodDao.getSource("$playlistId:SERIES:${parts[2]}")?.itemKey
+            else -> null
+        }
+        if (local == null) return if (deleted) "" else null
+
+        when (collection) {
+            Collections.PROGRESS -> if (deleted) {
+                syncDao.dropHistoryFor(profileId, local)
+            } else {
+                val duration = json.optLong("duration")
+                val position = json.optLong("position")
+                historyDao.upsert(
+                    WatchHistoryEntity(
+                        profileId = profileId,
+                        itemKey = local,
+                        mediaType = json.getString("mediaType"),
+                        title = json.optString("title"),
+                        posterUrl = json.optString("poster"),
+                        backdropUrl = json.optString("backdrop"),
+                        positionMs = position,
+                        durationMs = duration,
+                        progressFraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                        completed = json.optBoolean("watched"),
+                        seasonNumber = json.optInt("season"),
+                        episodeNumber = json.optInt("episode"),
+                        episodeId = json.optString("episodeId"),
+                        episodeTitle = json.optString("episodeTitle"),
+                        lastWatchedAtMs = json.optLong("lastWatched"),
+                        nextEpisodeId = json.optString("nextEpisodeId"),
+                        nextSeasonNumber = json.optInt("nextSeason"),
+                        nextEpisodeNumber = json.optInt("nextEpisode"),
+                        nextEpisodeTitle = json.optString("nextEpisodeTitle"),
+                    ),
+                )
+            }
+            Collections.SAVED -> if (deleted) {
+                savedDao.delete(profileId, local)
+            } else {
+                savedDao.insert(SavedItemEntity(profileId, local, json.getString("mediaType"), json.optLong("savedAt")))
+            }
+            Collections.FAVORITE -> {
+                val previous = prefsDao.get(profileId, local) ?: ChannelPrefsEntity(profileId, local)
+                prefsDao.upsert(previous.copy(isFavorite = !deleted))
+            }
+            else -> {
+                val kind = if (parts.getOrNull(1) == "category") KidsLiveAllowEntity.CATEGORY else KidsLiveAllowEntity.CHANNEL
+                if (deleted) kidsDao.delete(profileId, kind, local) else kidsDao.insert(KidsLiveAllowEntity(profileId, kind, local))
+                return "$profileId|$kind|$local"
+            }
+        }
+        return "$profileId|$local"
+    }
+
+    private suspend fun applyPlaylist(syncId: String, json: JSONObject, deleted: Boolean, ids: Ids): String {
+        val existing = ids.playlistsBySync[syncId]?.let { playlistDao.getById(it) }
+        if (deleted) {
+            // Only the id this TV actually uses deletes; a merged duplicate's tombstone does not
+            if (existing != null && existing.syncId == syncId) actions.deletePlaylist(existing.id)
+            return ""
+        }
+        val incoming = PlaylistConfigEntity(
+            name = json.getString("name"),
+            protocol = json.getString("type").uppercase(),
+            host = json.optString("host"),
+            username = json.optString("username"),
+            password = json.optString("password"),
+            m3uUrl = json.optString("url"),
+            xmltvUrl = json.optString("epg"),
+            preferredLanguage = json.optString("language", "EN"),
+            priority = json.optInt("order"),
+            syncId = syncId,
+        )
+        if (existing != null && existing.syncId == syncId) {
+            val next = incoming.copy(
+                id = existing.id,
+                isActive = existing.isActive,
+                lastSyncEpochMs = existing.lastSyncEpochMs,
+                vodCount = existing.vodCount,
+                seriesCount = existing.seriesCount,
+                liveCount = existing.liveCount,
+            )
+            if (next != existing) {
+                val reconnect = next.copy(name = existing.name, priority = existing.priority) != existing
+                playlistDao.insertOrReplace(if (reconnect) next.copy(lastSyncEpochMs = 0) else next)
+                playlistsChanged = playlistsChanged || reconnect
+            }
+            return existing.id.toString()
+        }
+        if (existing != null) return "" // already known as a duplicate of this one
+
+        // The same account added separately on two TVs: both settle on the smaller id
+        val twin = playlistDao.getAll().firstOrNull { mergeId(it) == mergeId(incoming) }
+        if (twin != null) {
+            val keep = minOf(syncId, twin.syncId)
+            syncDao.putAlias(SyncAliasEntity(Collections.PLAYLIST, maxOf(syncId, twin.syncId), twin.id))
+            if (keep != twin.syncId) playlistDao.insertOrReplace(twin.copy(syncId = keep))
+            return if (keep == syncId) twin.id.toString() else ""
+        }
+        val id = playlistDao.insertOrReplace(incoming.copy(isActive = true))
+        playlistsChanged = true
+        return id.toString()
+    }
+
+    private fun mergeId(p: PlaylistConfigEntity): String = if (p.protocol == "M3U") {
+        val url = p.m3uUrl.trim()
+        // Without an account in the address, only the very same address is the same playlist
+        CloudCrypto.mergeId("m3u", url, url.toHttpUrlOrNull()?.queryParameter("username") ?: url)
+    } else {
+        CloudCrypto.mergeId("xtream", XtreamClient.normalizeHost(p.host), p.username)
+    }
+
+    private suspend fun applyProfile(syncId: String, json: JSONObject, deleted: Boolean, ids: Ids): String {
+        val existing = ids.profilesBySync[syncId]?.let { profileDao.get(it) }
+        if (deleted) {
+            if (existing != null && existing.syncId == syncId && existing.id != ProfileEntity.DEFAULT_ID) {
+                actions.deleteProfile(existing.id)
+            }
+            return ""
+        }
+        val incoming = ProfileEntity(
+            name = json.getString("name"),
+            isKids = json.optBoolean("kids"),
+            pinHash = json.optString("pin"),
+            accentHex = json.optLong("avatar"),
+            createdAtMs = json.optLong("order"),
+            syncId = syncId,
+        )
+        if (existing != null && existing.syncId == syncId) {
+            val next = incoming.copy(id = existing.id)
+            if (next != existing) profileDao.upsert(next)
+            return existing.id.toString()
+        }
+        if (existing != null) return ""
+        val twin = profileDao.getAll().firstOrNull {
+            it.id != ProfileEntity.DEFAULT_ID && it.isKids == incoming.isKids &&
+                it.name.equals(incoming.name, ignoreCase = true)
+        }
+        if (twin != null && syncId != "default") {
+            val keep = minOf(syncId, twin.syncId)
+            syncDao.putAlias(SyncAliasEntity(Collections.PROFILE, maxOf(syncId, twin.syncId), twin.id))
+            if (keep != twin.syncId) profileDao.upsert(twin.copy(syncId = keep))
+            return if (keep == syncId) twin.id.toString() else ""
+        }
+        return profileDao.upsert(incoming).toString()
+    }
+
+    private companion object {
+        const val SEPARATOR = '\u001f'
+    }
+}

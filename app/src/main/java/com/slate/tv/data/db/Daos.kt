@@ -894,6 +894,9 @@ interface SearchDao {
 
 @Dao
 interface SyncDao {
+    @Query("DELETE FROM watch_history WHERE profileId = :profileId AND itemKey = :itemKey")
+    suspend fun dropHistoryFor(profileId: Long, itemKey: String)
+
     @Query("UPDATE OR IGNORE watch_history SET itemKey = :new WHERE itemKey = :old")
     suspend fun moveHistory(old: String, new: String)
 

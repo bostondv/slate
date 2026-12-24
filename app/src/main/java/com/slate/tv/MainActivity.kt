@@ -10,9 +10,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import com.slate.tv.ui.SlateRootApp
 import com.slate.tv.ui.SlateViewModel
 import com.slate.tv.ui.theme.SlateTheme
@@ -33,6 +35,14 @@ class MainActivity : ComponentActivity() {
             val viewModel: SlateViewModel = viewModel(
                 factory = SlateViewModel.Factory(app.repository),
             )
+            // Plan refresh, sync pull and the free-tier check happen on return to the app, after Home has drawn
+            val owner = LocalLifecycleOwner.current
+            LaunchedEffect(owner) {
+                owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    delay(5_000)
+                    app.accountRepository.onForeground()
+                }
+            }
             val uiState by viewModel.uiState.collectAsState()
             val setupUrl by app.qrSetupServer.url.collectAsState()
             // The setup server listens only while its screen is up and the app is in front
