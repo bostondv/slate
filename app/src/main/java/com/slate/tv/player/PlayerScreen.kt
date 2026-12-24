@@ -405,7 +405,10 @@ fun PlayerScreen(
     val previous = previousEpisode(seasons, request.episodeId)
     val next = request.nextEpisode
     val canReplayNow = channel?.canReplay(programmes.current, nowMs) == true
-    val onDemandCopy = channel?.matchedVodItemKey?.takeIf { it.isNotBlank() }
+    // The match is for the show that was on when the channel was tuned, so it goes when the next one starts
+    val onDemandCopy = channel?.matchedVodItemKey?.takeIf { key ->
+        key.isNotBlank() && programmes.current.let { it == null || it.title.trim() == channel.nowTitle }
+    }
     val controls = playerControls(
         kind = kind,
         hasLastChannel = lastChannel != null,

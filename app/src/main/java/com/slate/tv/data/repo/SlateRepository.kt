@@ -959,20 +959,7 @@ class SlateRepository(
             if (channels.isEmpty()) return@withContext emptyList()
 
             val epgMap = loadCurrentAndNextEpgMap(nowMs)
-            val epgTmdbIds = epgMap.values.asSequence()
-                .flatten()
-                .mapNotNull { it.matchedTmdbId }
-                .distinct()
-                .toList()
-            val movieByTmdb = if (epgTmdbIds.isEmpty()) {
-                emptyMap()
-            } else {
-                epgTmdbIds.chunked(500)
-                    .flatMap { batch -> vodDao.getAllActiveMatchedItemsByTmdbIds("MOVIE", batch) }
-                    .let { if (isKids) it.filter { m -> KidsFilter.isSafeForKids(m) } else it }
-                    .mapNotNull { m -> m.tmdbId?.let { it to m } }
-                    .toMap()
-            }
+            val movieByTmdb = moviesShownLive(epgMap.values.flatten(), isKids)
 
             channels.map { ch ->
                 RowEngine.toLiveCard(ch, epgMap[ch.epgChannelId].orEmpty(), movieByTmdb, nowMs)
@@ -1209,19 +1196,29 @@ class SlateRepository(
                 }
         }
 
+    /** Library copies of the films in [programmes], best quality first, so they can be started from the beginning. */
+    private suspend fun moviesShownLive(programmes: List<EpgProgrammeEntity>, isKids: Boolean): Map<Int, VodItemEntity> =
+        programmes.mapNotNull { it.matchedTmdbId }.distinct().chunked(500)
+            .flatMap { batch -> vodDao.getAllActiveMatchedItemsByTmdbIds("MOVIE", batch) }
+            .filter { !isKids || KidsFilter.isSafeForKids(it) }
+            .asReversed()
+            .mapNotNull { m -> m.tmdbId?.let { it to m } }
+            .toMap()
+
     override suspend fun buildPlaybackRequestForLive(channelKey: String): PlaybackRequest? =
         withContext(Dispatchers.IO) {
             val channel = liveDao.getChannel(channelKey, profileId) ?: return@withContext null
             if (isKidsProfileActive()) {
                 if (!KidsFilter.isSafeLiveForKids(channel, kidsAllowlist())) return@withContext null
             }
+            val isKids = isKidsProfileActive()
             val nowMs = System.currentTimeMillis()
             val progs = if (channel.epgChannelId.isNotBlank()) {
                 epgDao.getProgrammesForChannel(channel.epgChannelId, nowMs, nowMs + 6 * 3600_000L)
             } else {
                 emptyList()
             }
-            val liveCard = RowEngine.toLiveCard(channel, progs, emptyMap(), nowMs)
+            val liveCard = RowEngine.toLiveCard(channel, progs, moviesShownLive(progs, isKids), nowMs)
             val source = SourceOption(
                 sourceId = channel.channelKey,
                 streamUrl = channel.streamUrl,

@@ -165,6 +165,30 @@ class DataLayerFixesTest {
     }
 
     @Test
+    fun `a film on live TV brings its library copy to the player`() = runBlocking {
+        h.addXtream("a")
+        h.provider.account("a").apply {
+            movies = listOf(Triple("9", "Some Film", "1"))
+            categories = listOf("1" to "US| MOVIES")
+            channels = listOf(Triple("1", "Film One", "1"))
+            guide = listOf("epg1")
+        }
+        repo.syncAll()
+        val key = repo.getLiveChannels(LiveSubTab.ALL).single().channelKey
+        assertNull(repo.buildPlaybackRequestForLive(key)!!.liveChannel!!.matchedVodItemKey)
+
+        db.openHelper.writableDatabase.apply {
+            execSQL("UPDATE vod_items SET tmdbId = 77, matchConfidence = 2")
+            execSQL("UPDATE epg_programmes SET matchedTmdbId = 77")
+        }
+        val film = repo.buildPlaybackRequestForLive(key)!!.liveChannel!!.matchedVodItemKey
+        db.query("SELECT itemKey FROM vod_items", null).use {
+            assertTrue(it.moveToFirst())
+            assertEquals(it.getString(0), film)
+        }
+    }
+
+    @Test
     fun `hidden channel groups leave the lists but favorites and other profiles keep them`() = runBlocking {
         h.addXtream("a")
         h.provider.account("a").apply {
