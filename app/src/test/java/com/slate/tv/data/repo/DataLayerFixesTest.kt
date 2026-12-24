@@ -165,6 +165,39 @@ class DataLayerFixesTest {
     }
 
     @Test
+    fun `hidden channel groups leave the lists but favorites and other profiles keep them`() = runBlocking {
+        h.addXtream("a")
+        h.provider.account("a").apply {
+            categories = listOf("1" to "US| NEWS", "2" to "UK| SPORT")
+            channels = listOf(Triple("1", "News One", "1"), Triple("2", "Sport One", "2"), Triple("3", "Sport Two", "2"))
+            guide = listOf("epg1", "epg2", "epg3")
+        }
+        repo.syncAll()
+        suspend fun shown() = repo.getLiveChannels(LiveSubTab.ALL).map { it.channelName }.toSet()
+        assertEquals(setOf("News One", "Sport One", "Sport Two"), shown())
+
+        val sport = repo.getChannelGroups().single { "UK| SPORT" in it.names }
+        assertEquals(2, sport.channels)
+        repo.toggleFavoriteChannel(repo.getLiveChannels(LiveSubTab.ALL).single { it.channelName == "Sport Two" }.channelKey)
+        repo.setChannelGroupsHidden(listOf(sport), true)
+
+        assertEquals(setOf("News One", "Sport Two"), shown())
+        assertEquals(setOf("News One", "Sport Two"), repo.getGuideChannels().map { it.name }.toSet())
+        assertEquals(listOf("US| NEWS"), repo.getLiveCategories().map { it.name })
+        assertEquals(listOf("Sport Two"), repo.search("sport").liveChannels.map { it.channelName })
+        assertTrue(repo.getChannelGroups().single { "UK| SPORT" in it.names }.hidden)
+
+        val hiddenNumber = db.liveDao().getAllActiveChannels(repo.activeProfileId.value).single { it.name == "Sport One" }.channelNum
+        val shownNumber = db.liveDao().getAllActiveChannels(repo.activeProfileId.value).single { it.name == "News One" }.channelNum
+        assertNull(repo.findChannelByNumber(hiddenNumber))
+        assertEquals("News One", repo.findChannelByNumber(shownNumber)?.name)
+
+        assertEquals(repo.activeProfileId.value, repo.createProfile("Main", isKids = false)?.id)
+        repo.switchProfile(repo.createProfile("Guest", isKids = false)!!.id)
+        assertEquals(3, shown().size)
+    }
+
+    @Test
     fun `now and next reads only the programmes in its window`() = runBlocking {
         h.addXtream("a")
         repo.syncAll()

@@ -579,6 +579,16 @@ interface LiveDao {
     @Query(
         """
         SELECT $CHANNEL_SELECT
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1 AND c.channelNum = :number
+        ORDER BY c.isDead ASC, pl.priority DESC
+        """,
+    )
+    suspend fun getActiveChannelsByNumber(number: Int, profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
         WHERE c.playlistId = :playlistId AND p.isFavorite = 1
         ORDER BY p.lastWatchedAtMs DESC, c.channelNum ASC
         """,

@@ -54,11 +54,20 @@ interface SlateRepositoryContract {
     /** Total playable titles of [mediaType] in active playlists (matched or not), Kids-filtered when a Kids profile is active. */
     suspend fun getVodCount(mediaType: MediaType): Int = 0
     suspend fun getLiveCategories(): List<LiveCategoryEntity>
+
+    /** Every channel group of the turned-on playlists, hidden ones included. Empty for Kids, which has its own list. */
+    suspend fun getChannelGroups(): List<ChannelGroupModel> = emptyList()
+
+    /** Hidden groups leave Live TV, the guide, Home and Search for this profile. Favorites in them stay. */
+    suspend fun setChannelGroupsHidden(groups: Collection<ChannelGroupModel>, hidden: Boolean) = Unit
     /** [categoryId] is a [com.slate.tv.data.db.CategoryKey], since category ids repeat across playlists. */
     suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String? = null): List<LiveCardModel>
 
     /** Channels that have guide data, favorites first. Adult channels are excluded. */
     suspend fun getGuideChannels(): List<GuideChannelModel> = emptyList()
+
+    /** The channel a number on the remote stands for, if this profile may watch it. */
+    suspend fun findChannelByNumber(number: Int): GuideChannelModel? = null
 
     /** Guide entries overlapping [startMs, endMs) keyed by epgChannelId, in start order. */
     suspend fun getGuideProgrammes(

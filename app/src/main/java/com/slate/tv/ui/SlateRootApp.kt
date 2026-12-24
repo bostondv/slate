@@ -361,6 +361,7 @@ fun SlateRootApp(
                             },
                             onOpenProfiles = viewModel::openProfiles,
                             onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                            onChannelGroupsChanged = viewModel::forgetChannelOrder,
                             account = account,
                             updateChecker = updateChecker,
                         )

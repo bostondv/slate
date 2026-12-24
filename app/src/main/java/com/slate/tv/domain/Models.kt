@@ -252,6 +252,9 @@ data class PlaybackSettings(
     val preferVlcEngine: Boolean = false,
 )
 
+/** Channel groups that read the same, for example one per playlist, are one row and are hidden together. */
+data class ChannelGroupModel(val label: String, val names: Set<String>, val channels: Int, val hidden: Boolean)
+
 data class ProfileModel(
     val id: Long,
     val name: String,

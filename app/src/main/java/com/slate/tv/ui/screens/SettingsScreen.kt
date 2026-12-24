@@ -1,5 +1,9 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.ui.components.RequestFocusOnce
+import com.slate.tv.domain.ChannelGroupModel
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.activity.compose.BackHandler
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.cloud.LinkingState
@@ -71,6 +75,7 @@ enum class SettingsSection(val label: String) {
     ABOUT("About"),
 }
 
+private const val GROUPS_ROW = "groups"
 private val TvNames = listOf("Living room", "Bedroom", "Kitchen", "Office", "Den")
 private val ChannelChangeDelays = listOf(100L, 200L, 350L, 500L)
 private val SourceLanguages = listOf("EN" to "English", "ES" to "Spanish", "FR" to "French", "DE" to "German", "ALL" to "Any")
@@ -112,6 +117,7 @@ fun SettingsScreen(
     onOpenProfiles: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
+    onChannelGroupsChanged: () -> Unit = {},
     account: AccountRepository? = null,
     updateChecker: UpdateChecker? = null,
 ) {
@@ -134,6 +140,7 @@ fun SettingsScreen(
     var catalogUpdatedMs by remember { mutableLongStateOf(0L) }
     var openRowKey by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<PlaylistConfigEntity?>(null) }
+    var groups by remember(activeProfile?.id) { mutableStateOf<List<ChannelGroupModel>>(emptyList()) }
     var focusedKey by remember { mutableStateOf("") }
     var returnKey by remember { mutableStateOf<String?>(null) }
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -142,6 +149,7 @@ fun SettingsScreen(
     LaunchedEffect(section) {
         if (section == SettingsSection.ACCOUNT) account?.refresh()
         if (section == SettingsSection.ABOUT) updateChecker?.checkIfDue()
+        if (section == SettingsSection.LIVE_TV) groups = repository.getChannelGroups()
     }
     // Leaving Settings ends a linking attempt
     DisposableEffect(account) { onDispose { account?.cancelLinking() } }
@@ -369,7 +377,17 @@ fun SettingsScreen(
                 "zap", "Channel change delay", "How long to wait while you flip before opening the channel.",
                 ChannelChangeDelays.map { it to "${it / 1000f} seconds" }, s.zapDebounceMs,
             ) { save(s.copy(zapDebounceMs = it)) },
-        )
+        ).also {
+            if (activeProfile?.isKids != true && groups.isNotEmpty()) {
+                val hidden = groups.count { it.hidden }
+                rows += SettingRow(
+                    key = GROUPS_ROW,
+                    label = "Channel groups",
+                    value = if (hidden == 0) "All shown" else "${formatCount(hidden)} hidden",
+                    help = "Hide the groups you never watch from Live TV, the guide, Home and Search.",
+                ) { openRowKey = GROUPS_ROW }
+            }
+        }
 
         SettingsSection.PROFILES -> rows += SettingRow(
             key = "profiles",
@@ -401,7 +419,8 @@ fun SettingsScreen(
     }
 
     val open = openRowKey?.let { choices[it] }
-    BackHandler(enabled = open != null && removing == null) { closeChoice() }
+    val choosingGroups = openRowKey == GROUPS_ROW
+    BackHandler(enabled = (open != null || choosingGroups) && removing == null) { closeChoice() }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -442,7 +461,20 @@ fun SettingsScreen(
                         .padding(end = SlateSize.edgeEnd, bottom = SlateSize.edgeBottom)
                         .focusGroup(),
                 ) {
-                    if (open != null) {
+                    if (choosingGroups) {
+                        ChannelGroupsList(
+                            groups = groups,
+                            onHide = { changed, hidden ->
+                                scope.launch {
+                                    repository.setChannelGroupsHidden(changed, hidden)
+                                    onChannelGroupsChanged()
+                                    groups = repository.getChannelGroups()
+                                }
+                            },
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        SettingHelp("A check means shown. Favorite channels always stay.")
+                    } else if (open != null) {
                         SlateChoiceList(
                             title = open.title,
                             choices = open.choices,
@@ -528,6 +560,41 @@ fun SettingsScreen(
                 },
                 onDismiss = { removing = null },
             )
+        }
+    }
+}
+
+/** Many groups can be on or off, so unlike a choice list this one stays open. */
+@Composable
+private fun ChannelGroupsList(
+    groups: List<ChannelGroupModel>,
+    onHide: (List<ChannelGroupModel>, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val first = remember { FocusRequester() }
+    RequestFocusOnce(first, Unit)
+    val allShown = groups.none { it.hidden }
+    Column(modifier) {
+        Text(
+            text = "Channel groups",
+            style = SlateTheme.typography.rowHeading,
+            color = SlateTheme.colors.inkPrimary,
+            modifier = Modifier.padding(start = SlateSpace.s14, bottom = SlateSpace.s8),
+        )
+        SlateRow(
+            label = if (allShown) "Hide every group" else "Show every group",
+            onClick = { onHide(groups, allShown) },
+            modifier = Modifier.focusRequester(first),
+        )
+        LazyColumn {
+            items(groups, key = { it.label }) { group ->
+                SlateRow(
+                    label = group.label,
+                    detail = formatCount(group.channels),
+                    checked = !group.hidden,
+                    onClick = { onHide(listOf(group), !group.hidden) },
+                )
+            }
         }
     }
 }

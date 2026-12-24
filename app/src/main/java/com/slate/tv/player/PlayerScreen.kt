@@ -73,6 +73,12 @@ private const val SEEK_LABEL_MS = 1_400L
 internal const val POST_END_NEXT_COUNTDOWN_SEC = 5
 internal const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
 
+private const val TYPED_NUMBER_WAIT_MS = 1_500L
+
+/** Adds a digit; a leading zero or a sixth digit starts a new number. */
+internal fun typedNumber(typed: String, digit: Int): String =
+    if (typed.length >= 5 || typed == "0") digit.toString() else typed + digit
+
 /**
  * Full-screen 10-foot Compose TV player backed by [SlatePlayerManager] and Media3 [PlayerView].
  *
@@ -129,6 +135,8 @@ fun PlayerScreen(
     var channelGroups by remember { mutableStateOf<List<ChannelGroup>>(emptyList()) }
     val groupChannels = remember { mutableStateMapOf<Int, List<LiveCardModel>>() }
     var sleepEndsAtMs by remember { mutableLongStateOf(0L) }
+    var typed by remember { mutableStateOf("") }
+    var typedChannel by remember { mutableStateOf<String?>(null) }
     val programmes = liveProgrammes(schedule, nowMs)
 
     LaunchedEffect(channel?.channelKey) {
@@ -568,15 +576,41 @@ fun PlayerScreen(
         }
     }
 
+    // Digits on the remote: wait for the number to be finished, then go to that channel
+    LaunchedEffect(typed) {
+        if (typed.isEmpty()) return@LaunchedEffect
+        typedChannel = null
+        val found = typed.toIntOrNull()?.let { repository.findChannelByNumber(it) }
+        typedChannel = found?.name ?: "No such channel"
+        delay(TYPED_NUMBER_WAIT_MS)
+        typed = ""
+        found?.let { tune(it.channelKey) }
+    }
+
     BackHandler(enabled = true) {
         when {
+            typed.isNotEmpty() -> typed = ""
             error != null && remote.level == PlayerLevel.WATCHING -> performCleanExit()
             else -> dispatch(RemoteKey.BACK)
         }
     }
 
     fun handleKey(keyCode: Int, repeat: Int): Boolean {
+        val digit = when (keyCode) {
+            in AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9 -> keyCode - AndroidKeyEvent.KEYCODE_0
+            in AndroidKeyEvent.KEYCODE_NUMPAD_0..AndroidKeyEvent.KEYCODE_NUMPAD_9 -> keyCode - AndroidKeyEvent.KEYCODE_NUMPAD_0
+            else -> null
+        }
+        if (digit != null && kind == PlayerKind.LIVE) {
+            if (repeat == 0) typed = typedNumber(typed, digit)
+            return true
+        }
         when (keyCode) {
+            AndroidKeyEvent.KEYCODE_LAST_CHANNEL -> {
+                if (kind != PlayerKind.LIVE) return false
+                lastChannel?.let { tune(it.channelKey) }
+                return true
+            }
             AndroidKeyEvent.KEYCODE_CHANNEL_UP, AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> {
                 if (kind != PlayerKind.LIVE) return false
                 interactionTick++
@@ -866,6 +900,14 @@ fun PlayerScreen(
                 text = seekLabel(remote.seekSeconds),
                 large = true,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = SlateSpace.s48, bottom = SlateSpace.s44),
+            )
+        }
+
+        if (typed.isNotEmpty()) {
+            PlayerChip(
+                text = listOfNotNull(typed, typedChannel).joinToString("  "),
+                large = true,
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = SlateSpace.s48, top = SlateSpace.s44),
             )
         }
 

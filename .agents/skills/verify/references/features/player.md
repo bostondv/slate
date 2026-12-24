@@ -15,6 +15,7 @@
 - **Real playback & one connection:** advancing frames, audio and timecode on Movie, Series (next episode) and Live TV; every channel change, source switch and engine switch closes the previous stream first.
 - **Movie/series keys:** from a clean screen `LEFT`/`RIGHT` skip 10 seconds (held goes further), `OK` pauses and shows the line, `DOWN` opens controls. On the line `LEFT`/`RIGHT` move by a minute.
 - **Live keys:** `LEFT` opens the channel row, `RIGHT` the guide, `UP`/`DOWN` and `Ch+`/`Ch-` change channel. On the line `LEFT`/`RIGHT` move between previous, current and next show.
+- **Number keys (live):** digits show top right with the channel name, then open it after 1.5 seconds; `BACK` cancels; an unknown number says `No such channel` and stays put. The remote's last-channel key goes back.
 - **`BACK`:** closes one level and returns to the control that opened it; from a clean screen it dismisses `Up Next`, then exits.
 - **Background:** press Home mid-playback, confirm in logcat that the player released, then return and check position and paused state.
 - **Errors:** unreachable streams show the error card with working retry, engine switch and exit, and no focus trap.

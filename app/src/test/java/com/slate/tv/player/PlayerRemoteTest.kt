@@ -242,4 +242,11 @@ class PlayerRemoteTest {
         assertEquals("62m", shortDuration("01:02:00"))
         assertEquals("22 min", shortDuration("22 min"))
     }
+
+    @Test
+    fun `typed digits build a channel number`() {
+        assertEquals("120", listOf(1, 2, 0).fold("", ::typedNumber))
+        assertEquals("7", listOf(0, 7).fold("", ::typedNumber))
+        assertEquals("6", listOf(1, 2, 3, 4, 5, 6).fold("", ::typedNumber))
+    }
 }

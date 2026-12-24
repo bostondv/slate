@@ -561,6 +561,11 @@ class SlateViewModel(
         )
     }
 
+    /** Channel up and down follow the last list seen; call when what belongs in it changed. */
+    fun forgetChannelOrder() {
+        cachedLiveChannels = emptyList()
+    }
+
     fun zapLiveChannel(delta: Int) {
         val current = _uiState.value.activePlayback ?: return
         val currentKey = current.liveChannel?.channelKey ?: current.itemKey
