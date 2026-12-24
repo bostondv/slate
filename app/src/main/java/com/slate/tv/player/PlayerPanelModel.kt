@@ -1,0 +1,187 @@
+package com.slate.tv.player
+
+import com.slate.tv.data.remote.ExternalSubtitleResult
+import com.slate.tv.domain.SourceOption
+
+// What the settings panel offers. A column or row appears only when choosing it changes something.
+
+enum class PictureSize(val label: String) { FIT("Fit"), FILL("Fill"), ZOOM("Zoom") }
+
+enum class SleepOption(val label: String, val minutes: Int?) {
+    OFF("Off", null),
+    THIRTY_MINUTES("30 minutes", 30),
+    ONE_HOUR("1 hour", 60),
+    END("When this ends", null),
+}
+
+/** [setAtMs] restarts the countdown when the same option is chosen again. */
+data class SleepTimer(val option: SleepOption = SleepOption.OFF, val setAtMs: Long = 0L)
+
+val PLAYBACK_SPEEDS = listOf(1f, 0.75f, 1.25f, 1.5f)
+
+const val SUBTITLE_DELAY_STEP_MS = 500L
+
+sealed interface PanelChoice {
+    data object SubtitlesOff : PanelChoice
+    data class Subtitle(val groupIndex: Int, val trackIndex: Int) : PanelChoice
+    data class External(val result: ExternalSubtitleResult) : PanelChoice
+    data object SearchOnline : PanelChoice
+    data class Audio(val groupIndex: Int, val trackIndex: Int) : PanelChoice
+    data class Source(val index: Int) : PanelChoice
+    data object SwitchEngine : PanelChoice
+    data class Speed(val speed: Float) : PanelChoice
+    data class Picture(val size: PictureSize) : PanelChoice
+    data class Sleep(val option: SleepOption) : PanelChoice
+    /** Null puts the subtitles back in sync; otherwise moves them by this much (positive is later). */
+    data class Timing(val stepMs: Long?) : PanelChoice
+}
+
+data class PanelRow(val label: String, val detail: String, val selected: Boolean, val choice: PanelChoice)
+
+data class PanelColumnUi(val column: PanelColumn, val title: String, val rows: List<PanelRow>) {
+    fun info() = PanelColumnInfo(column, rows.size, rows.indexOfFirst { it.selected }.coerceAtLeast(0))
+}
+
+/** Audio in these formats may be sent to the receiver untouched, where playback speed can't change. */
+private val PASSTHROUGH_CODECS = setOf("AC-3", "E-AC-3", "DTS", "TrueHD")
+
+fun speedAvailable(kind: PlayerKind, ui: PlayerUiState): Boolean {
+    if (kind == PlayerKind.LIVE) return false
+    if (ui.usingVlcFallback || !ui.audioPassthrough) return true
+    return ui.audioTracks.none { it.isSelected && it.codec in PASSTHROUGH_CODECS }
+}
+
+/** Fit, Fill and Zoom look the same when the video already has the screen's shape. */
+fun pictureSizeMatters(videoAspect: Float): Boolean =
+    videoAspect == 0f || kotlin.math.abs(videoAspect - 16f / 9f) > 0.02f
+
+fun panelColumns(
+    kind: PlayerKind,
+    sources: List<SourceOption>,
+    ui: PlayerUiState,
+    sleep: SleepOption,
+    canSleepToEnd: Boolean,
+): List<PanelColumnUi> = buildList {
+    val external = ui.activeExternalSubtitleLabel?.takeIf { ui.subtitlesEnabled }
+    // A loaded online subtitle shows up as a track too; it is listed once, as the search result
+    val embedded = ui.subtitleTracks.filter { ui.externalSubtitles.isEmpty() || it.label != ui.activeExternalSubtitleLabel }
+    val selectedTrack = embedded.firstOrNull { ui.subtitlesEnabled && external == null && it.isSelected }
+    val subtitlesShowing = ui.subtitlesEnabled && (external != null || ui.subtitleTracks.any { it.isSelected })
+
+    if (kind != PlayerKind.LIVE || ui.subtitleTracks.isNotEmpty()) {
+        val rows = buildList {
+            add(PanelRow("Off", "", !subtitlesShowing, PanelChoice.SubtitlesOff))
+            embedded.forEach { track ->
+                val parts = track.label.split(" · ")
+                add(
+                    PanelRow(
+                        label = parts.first(),
+                        detail = parts.drop(1).firstOrNull { it == "Forced" || it == "CC" } ?: "In this file",
+                        selected = track == selectedTrack,
+                        choice = PanelChoice.Subtitle(track.groupIndex, track.trackIndex),
+                    ),
+                )
+            }
+            if (kind != PlayerKind.LIVE) {
+                ui.externalSubtitles.forEach { result ->
+                    val name = result.releaseName.ifBlank { result.fileName }
+                    add(
+                        PanelRow(
+                            label = name,
+                            detail = result.language.ifBlank { "en" }.uppercase(),
+                            selected = external != null && name.isNotBlank() && external.contains(name.take(20)),
+                            choice = PanelChoice.External(result),
+                        ),
+                    )
+                }
+                val status = when {
+                    ui.isSearchingSubtitles -> "Searching…"
+                    !ui.subtitleSearchError.isNullOrBlank() -> ui.subtitleSearchError
+                    else -> "OpenSubtitles"
+                }
+                add(PanelRow("Find more online", status, false, PanelChoice.SearchOnline))
+            }
+        }
+        add(PanelColumnUi(PanelColumn.SUBTITLES, "Subtitles", rows))
+    }
+
+    if (ui.audioTracks.isNotEmpty()) {
+        val rows = ui.audioTracks.map { track ->
+            val parts = track.label.split(" · ")
+            PanelRow(
+                label = parts.first(),
+                detail = if (track.isSupported) parts.drop(1).joinToString(" · ") else "Unsupported",
+                selected = track.isSelected,
+                choice = PanelChoice.Audio(track.groupIndex, track.trackIndex),
+            )
+        }
+        add(PanelColumnUi(PanelColumn.AUDIO, "Audio", rows))
+    }
+
+    val sourceRows = sources.mapIndexed { index, source ->
+        val active = index == ui.activeSourceIndex
+        val failed = active && !ui.errorMessage.isNullOrBlank()
+        val detail = listOfNotNull(
+            source.qualityLabel.takeIf { it.isNotBlank() && !source.label.contains(it, ignoreCase = true) },
+            source.languageTag.takeIf { it.isNotBlank() && !source.label.contains(it, ignoreCase = true) },
+            "CAM".takeIf { source.isCam },
+            "Failed".takeIf { failed },
+        ).joinToString(" · ")
+        PanelRow(source.label, detail, active && !failed, PanelChoice.Source(index))
+    }
+    val engine = if (ui.usingVlcFallback) "Use Media3 player" else "Use VLC player"
+    add(PanelColumnUi(PanelColumn.SOURCE, "Source", sourceRows + PanelRow(engine, "", false, PanelChoice.SwitchEngine)))
+
+    if (speedAvailable(kind, ui)) {
+        val rows = PLAYBACK_SPEEDS.map { speed ->
+            val label = if (speed == 1f) "Normal" else "${speed.toString().removeSuffix(".0")}×"
+            PanelRow(label, "", speed == ui.speed, PanelChoice.Speed(speed))
+        }
+        add(PanelColumnUi(PanelColumn.SPEED, "Speed", rows))
+    }
+
+    if (pictureSizeMatters(ui.videoAspect)) {
+        val rows = PictureSize.entries.map { PanelRow(it.label, "", it == ui.pictureSize, PanelChoice.Picture(it)) }
+        add(PanelColumnUi(PanelColumn.PICTURE_SIZE, "Picture size", rows))
+    }
+
+    add(
+        PanelColumnUi(
+            PanelColumn.SLEEP_TIMER,
+            "Sleep timer",
+            SleepOption.entries
+                .filter { it != SleepOption.END || canSleepToEnd }
+                .map { PanelRow(it.label, "", it == sleep, PanelChoice.Sleep(it)) },
+        ),
+    )
+
+    if (kind != PlayerKind.LIVE && subtitlesShowing) {
+        val delay = ui.subtitleDelayMs
+        val offset = "%+.1fs".format(java.util.Locale.US, delay / 1_000f).replace('-', '−')
+        add(
+            PanelColumnUi(
+                PanelColumn.SUBTITLE_TIMING,
+                "Subtitle timing",
+                listOf(
+                    PanelRow("In sync", "", delay == 0L, PanelChoice.Timing(null)),
+                    PanelRow(
+                        "Earlier",
+                        if (delay < 0L) "now $offset" else "−0.5s",
+                        delay < 0L,
+                        PanelChoice.Timing(-SUBTITLE_DELAY_STEP_MS),
+                    ),
+                    PanelRow(
+                        "Later",
+                        if (delay > 0L) "now $offset" else "+0.5s",
+                        delay > 0L,
+                        PanelChoice.Timing(SUBTITLE_DELAY_STEP_MS),
+                    ),
+                ),
+            ),
+        )
+    }
+}
+
+/** How far the panel's columns slide left so that the column after the focused one stays in view. */
+fun panelShiftDp(focusedIndex: Int, count: Int): Int =
+    34 - 284 * maxOf(0, minOf(focusedIndex - 1, count - 3))

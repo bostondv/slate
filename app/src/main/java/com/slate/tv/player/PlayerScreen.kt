@@ -37,6 +37,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -54,12 +55,6 @@ import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.videolan.libvlc.util.VLCVideoLayout
-
-internal enum class PlayerDrawer(val title: String) {
-    SOURCES("Sources"),
-    AUDIO("Audio Tracks"),
-    SUBTITLES("Subtitles"),
-}
 
 internal const val OSD_AUTO_HIDE_MS = 4_500L
 private const val SEEK_LABEL_MS = 1_400L
@@ -103,11 +98,11 @@ fun PlayerScreen(
     var interactionTick by remember { mutableLongStateOf(0L) }
     var refocusTick by remember { mutableIntStateOf(0) }
     var sessionStarted by remember { mutableStateOf(false) }
+    var sleep by remember { mutableStateOf(SleepTimer()) }
     var seasons by remember(request.itemKey) { mutableStateOf<Map<Int, List<EpisodeModel>>>(emptyMap()) }
     val consumedKeys = remember { mutableSetOf<Int>() }
 
     val canvasFocusRequester = remember { FocusRequester() }
-    val drawerFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
     val nextEpisodePlayFocusRequester = remember { FocusRequester() }
 
@@ -243,9 +238,20 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(streamTriggerKey, uiState.episodeEnded, nextEpisodeCancelled, request.nextEpisode?.episodeId) {
+    // Sleep timer: "when this ends" closes the player instead of starting the next episode
+    val sleepAtEnd = sleep.option == SleepOption.END
+    LaunchedEffect(sleep) {
+        val minutes = sleep.option.minutes ?: return@LaunchedEffect
+        delay(minutes * 60_000L)
+        performCleanExit()
+    }
+    LaunchedEffect(sleepAtEnd, uiState.hasEnded) {
+        if (sleepAtEnd && uiState.hasEnded) performCleanExit()
+    }
+
+    LaunchedEffect(streamTriggerKey, uiState.episodeEnded, nextEpisodeCancelled, request.nextEpisode?.episodeId, sleepAtEnd) {
         val next = request.nextEpisode
-        if (!uiState.episodeEnded || next == null || nextEpisodeCancelled) {
+        if (!uiState.episodeEnded || next == null || nextEpisodeCancelled || sleepAtEnd) {
             postEndCountdownSec = 0
             return@LaunchedEffect
         }
@@ -276,7 +282,7 @@ fun PlayerScreen(
     val error = uiState.errorMessage
     val level = remote.level
     val activeNextEpisode: EpisodeModel? = request.nextEpisode?.takeIf {
-        !nextEpisodeCancelled &&
+        !nextEpisodeCancelled && !sleepAtEnd &&
             (uiState.showNextEpisodePrompt || (uiState.episodeEnded && postEndCountdownSec > 0)) &&
             (level == PlayerLevel.WATCHING || level == PlayerLevel.LINE || level == PlayerLevel.CONTROLS) &&
             error == null
@@ -299,15 +305,6 @@ fun PlayerScreen(
             }
         }
     }
-    LaunchedEffect(level == PlayerLevel.PANEL, remote.column) {
-        if (level == PlayerLevel.PANEL) {
-            repeat(8) {
-                withFrameNanos { }
-                if (runCatching { drawerFocusRequester.requestFocus() }.isSuccess) return@LaunchedEffect
-            }
-        }
-    }
-
     val kind = when {
         request.isCatchUp -> PlayerKind.CATCH_UP
         request.mediaType == MediaType.LIVE_TV -> PlayerKind.LIVE
@@ -328,14 +325,37 @@ fun PlayerScreen(
     fun episodesOn(tab: Int): List<EpisodeModel> =
         seasonNumbers.getOrNull(tab)?.let { seasons[it] }.orEmpty().sortedBy { it.episodeNumber }
 
+    // Live TV has no known programme end yet, so it can't sleep "when this ends"
+    val panel = panelColumns(kind, request.sources, uiState, sleep.option, canSleepToEnd = kind != PlayerKind.LIVE)
+
+    fun choose(choice: PanelChoice) {
+        when (choice) {
+            PanelChoice.SubtitlesOff -> playerManager.disableSubtitles()
+            is PanelChoice.Subtitle -> playerManager.selectSubtitleTrack(choice.groupIndex, choice.trackIndex)
+            is PanelChoice.External -> playerManager.selectExternalSubtitle(choice.result)
+            PanelChoice.SearchOnline -> if (!uiState.isSearchingSubtitles) playerManager.searchOpenSubtitles()
+            is PanelChoice.Audio -> playerManager.selectAudioTrack(choice.groupIndex, choice.trackIndex)
+            is PanelChoice.Source -> {
+                playerManager.switchSource(choice.index)
+                // Opened from the error card: get out of the way of the new source
+                if (remote.returnTo == PlayerLevel.WATCHING) remote = remote.copy(level = PlayerLevel.WATCHING)
+            }
+            PanelChoice.SwitchEngine -> playerManager.togglePlaybackEngine()
+            is PanelChoice.Speed -> playerManager.setSpeed(choice.speed)
+            is PanelChoice.Picture -> playerManager.setPictureSize(choice.size)
+            is PanelChoice.Sleep -> sleep = SleepTimer(choice.option, System.currentTimeMillis())
+            is PanelChoice.Timing -> playerManager.setSubtitleDelay(
+                choice.stepMs?.let { uiState.subtitleDelayMs + it } ?: 0L,
+            )
+        }
+    }
+
     fun context() = PlayerContext(
         kind = kind,
         controls = controls,
         paused = uiState.isPaused,
         seekable = isSeekableStream,
-        columns = listOf(PanelColumn.SUBTITLES, PanelColumn.AUDIO, PanelColumn.SOURCE).map {
-            PanelColumnInfo(it, rows = 1, selected = 0)
-        },
+        columns = panel.map { it.info() },
         rail = RailInfo(tabs = seasonNumbers.size, items = episodesOn(remote.tab).size),
         upNextShown = activeNextEpisode != null,
     )
@@ -359,7 +379,9 @@ fun PlayerScreen(
             }
             is PlayerAction.PlayRailItem -> episodesOn(action.tab).getOrNull(action.item)?.let { playEpisode(it) }
             PlayerAction.CancelUpNext -> nextEpisodeCancelled = true
-            PlayerAction.ReplayPrevious, is PlayerAction.SelectRow -> Unit
+            is PlayerAction.SelectRow ->
+                panel.firstOrNull { it.column == action.column }?.rows?.getOrNull(action.row)?.let { choose(it.choice) }
+            PlayerAction.ReplayPrevious -> Unit
         }
     }
 
@@ -377,6 +399,21 @@ fun PlayerScreen(
     fun click(state: RemoteState) {
         interactionTick++
         apply(remoteKey(state, RemoteKey.OK, context()))
+    }
+
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.isSearchingSubtitles) {
+        val finished = searching && !uiState.isSearchingSubtitles
+        searching = uiState.isSearchingSubtitles
+        if (!finished || remote.level != PlayerLevel.PANEL || remote.column != PanelColumn.SUBTITLES) return@LaunchedEffect
+        val rows = panel.firstOrNull { it.column == PanelColumn.SUBTITLES }?.rows.orEmpty()
+        val onSearchRow = rows.getOrNull(remote.row)?.choice !is PanelChoice.External
+        val firstResult = rows.indexOfFirst { it.choice is PanelChoice.External }
+        if (onSearchRow && firstResult >= 0) {
+            remote = remote.copy(row = firstResult)
+        } else if (firstResult < 0) {
+            remote = remote.copy(row = rows.lastIndex.coerceAtLeast(0))
+        }
     }
 
     // The episode list opens on the episode that is playing
@@ -433,8 +470,6 @@ fun PlayerScreen(
             -> RemoteKey.OK
             else -> return false
         }
-        // The old drawers move with their own focus until the settings panel replaces them
-        if (remote.level == PlayerLevel.PANEL) return key == RemoteKey.LEFT || key == RemoteKey.RIGHT
         return dispatch(key, repeat)
     }
 
@@ -498,6 +533,20 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
+            val resize = when (uiState.pictureSize) {
+                PictureSize.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                PictureSize.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                PictureSize.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            }
+            // Keep subtitles above whatever covers the bottom of the picture
+            val subtitleLift = with(LocalDensity.current) {
+                when (level) {
+                    PlayerLevel.PANEL -> 272.dp
+                    PlayerLevel.LINE -> 150.dp
+                    PlayerLevel.CONTROLS -> 230.dp
+                    else -> 0.dp
+                }.toPx()
+            }
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
@@ -511,6 +560,8 @@ fun PlayerScreen(
                     }
                 },
                 update = { playerView ->
+                    playerView.resizeMode = resize
+                    playerView.subtitleView?.translationY = -subtitleLift
                     if (playerView.player !== exoPlayer) {
                         playerView.player = exoPlayer
                     }
@@ -561,7 +612,7 @@ fun PlayerScreen(
                             positionMs = uiState.positionMs,
                             durationMs = uiState.durationMs,
                             bufferedMs = uiState.bufferedPositionMs,
-                            speed = 1f,
+                            speed = uiState.speed,
                             seekSeconds = remote.seekSeconds,
                             focused = level == PlayerLevel.LINE,
                             onClick = { click(remote) },
@@ -665,30 +716,14 @@ fun PlayerScreen(
         }
 
         if (level == PlayerLevel.PANEL) {
-            fun closePanel() {
-                remote = remote.copy(level = remote.returnTo)
-            }
-            Box(modifier = Modifier.fillMaxSize().trapFocus()) {
-                PlayerSideDrawer(
-                    drawer = when (remote.column) {
-                        PanelColumn.SOURCE -> PlayerDrawer.SOURCES
-                        PanelColumn.AUDIO -> PlayerDrawer.AUDIO
-                        else -> PlayerDrawer.SUBTITLES
-                    },
-                    request = request,
-                    uiState = uiState,
-                    firstItemFocusRequester = drawerFocusRequester,
-                    onSelectSource = { playerManager.switchSource(it); closePanel() },
-                    onSelectAudio = { group, track -> playerManager.selectAudioTrack(group, track); closePanel() },
-                    onSelectSubtitle = { group, track -> playerManager.selectSubtitleTrack(group, track); closePanel() },
-                    onDisableSubtitles = { playerManager.disableSubtitles(); closePanel() },
-                    onSearchOpenSubtitles = { playerManager.searchOpenSubtitles() },
-                    onSelectExternalSubtitle = { playerManager.selectExternalSubtitle(it); closePanel() },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = SlateSpace.s36, top = SlateSpace.s28, bottom = SlateSpace.s28),
-                )
-            }
+            PlayerPanel(
+                columns = panel,
+                state = remote,
+                onChoose = { column, row ->
+                    click(remote.copy(level = PlayerLevel.PANEL, column = column, row = row))
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
 
         // Error Recovery Card (hidden while user picks an alternate source in drawer)

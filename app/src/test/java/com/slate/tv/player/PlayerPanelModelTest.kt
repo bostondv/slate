@@ -1,0 +1,85 @@
+package com.slate.tv.player
+
+import com.slate.tv.domain.SourceOption
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerPanelModelTest {
+    private fun track(label: String, codec: String = "", selected: Boolean = false) =
+        TrackOption(0, 0, label, "English", codec, 0, selected, true)
+
+    private fun columns(
+        ui: PlayerUiState,
+        kind: PlayerKind = PlayerKind.MOVIE,
+        canSleepToEnd: Boolean = true,
+    ) = panelColumns(kind, emptyList<SourceOption>(), ui, SleepOption.OFF, canSleepToEnd)
+
+    private val withSubtitles = PlayerUiState(
+        audioTracks = listOf(track("English · AAC Stereo", "AAC", selected = true)),
+        subtitleTracks = listOf(track("English · SRT", selected = true)),
+    )
+
+    @Test
+    fun movieShowsEveryColumnInOrder() {
+        assertEquals(PanelColumn.entries, columns(withSubtitles).map { it.column })
+    }
+
+    @Test
+    fun liveHasNoSpeedOrTimingAndNoOnlineSearch() {
+        val live = columns(withSubtitles, PlayerKind.LIVE, canSleepToEnd = false)
+        assertEquals(
+            listOf(
+                PanelColumn.SUBTITLES, PanelColumn.AUDIO, PanelColumn.SOURCE,
+                PanelColumn.PICTURE_SIZE, PanelColumn.SLEEP_TIMER,
+            ),
+            live.map { it.column },
+        )
+        assertFalse(live.first().rows.any { it.choice == PanelChoice.SearchOnline })
+        assertFalse(live.last().rows.any { it.choice == PanelChoice.Sleep(SleepOption.END) })
+    }
+
+    @Test
+    fun speedIsHiddenOnlyWhenSurroundMayBePassedThrough() {
+        val surround = withSubtitles.copy(audioTracks = listOf(track("English · E-AC-3 5.1", "E-AC-3", true)))
+        assertTrue(speedAvailable(PlayerKind.MOVIE, surround))
+        assertFalse(speedAvailable(PlayerKind.MOVIE, surround.copy(audioPassthrough = true)))
+        assertTrue(speedAvailable(PlayerKind.MOVIE, surround.copy(audioPassthrough = true, usingVlcFallback = true)))
+        assertTrue(speedAvailable(PlayerKind.MOVIE, withSubtitles.copy(audioPassthrough = true)))
+    }
+
+    @Test
+    fun timingNeedsSubtitlesOnScreen() {
+        val off = withSubtitles.copy(subtitlesEnabled = false)
+        assertFalse(columns(off).any { it.column == PanelColumn.SUBTITLE_TIMING })
+        assertTrue(columns(off).first().rows.first().selected)
+        val later = columns(withSubtitles.copy(subtitleDelayMs = 1_000L)).last()
+        assertEquals("now +1.0s", later.rows.single { it.selected }.detail)
+    }
+
+    @Test
+    fun rowsSplitTheTrackLabelAndStartOnTheCurrentChoice() {
+        val audio = columns(withSubtitles).single { it.column == PanelColumn.AUDIO }
+        assertEquals("English" to "AAC Stereo", audio.rows.single().let { it.label to it.detail })
+        assertEquals(1, columns(withSubtitles).first().info().selected)
+    }
+
+    @Test
+    fun panelSlidesSoTheNextColumnPeeks() {
+        assertEquals(34, panelShiftDp(1, 7))
+        assertEquals(-250, panelShiftDp(2, 7))
+        assertEquals(-1102, panelShiftDp(6, 7))
+        assertEquals(34, panelShiftDp(2, 3))
+    }
+
+    @Test
+    fun pictureSizeIsHiddenForVideoThatFillsTheScreen() {
+        fun shown(aspect: Float) =
+            columns(withSubtitles.copy(videoAspect = aspect)).any { it.column == PanelColumn.PICTURE_SIZE }
+        assertTrue(shown(0f))
+        assertFalse(shown(16f / 9f))
+        assertTrue(shown(2.39f))
+        assertTrue(shown(4f / 3f))
+    }
+}
