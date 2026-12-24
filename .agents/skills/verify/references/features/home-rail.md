@@ -1,8 +1,8 @@
 # Home & Shelves
 
 ## What exists
-- Full-bleed `16:9` centered Hero stage (featured title, metadata, concise synopsis, `Play` and `More Info` actions) above type-pure horizontal shelves (`Continue Watching`, `On TV Right Now`, Movies shelves, Series shelves).
-- Each horizontal shelf contains exclusively one media type (`Live TV`, `Movies`, or `Series`) and preserves its horizontal scroll position during vertical browsing.
+- Picture with title, facts, `Play`/`Watch` (or `Resume`) and `Details`, above type-pure shelves. Cards carry no text; one caption line under the focused row names the card.
+- Sync and sync errors show as one quiet line bottom-left that never moves content. While loading, matte placeholders.
 
 ## Entry points
 - Cold start (when ≥1 playlist is configured).
@@ -18,3 +18,4 @@
 ## What usually lies
 - Returning from Detail or Player can leave the vertical feed slightly offset so the top of the Hero or column 0 clips under the collapsed sidebar rail — inspect bounds and a screenshot on return.
 - A background sync finishing while the user is browsing Home must never hijack focus back to the Hero.
+- **Update label:** one line at the top right while the library updates or after it fails; it never covers a poster. While Home has nothing to focus yet, focus returns to Home's content once it loads, unless the viewer has used the rail.

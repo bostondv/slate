@@ -100,7 +100,8 @@ class DefaultAccountRepository(
         scope.launch {
             refreshConfig()
             if (secrets.get(TOKEN) != null) {
-                if (clock() - prefs.getLong(ME_AT, 0) > DAY_MS) refreshAccount()
+                // Someone who has just paid should not wait a day to see it
+                if (!_plan.value.premium || clock() - prefs.getLong(ME_AT, 0) > DAY_MS) refreshAccount()
                 syncNow()
             }
             _plan.value = computePlan()
@@ -315,6 +316,13 @@ class DefaultAccountRepository(
             is SyncOutcome.Failed, null -> _syncStatus.value =
                 SyncStatus(SyncStatus.Phase.IDLE, last, "Sync did not finish. It will try again.")
         }
+        // The server's answer shows the plan changed since the entitlement was issued
+        val premium = _plan.value.premium
+        if ((outcome == SyncOutcome.Done && !premium && _plan.value.limitsEnforced) ||
+            (outcome == SyncOutcome.NotPremium && premium)
+        ) {
+            refreshAccount()
+        }
     }
 
     // ---- Limits
@@ -390,7 +398,8 @@ class DefaultAccountRepository(
 
     override suspend fun canAddPlaylist(): Boolean {
         val max = computePlan().also { _plan.value = it }.maxPlaylists
-        if (max == 0 || database.playlistDao().getAll().size < max) return true
+        // One that never loaded (a mistyped login) must not stand in the way of the right one
+        if (max == 0 || database.playlistDao().getAll().count { it.lastSyncEpochMs > 0 } < max) return true
         _limitPrompt.value = LimitPrompt.PlaylistLimit(max)
         return false
     }

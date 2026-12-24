@@ -1,6 +1,7 @@
 # Onboarding & Phone Companion
 
 ## What exists
+- The address ends in a six-character code, new each time the server starts.
 - **First-run QR setup modal:** Opens automatically when no playlists are configured and displays a scannable QR code plus local LAN address ending in a 6-character code that changes each time the screen opens. Cannot be dismissed until at least one playlist is added.
 - **Phone Wi-Fi companion web app:** Mobile-optimized (`no-zoom`, SLATE-styled) web interface served over local Wi-Fi for submitting Xtream Codes or M3U playlists and exporting/restoring encrypted backups.
 - **Playlist persistence:** Configured playlists persist reliably across app upgrades, reinstalls, and cold restarts so existing users never drop back into first-run onboarding.
@@ -23,3 +24,5 @@
 ## What usually lies
 - Opening the QR modal from Backup can display onboarding copy or leave focus behind the scrim — always test both entry points and verify D-pad stays inside the modal.
 - Never log, print, or capture real playlist URLs or Xtream credentials in screenshots or verification reports.
+- **Joining an account:** a TV without a playlist shows `I have an account` when the server says Premium is on sale. It opens the link screen; once approved, the account's playlist arrives and setup closes. Back returns to setup.
+- **Correcting a mistake:** sending new details for the same server or username replaces a playlist whose first load failed. A playlist that has worked, or is still loading, is never replaced.

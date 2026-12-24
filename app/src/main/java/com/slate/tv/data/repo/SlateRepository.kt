@@ -312,9 +312,28 @@ class SlateRepository(
             val id = playlistDao.insertOrReplace(entity)
             entity.copy(id = id)
         }
+        dropFailedAttempts(saved)
         refreshPlaylists()
         updatePlaybackSettings(_playbackSettings.value.copy(preferredLanguage = cleanLang))
         saved
+    }
+
+    /** Playlists whose very first load failed. In memory: a restart loads them again and fails again. */
+    private val failedAttempts = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    private suspend fun noteFailedAttempts(tried: List<Long>) = tried.forEach { id ->
+        if (playlistDao.getById(id)?.lastSyncEpochMs == 0L) failedAttempts.add(id) else failedAttempts.remove(id)
+    }
+
+    /** Corrected details replace the attempt that failed to load anything, instead of sitting beside it. */
+    private suspend fun dropFailedAttempts(saved: PlaylistConfigEntity) {
+        fun server(p: PlaylistConfigEntity) =
+            p.host.ifEmpty { p.m3uUrl }.substringAfter("://").substringBefore('/').lowercase(Locale.US)
+        playlistDao.getAll().filter {
+            it.id in failedAttempts && it.id != saved.id && it.protocol == saved.protocol &&
+                (server(it) == server(saved) || (it.username.isNotEmpty() && it.username == saved.username)) &&
+                vodDao.countTotalVod(it.id) == 0 && liveDao.countChannels(it.id) == 0
+        }.forEach { deletePlaylist(it.id) }
     }
 
     override suspend fun saveM3uPlaylist(
@@ -343,6 +362,7 @@ class SlateRepository(
             val id = playlistDao.insertOrReplace(entity)
             entity.copy(id = id)
         }
+        dropFailedAttempts(saved)
         refreshPlaylists()
         updatePlaybackSettings(_playbackSettings.value.copy(preferredLanguage = cleanLang))
         saved
@@ -376,6 +396,7 @@ class SlateRepository(
                     snapshotCount = snapshotCount,
                     nowMs = nowMs,
                 )
+                noteFailedAttempts(activePlaylists.map { it.id })
 
                 // 2. XMLTV EPG across all active playlists (non-fatal if provider XMLTV fails or times out)
                 _syncProgress.value = _syncProgress.value.copy(
@@ -408,12 +429,13 @@ class SlateRepository(
                     liveCount = result.totalLiveCount,
                     lastSyncMs = finishedMs,
                     error = result.partialErrors.takeIf { it.isNotEmpty() }
-                        ?.let { "Partial sync, kept previous data for: ${it.joinToString("; ")}" },
+                        ?.let { "Couldn't update all of ${it.map { e -> e.substringBeforeLast(": ") }.distinct().joinToString(" and ")}" },
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Sync failed at ${_syncProgress.value.stage}: ${e.javaClass.simpleName}")
+                noteFailedAttempts(activePlaylists.map { it.id })
                 _syncProgress.value = _syncProgress.value.copy(
                     isRunning = false,
                     stage = "Error",
@@ -451,6 +473,7 @@ class SlateRepository(
                     snapshotCount = snapshotCount,
                     nowMs = nowMs,
                 )
+                noteFailedAttempts(listOf(playlist.id))
 
                 _syncProgress.value = _syncProgress.value.copy(
                     stage = "TV Guide",
@@ -482,12 +505,13 @@ class SlateRepository(
                     liveCount = result.totalLiveCount,
                     lastSyncMs = finishedMs,
                     error = result.partialErrors.takeIf { it.isNotEmpty() }
-                        ?.let { "Partial sync, kept previous data for: ${it.joinToString("; ")}" },
+                        ?.let { "Couldn't update all of ${it.map { e -> e.substringBeforeLast(": ") }.distinct().joinToString(" and ")}" },
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Playlist sync failed for ${playlist.name} (${playlist.id}): ${e.javaClass.simpleName}")
+                noteFailedAttempts(listOf(playlist.id))
                 _syncProgress.value = _syncProgress.value.copy(
                     isRunning = false,
                     stage = "Error",

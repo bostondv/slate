@@ -55,6 +55,13 @@ object SlateShapes {
 object SlateSize {
     val railCollapsed = 72.dp
     val railExpanded = 216.dp
+    /** Left edge of all text and artwork, measured from the rail (or +[railCollapsed] on full-screen layers). */
+    val edgeStart = 36.dp
+    val edgeEnd = 48.dp
+    val edgeTop = 28.dp
+    val edgeBottom = 27.dp
+    /** Gap between artwork and its focus ring. */
+    val focusGap = 2.dp
     val focusBorder = 2.dp
     val hairline = 1.dp
     val subNavHeight = 54.dp
@@ -63,7 +70,8 @@ object SlateSize {
     val activeIndicatorHeight = 22.dp
     val savilleBlockWidth = 14.dp
     val savilleBlockHeight = 6.dp
-    val posterWidth = 136.dp
-    val liveCardWidth = 256.dp
+    val posterWidth = 112.dp
+    val posterGap = 12.dp
+    val liveCardWidth = 208.dp
     val progressBarHeight = 2.dp
 }

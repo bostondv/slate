@@ -1,37 +1,31 @@
 package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,47 +35,63 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.ShelfCardStyle
+import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.TitleDetailModel
-import com.slate.tv.ui.components.PosterCard2x3
-import com.slate.tv.ui.components.ShelfHeader
+import com.slate.tv.ui.components.ActionLabel
+import com.slate.tv.ui.components.MetaLine
+import com.slate.tv.ui.components.ShelfRowSection
+import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.SlateActionButton
+import com.slate.tv.ui.components.SlateActionRow
+import com.slate.tv.ui.components.SlateBottomPanel
+import com.slate.tv.ui.components.SlateChoice
+import com.slate.tv.ui.components.SlateChoiceList
 import com.slate.tv.ui.components.SlateEmptyState
-import com.slate.tv.ui.components.SlateFilterChip
 import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateLoadingState
-import com.slate.tv.ui.components.stripTrailingEllipsis
-import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.components.SlateTab
+import com.slate.tv.ui.components.cleanSynopsis
+import com.slate.tv.ui.components.formatRuntime
+import com.slate.tv.ui.components.progressLine
+import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
-import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+/** Detail covers the rail, so its left edge includes the rail's width. */
+private val DetailEdge = SlateSize.railCollapsed + SlateSize.edgeStart
+private val MovieHeaderHeight = 460.dp
+private val SeriesHeaderHeight = 312.dp
+
 /**
- * Gallery-grade full-bleed Detail view (BOZ-16):
- * Full-bleed 16:9 backdrop (Alignment.Center), two-column editorial hero with right-anchored
- * framed 2:3 archival poster, expandable Source/Quality Picker, refined Genres & Cast strip,
- * Series Season & Episode Browser, and Playable-Only "More Like This".
+ * A title: full-bleed picture, words and actions on it, then episodes (series) and More like this.
+ * Technical source detail lives only in More sources.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DetailScreen(
     itemKey: String,
@@ -91,19 +101,24 @@ fun DetailScreen(
     onPlayItem: (itemKey: String, sourceIndex: Int, episode: EpisodeModel?) -> Unit,
     onOpenRelated: (String) -> Unit,
     modifier: Modifier = Modifier,
-    /** When unwinding from a "More Like This" title, the related card (by item key) that launched it. */
+    /** When unwinding from a "More like this" title, the related card (by item key) that launched it. */
     restoreRelatedKey: String? = null,
+    onStartOver: ((itemKey: String) -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
-    val playFocusRequester = remember { FocusRequester() }
+    val playRequester = remember { FocusRequester() }
+    val sourcesRequester = remember { FocusRequester() }
     val relatedRestoreRequester = remember { FocusRequester() }
-    val relatedRowState = rememberLazyListState()
+    val seasonRequester = remember { FocusRequester() }
+    val episodeRequester = remember { FocusRequester() }
+    val relatedRowState = remember(itemKey) { LazyListState() }
+    val listState = rememberLazyListState()
 
     var isLoading by remember(itemKey) { mutableStateOf(true) }
     var detail by remember(itemKey) { mutableStateOf<TitleDetailModel?>(null) }
-    var selectedSourceIndex by remember(itemKey) { mutableIntStateOf(0) }
-    var sourcesExpanded by remember(itemKey) { mutableStateOf(false) }
+    var sourceIndex by remember(itemKey) { mutableIntStateOf(0) }
+    var showSources by remember(itemKey) { mutableStateOf(false) }
     var selectedSeason by remember(itemKey) { mutableIntStateOf(1) }
 
     LaunchedEffect(itemKey, refreshNonce) {
@@ -111,46 +126,33 @@ fun DetailScreen(
         val loaded = repository.getTitleDetail(itemKey)
         detail = loaded
         if (loaded != null) {
-            val primaryIdx = loaded.sources.indexOfFirst { it.isPrimary }.takeIf { it >= 0 } ?: 0
-            selectedSourceIndex = primaryIdx
+            sourceIndex = loaded.sources.indexOfFirst { it.isPrimary }.coerceAtLeast(0)
             if (loaded.seasons.isNotEmpty()) {
-                val resumeSeason = loaded.seasons.entries
+                selectedSeason = loaded.seasons.entries
                     .firstOrNull { (_, eps) -> eps.any { it.episodeId == loaded.resumeEpisodeId } }
                     ?.key
-                selectedSeason = resumeSeason ?: loaded.seasons.keys.minOrNull() ?: 1
+                    ?: loaded.seasons.keys.minOrNull() ?: 1
             }
         }
         isLoading = false
     }
 
-    val listState = rememberLazyListState()
-    val selectedSeasonFocusRequester = remember { FocusRequester() }
-    val seasonRowState = rememberLazyListState()
     LaunchedEffect(detail?.card?.itemKey) {
-        if (detail != null) {
-            withFrameNanos { }
-            val relatedList = detail?.relatedPlayable.orEmpty()
-            val restoreIdx = relatedList.indexOfFirst { it.itemKey == restoreRelatedKey }
-            if (restoreRelatedKey != null && restoreIdx >= 0) {
-                // Unwinding More Like This: land on the card that launched the child title.
-                listState.scrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
-                relatedRowState.scrollToItem(restoreIdx)
-                repeat(6) {
-                    withFrameNanos { }
-                    if (runCatching { relatedRestoreRequester.requestFocus() }.isSuccess) return@LaunchedEffect
-                }
+        if (detail == null) return@LaunchedEffect
+        withFrameNanos { }
+        val restoreIdx = detail?.relatedPlayable.orEmpty().indexOfFirst { it.itemKey == restoreRelatedKey }
+        if (restoreRelatedKey != null && restoreIdx >= 0) {
+            // Unwinding More like this: land on the card that launched the child title
+            listState.scrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
+            relatedRowState.scrollToItem(restoreIdx)
+            repeat(6) {
+                withFrameNanos { }
+                if (runCatching { relatedRestoreRequester.requestFocus() }.isSuccess) return@LaunchedEffect
             }
-            runCatching { playFocusRequester.requestFocus() }
-            withFrameNanos { }
-            listState.scrollToItem(0) // focusing Play must not scroll the title off the top
         }
-    }
-    LaunchedEffect(selectedSeason, detail?.seasons) {
-        val seasonNumbers = detail?.seasons?.keys?.sorted().orEmpty()
-        val idx = seasonNumbers.indexOf(selectedSeason)
-        if (idx >= 0) {
-            seasonRowState.animateScrollToItem(idx)
-        }
+        runCatching { playRequester.requestFocus() }
+        withFrameNanos { }
+        listState.scrollToItem(0) // focusing Play must not scroll the title off the top
     }
 
     Box(
@@ -158,748 +160,274 @@ fun DetailScreen(
             .fillMaxSize()
             .background(colors.canvas),
     ) {
+        val model = detail
         when {
-            isLoading -> {
-                SlateLoadingState(message = "Loading details…")
-            }
-
-            detail == null -> {
-                SlateEmptyState(
-                    title = "Title Unavailable",
-                    subtitle = "This item is no longer available in your active playlist.",
-                    actionLabel = "Back",
-                    onAction = onBack,
-                )
-            }
-
+            isLoading -> SlateLoadingState(message = "Loading…", modifier = Modifier.padding(start = SlateSize.railCollapsed))
+            model == null -> SlateEmptyState(
+                title = "Not available",
+                subtitle = "This title is no longer in your playlist.",
+                actionLabel = "Back",
+                onAction = onBack,
+                modifier = Modifier.padding(start = SlateSize.railCollapsed),
+            )
             else -> {
-                val model = detail!!
                 val card = model.card
-                val activeSource = model.sources.getOrNull(selectedSourceIndex) ?: model.sources.firstOrNull()
                 val resumeEpisode = model.seasons.values.flatten()
                     .firstOrNull { it.episodeId == model.resumeEpisodeId }
+                val isSeries = model.seasons.isNotEmpty()
+
+                DetailPicture(card.backdropUrl.ifBlank { card.posterUrl }, listState)
 
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 52.dp),
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
+                    contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                 ) {
-                    // Top full-bleed gallery hero stage
-                    item(key = "detail_header", contentType = "detail_hero") {
-                        DetailHeroHeader(
+                    item(key = "header", contentType = "header") {
+                        DetailHeader(
                             model = model,
-                            activeSource = activeSource,
                             resumeEpisode = resumeEpisode,
-                            sourcesExpanded = sourcesExpanded,
-                            playFocusRequester = playFocusRequester,
-                            modifier = Modifier.onFocusChanged { focusState ->
-                                if (focusState.hasFocus &&
-                                    (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
-                                ) {
-                                    scope.launch { listState.scrollToItem(0) }
-                                }
-                            },
-                            onBack = onBack,
-                            onPlay = {
-                                onPlayItem(card.itemKey, selectedSourceIndex, resumeEpisode)
-                            },
+                            playRequester = playRequester,
+                            sourcesRequester = sourcesRequester,
+                            modifier = Modifier
+                                .height(if (isSeries) SeriesHeaderHeight else MovieHeaderHeight)
+                                .onFocusChanged { state ->
+                                    if (state.hasFocus &&
+                                        (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+                                    ) {
+                                        scope.launch { listState.animateScrollToItem(0) }
+                                    }
+                                },
+                            onPlay = { onPlayItem(card.itemKey, sourceIndex, resumeEpisode) },
+                            onStartOver = onStartOver?.let { startOver -> { startOver(card.itemKey) } },
                             onToggleSave = {
                                 scope.launch {
                                     val saved = repository.toggleSaved(card.itemKey, card.mediaType)
                                     detail = model.copy(isSaved = saved)
                                 }
                             },
-                            onToggleSourcesExpanded = {
-                                sourcesExpanded = !sourcesExpanded
-                            },
+                            onShowSources = { showSources = true },
                         )
                     }
 
-                    // Expandable Source & Quality Picker
-                    if (sourcesExpanded && model.sources.size > 1) {
-                        item(key = "source_picker", contentType = "source_picker") {
-                            SourcePickerSection(
-                                sources = model.sources,
-                                selectedIndex = selectedSourceIndex,
-                                onSelectSource = { index ->
-                                    selectedSourceIndex = index
-                                    onPlayItem(card.itemKey, index, resumeEpisode)
-                                },
+                    if (isSeries) {
+                        item(key = "episodes", contentType = "episodes") {
+                            EpisodeBrowser(
+                                model = model,
+                                selectedSeason = selectedSeason,
+                                onSelectSeason = { selectedSeason = it },
+                                seasonRequester = seasonRequester,
+                                episodeRequester = episodeRequester,
+                                onPlay = { onPlayItem(card.itemKey, sourceIndex, it) },
                             )
                         }
                     }
 
-                    // Compact archival Genres & Cast editorial strip
-                    if (model.genres.isNotEmpty() || model.cast.isNotEmpty()) {
-                        item(key = "cast_genres", contentType = "cast_genres") {
-                            GenresAndCastSection(
-                                genres = model.genres,
-                                cast = model.cast,
-                            )
-                        }
-                    }
-
-                    // Series Season & Episode Browser
-                    if (model.seasons.isNotEmpty()) {
-                        val seasonNumbers = model.seasons.keys.sorted()
-                        val episodes = model.seasons[selectedSeason].orEmpty()
-
-                        item(key = "season_tabs", contentType = "season_tabs") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusGroup(),
-                                verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-                            ) {
-                                ShelfHeader(
-                                    title = "Episodes",
-                                    mediaType = MediaType.SERIES,
-                                    accentHex = card.providerAccentHex,
-                                    sortCue = "${seasonNumbers.size} ${if (seasonNumbers.size == 1) "Season" else "Seasons"} · ${episodes.size} Ep",
-                                    showMediaTypeTag = false,
-                                )
-
-                                LazyRow(
-                                    state = seasonRowState,
-                                    contentPadding = PaddingValues(horizontal = SlateSpace.s36),
-                                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-                                ) {
-                                    items(
-                                        items = seasonNumbers,
-                                        key = { it },
-                                        contentType = { "season_chip" },
-                                    ) { seasonNum ->
-                                        SlateFilterChip(
-                                            label = "Season $seasonNum",
-                                            selected = selectedSeason == seasonNum,
-                                            onClick = { selectedSeason = seasonNum },
-                                            modifier = if (selectedSeason == seasonNum) {
-                                                Modifier.focusRequester(selectedSeasonFocusRequester)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        itemsIndexed(
-                            items = episodes,
-                            key = { _, ep -> ep.episodeId },
-                            contentType = { _, _ -> "episode_row" },
-                        ) { index, episode ->
-                            EpisodeRowCard(
-                                episode = episode,
-                                onClick = {
-                                    onPlayItem(card.itemKey, selectedSourceIndex, episode)
-                                },
-                                modifier = Modifier
-                                    .padding(horizontal = SlateSpace.s36)
-                                    .then(
-                                        if (index == 0 && selectedSeason in seasonNumbers) {
-                                            Modifier.focusProperties { up = selectedSeasonFocusRequester }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            )
-                        }
-                    }
-
-                    // Playable-Only "More Like This" horizontal shelf
                     if (model.relatedPlayable.isNotEmpty()) {
-                        item(key = "more_like_this", contentType = "related_shelf") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusGroup(),
-                                verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-                            ) {
-                                ShelfHeader(
-                                    title = "More Like This",
+                        item(key = "more_like_this", contentType = "related") {
+                            val row = remember(model.relatedPlayable) {
+                                ShelfRowModel(
+                                    id = "related",
+                                    title = "More like this",
                                     mediaType = card.mediaType,
-                                    accentHex = card.providerAccentHex,
+                                    accentHex = 0L,
                                     sortCue = "",
-                                    showMediaTypeTag = false,
+                                    cardStyle = ShelfCardStyle.POSTER_2_3,
+                                    vodItems = model.relatedPlayable,
                                 )
-
-                                LazyRow(
-                                    state = relatedRowState,
-                                    contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s6),
-                                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
-                                ) {
-                                    items(
-                                        items = model.relatedPlayable,
-                                        key = { it.itemKey },
-                                        contentType = { "related_poster" },
-                                    ) { related ->
-                                        PosterCard2x3(
-                                            card = related,
-                                            onClick = { onOpenRelated(related.itemKey) },
-                                            onFocusChanged = {},
-                                            modifier = if (related.itemKey == restoreRelatedKey) {
-                                                Modifier.focusRequester(relatedRestoreRequester)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                    }
-                                }
                             }
+                            ShelfRowSection(
+                                row = row,
+                                onVodClick = { onOpenRelated(it.itemKey) },
+                                onLiveClick = {},
+                                rowListState = relatedRowState,
+                                cardFocusRequesterForKey = { key ->
+                                    relatedRestoreRequester.takeIf { key == restoreRelatedKey }
+                                },
+                                startPadding = DetailEdge,
+                            )
                         }
                     }
+                }
+
+                if (showSources) {
+                    SourcesPanel(
+                        sources = model.sources,
+                        selectedIndex = sourceIndex,
+                        onChoose = { index ->
+                            sourceIndex = index
+                            showSources = false
+                            onPlayItem(card.itemKey, index, resumeEpisode)
+                        },
+                        onDismiss = {
+                            showSources = false
+                            scope.launch {
+                                withFrameNanos { }
+                                runCatching { sourcesRequester.requestFocus() }
+                            }
+                        },
+                    )
                 }
             }
         }
     }
 }
 
+/** The picture stays put and dims as the list scrolls over it (draw phase only). */
 @Composable
-private fun DetailHeroHeader(
-    model: TitleDetailModel,
-    activeSource: SourceOption?,
-    resumeEpisode: EpisodeModel?,
-    sourcesExpanded: Boolean,
-    playFocusRequester: FocusRequester,
-    onBack: () -> Unit,
-    onPlay: () -> Unit,
-    onToggleSave: () -> Unit,
-    onToggleSourcesExpanded: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = SlateTheme.colors
-    val context = LocalContext.current
-    val card = model.card
-    val backdrop = card.backdropUrl.ifBlank { card.posterUrl }
-
-    val techReadout = remember(card.techReadout, activeSource, model.sources.size) {
-        buildTechReadout(card.techReadout, activeSource, model.sources.size)
-    }
-
-    val playLabel = remember(model.resumePositionMs, resumeEpisode) {
-        when {
-            resumeEpisode != null -> String.format(
-                Locale.US,
-                "Resume S%02dE%02d",
-                resumeEpisode.seasonNumber,
-                resumeEpisode.episodeNumber,
-            )
-            model.resumePositionMs > 0L -> "Resume"
-            else -> "Play"
-        }
-    }
-
-    val lengthLabel = remember(card.mediaType, card.runtime, model.seasons.size) {
-        when {
-            card.mediaType == MediaType.SERIES && model.seasons.isNotEmpty() -> {
-                val count = model.seasons.size
-                "$count ${if (count == 1) "Season" else "Seasons"}"
-            }
-            card.runtime >= 60 -> {
-                val hours = card.runtime / 60
-                val mins = card.runtime % 60
-                if (mins > 0) "${hours}h ${mins}m" else "${hours}h"
-            }
-            card.runtime > 0 -> "${card.runtime}m"
-            else -> ""
-        }
-    }
-
-    Column(modifier = modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(400.dp)
-                .background(colors.canvas),
-        ) {
-            // Full-bleed 16:9 backdrop with Alignment.Center for equal top/bottom cropping
-            if (backdrop.isNotBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(backdrop)
-                        .crossfade(false)
-                        .build(),
-                    contentDescription = card.title,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-
-            // Smooth horizontal editorial scrim into canvas across left 45%
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.00f to colors.canvas,
-                            0.28f to colors.canvas.copy(alpha = 0.94f),
-                            0.45f to colors.canvas.copy(alpha = 0.80f),
-                            0.72f to colors.canvas.copy(alpha = 0.42f),
-                            1.00f to colors.canvas.copy(alpha = 0.22f),
-                        ),
-                    ),
-            )
-
-            // Subtle top vignette for Back pill legibility over bright skies
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(84.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to colors.canvas.copy(alpha = 0.58f),
-                            1.0f to Color.Transparent,
-                        ),
-                    ),
-            )
-
-            // Smooth vertical scrim into canvas across bottom 140dp
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.55f to colors.canvas.copy(alpha = 0.68f),
-                            1.0f to colors.canvas,
-                        ),
-                    ),
-            )
-
-            // Top-left clean Back pill
-            SlateActionButton(
-                onClick = onBack,
-                primary = false,
-                contentPadding = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = SlateSpace.s36, top = SlateSpace.s24),
-            ) { ink ->
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = null,
-                    tint = ink,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = "Back",
-                    style = SlateTheme.typography.cardTitle,
-                    color = ink,
-                )
-            }
-
-            // Balanced two-column hero composition: Left editorial + Right framed 2:3 poster
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s24),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s32),
-            ) {
-                // Left editorial column
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-                ) {
-                    Text(
-                        text = card.title,
-                        style = SlateTheme.typography.displayHero,
-                        color = colors.inkPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    // Single-line tabular metadata strip
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                    ) {
-                        var hasPreceding = false
-
-                        if (card.providerName.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .background(Color(card.providerAccentHex), SlateShapes.hairline),
-                            )
-                            Text(
-                                text = card.providerName,
-                                style = SlateTheme.typography.metaTabular,
-                                color = colors.inkPrimary,
-                                maxLines = 1,
-                            )
-                            hasPreceding = true
-                        }
-
-                        if (card.rating > 0f) {
-                            if (hasPreceding) MetadataDot()
-                            Text(
-                                text = String.format(Locale.US, "★ %.1f", card.rating),
-                                style = SlateTheme.typography.metaTabular,
-                                color = colors.stateRating,
-                                maxLines = 1,
-                            )
-                            hasPreceding = true
-                        }
-
-                        if (card.year > 0) {
-                            if (hasPreceding) MetadataDot()
-                            Text(
-                                text = card.year.toString(),
-                                style = SlateTheme.typography.metaTabular,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                            )
-                            hasPreceding = true
-                        }
-
-                        if (lengthLabel.isNotBlank()) {
-                            if (hasPreceding) MetadataDot()
-                            Text(
-                                text = lengthLabel,
-                                style = SlateTheme.typography.metaTabular,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                            )
-                            hasPreceding = true
-                        }
-
-                        if (model.certification.isNotBlank()) {
-                            if (hasPreceding) MetadataDot()
-                            Box(
-                                modifier = Modifier
-                                    .clip(SlateShapes.sm)
-                                    .background(colors.card)
-                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
-                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                            ) {
-                                Text(
-                                    text = model.certification,
-                                    style = SlateTheme.typography.techReadout,
-                                    color = colors.inkSecondary,
-                                    maxLines = 1,
-                                )
-                            }
-                            hasPreceding = true
-                        }
-
-                        val qLabel = activeSource?.qualityLabel?.ifBlank { card.qualityBadge } ?: card.qualityBadge
-                        if (qLabel.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(SlateShapes.sm)
-                                    .background(colors.cardElevated)
-                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
-                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                            ) {
-                                Text(
-                                    text = qLabel,
-                                    style = SlateTheme.typography.techReadout,
-                                    color = colors.inkPrimary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-
-                    // Clean 3-line synopsis
-                    val synopsis = stripTrailingEllipsis(model.overview.ifBlank { card.synopsis })
-                    if (synopsis.isNotBlank()) {
-                        Text(
-                            text = synopsis,
-                            style = SlateTheme.typography.bodySynopsis,
-                            color = colors.inkSecondary,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 640.dp),
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(SlateSpace.s2))
-
-                    // Primary action row
-                    Row(
-                        modifier = Modifier.focusGroup(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-                    ) {
-                        SlateActionButton(
-                            onClick = onPlay,
-                            primary = true,
-                            modifier = Modifier.focusRequester(playFocusRequester),
-                        ) { ink ->
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = ink,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = playLabel,
-                                style = SlateTheme.typography.cardTitle,
-                                color = ink,
-                            )
-                        }
-
-                        SlateActionButton(
-                            onClick = onToggleSave,
-                            primary = false,
-                            selected = model.isSaved,
-                        ) { ink ->
-                            Icon(
-                                imageVector = if (model.isSaved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = null,
-                                tint = ink,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = if (model.isSaved) "Saved" else "Save",
-                                style = SlateTheme.typography.cardTitle,
-                                color = ink,
-                            )
-                        }
-
-                        if (model.sources.size > 1) {
-                            SlateActionButton(
-                                onClick = onToggleSourcesExpanded,
-                                primary = false,
-                                selected = sourcesExpanded,
-                            ) { ink ->
-                                Text(
-                                    text = "Sources (${model.sources.size})",
-                                    style = SlateTheme.typography.cardTitle,
-                                    color = ink,
-                                )
-                                Icon(
-                                    imageVector = if (sourcesExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                    contentDescription = null,
-                                    tint = ink,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // Quiet uppercase technical stream readout (only when multiple sources exist)
-                    if (model.sources.size > 1 && techReadout.isNotBlank()) {
-                        Text(
-                            text = techReadout,
-                            style = SlateTheme.typography.techReadout,
-                            color = colors.inkMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+private fun DetailPicture(url: String, listState: LazyListState) {
+    val canvas = SlateTheme.colors.canvas
+    if (url.isBlank()) return
+    SizedImage(
+        url = url,
+        widthPx = 1920,
+        heightPx = 1080,
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val scrolled = if (listState.firstVisibleItemIndex > 0) {
+                    1f
+                } else {
+                    (listState.firstVisibleItemScrollOffset / size.height * 3f).coerceIn(0f, 1f)
                 }
-
-                // Right framed 2:3 archival poster
-                if (card.posterUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(card.posterUrl)
-                            .size(342, 513)
-                            .crossfade(false)
-                            .build(),
-                        contentDescription = card.title,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(164.dp)
-                            .aspectRatio(2f / 3f)
-                            .clip(SlateShapes.md)
-                            .background(colors.card)
-                            .border(1.dp, colors.hairlineCard, SlateShapes.md),
-                    )
-                }
+                alpha = 1f - 0.75f * scrolled
             }
-        }
-
-        // Architectural stage bottom rule
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(colors.hairlineSubtle),
-        )
-    }
-}
-
-@Composable
-private fun MetadataDot() {
-    Text(
-        text = "·",
-        style = SlateTheme.typography.metaTabular,
-        color = SlateTheme.colors.inkMuted,
+            .drawWithCache {
+                val left = Brush.horizontalGradient(
+                    0f to canvas,
+                    0.32f to canvas.copy(alpha = 0.86f),
+                    0.58f to canvas.copy(alpha = 0.42f),
+                    0.85f to Color.Transparent,
+                )
+                val top = size.height * 0.4f
+                val bottom = Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.55f to canvas.copy(alpha = 0.72f),
+                    1f to canvas,
+                    startY = top,
+                    endY = size.height,
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(left)
+                    drawRect(bottom, Offset(0f, top), Size(size.width, size.height - top))
+                }
+            },
     )
 }
 
-private fun buildTechReadout(
-    cardTechReadout: String,
-    activeSource: SourceOption?,
-    sourceCount: Int,
-): String {
-    if (activeSource == null) return cardTechReadout.uppercase(Locale.US)
-    val parts = buildList {
-        add(if (activeSource.isPrimary) "AUTO-SOURCE" else "SELECTED SOURCE")
-        if (activeSource.qualityLabel.isNotBlank()) add(activeSource.qualityLabel.uppercase(Locale.US))
-        if (activeSource.languageTag.isNotBlank()) add(activeSource.languageTag.uppercase(Locale.US))
-        if (sourceCount > 1) add("${sourceCount - 1} FAILOVER ${if (sourceCount == 2) "LINK" else "LINKS"} READY")
-    }
-    return parts.joinToString(" · ")
+/** Minutes left in what Play would resume, or 0 when it can't be told. */
+private fun minutesLeft(model: TitleDetailModel, episode: EpisodeModel?): Pair<Int, Float> {
+    val watchedMin = model.resumePositionMs / 60_000f
+    if (watchedMin <= 0f) return 0 to 0f
+    val fraction = episode?.progressFraction?.takeIf { it > 0f }
+        ?: model.card.runtime.takeIf { episode == null && it > 0 }?.let { watchedMin / it }
+        ?: return 0 to 0f
+    val left = (watchedMin / fraction.coerceAtMost(1f) - watchedMin).toInt()
+    return left.coerceAtLeast(0) to fraction.coerceIn(0f, 1f)
 }
 
 @Composable
-private fun SourcePickerSection(
-    sources: List<SourceOption>,
-    selectedIndex: Int,
-    onSelectSource: (Int) -> Unit,
+private fun DetailHeader(
+    model: TitleDetailModel,
+    resumeEpisode: EpisodeModel?,
+    playRequester: FocusRequester,
+    sourcesRequester: FocusRequester,
+    onPlay: () -> Unit,
+    onStartOver: (() -> Unit)?,
+    onToggleSave: () -> Unit,
+    onShowSources: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
+    val card = model.card
+    val resuming = resumeEpisode != null || model.resumePositionMs > 0L
+    val (left, fraction) = minutesLeft(model, resumeEpisode)
+    val playLabel = if (!resuming) {
+        "Play"
+    } else {
+        listOfNotNull(
+            "Resume" + resumeEpisode?.let { " S${it.seasonNumber} E${it.episodeNumber}" }.orEmpty(),
+            formatRuntime(left).takeIf { it.isNotBlank() }?.let { "$it left" },
+        ).joinToString(" · ")
+    }
+    val meta = listOf(
+        card.year.takeIf { it > 0 }?.toString().orEmpty(),
+        if (card.mediaType == MediaType.SERIES && model.seasons.isNotEmpty()) {
+            "${model.seasons.size} ${if (model.seasons.size == 1) "season" else "seasons"}"
+        } else {
+            formatRuntime(card.runtime)
+        },
+        model.certification,
+        model.genres.take(3).joinToString(", "),
+    ).filter { it.isNotBlank() }.joinToString(" · ")
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SlateSpace.s36)
-            .clip(SlateShapes.lg)
-            .background(colors.rail)
-            .border(1.dp, colors.hairlineRail, SlateShapes.lg)
-            .padding(SlateSpace.s18)
-            .focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
+        Column(
+            modifier = Modifier
+                .padding(start = DetailEdge, bottom = SlateSpace.s16)
+                .widthIn(max = 560.dp),
         ) {
             Text(
-                text = "AVAILABLE SOURCES · ${sources.size}",
-                style = SlateTheme.typography.techReadout,
-                color = colors.inkSecondary,
+                text = card.title,
+                style = SlateTheme.typography.displayHero,
+                color = colors.inkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = "SELECT A STREAM TO PLAY",
-                style = SlateTheme.typography.techReadout,
-                color = colors.inkMuted,
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s8)) {
-            sources.forEachIndexed { index, source ->
-                val isSelected = index == selectedIndex
-                val rankLabel = String.format(Locale.US, "#%02d", index + 1)
-
-                SlateFocusableCard(
-                    onClick = { onSelectSource(index) },
-                    containerColor = if (isSelected) colors.cardElevated else colors.card,
-                    unfocusedBorderColor = if (isSelected) colors.inkSecondary else colors.hairlineCard,
-                    focusScale = 1.015f,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s12),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-                    ) {
-                        // Source rank
-                        Text(
-                            text = rankLabel,
-                            style = SlateTheme.typography.techReadout,
-                            color = colors.inkMuted,
-                        )
-
-                        // Quality badge
-                        if (source.qualityLabel.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(SlateShapes.sm)
-                                    .background(colors.rail)
-                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
-                                    .padding(horizontal = SlateSpace.s8, vertical = SlateSpace.s3),
-                            ) {
-                                Text(
-                                    text = source.qualityLabel.uppercase(Locale.US),
-                                    style = SlateTheme.typography.techReadout,
-                                    color = colors.inkPrimary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-
-                        // Language badge
-                        if (source.languageTag.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(SlateShapes.sm)
-                                    .background(colors.rail)
-                                    .border(1.dp, colors.hairlineCard, SlateShapes.sm)
-                                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s3),
-                            ) {
-                                Text(
-                                    text = source.languageTag.uppercase(Locale.US),
-                                    style = SlateTheme.typography.techReadout,
-                                    color = colors.inkSecondary,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-
-                        // Label & raw stream title
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(SlateSpace.s2),
-                        ) {
-                            Text(
-                                text = source.label.ifBlank { "Source ${index + 1}" },
-                                style = SlateTheme.typography.cardTitle,
-                                color = colors.inkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (source.rawTitle.isNotBlank()) {
-                                Text(
-                                    text = source.rawTitle,
-                                    style = SlateTheme.typography.metaTabular,
-                                    color = colors.inkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-
-                        // Priority / quality flags
-                        if (source.isPrimary) {
-                            Text(
-                                text = "AUTO",
-                                style = SlateTheme.typography.techReadout,
-                                color = colors.rgbGreen,
-                            )
-                        } else if (source.isCam) {
-                            Text(
-                                text = "CAM",
-                                style = SlateTheme.typography.techReadout,
-                                color = colors.stateLive,
-                            )
-                        }
-
-                        // Active checkmark
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Outlined.CheckCircle,
-                                contentDescription = "Active source",
-                                tint = colors.inkPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+            Spacer(Modifier.height(SlateSpace.s8))
+            MetaLine(text = meta, rating = card.rating)
+            val synopsis = cleanSynopsis(model.overview.ifBlank { card.synopsis })
+            if (synopsis.isNotBlank()) {
+                Spacer(Modifier.height(SlateSpace.s8))
+                Text(
+                    text = synopsis,
+                    style = SlateTheme.typography.bodySynopsis,
+                    color = colors.inkSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (model.cast.isNotEmpty()) {
+                Spacer(Modifier.height(SlateSpace.s8))
+                Text(
+                    text = model.cast.take(6).joinToString(" · "),
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(SlateSpace.s16))
+            SlateActionRow(modifier = Modifier.focusGroup()) {
+                SlateActionButton(
+                    onClick = onPlay,
+                    modifier = Modifier
+                        .focusRequester(playRequester)
+                        .drawBehind {
+                            if (fraction <= 0f) return@drawBehind
+                            val inset = SlateSpace.s14.toPx()
+                            val width = size.width - inset * 2
+                            val y = size.height + 3.dp.toPx()
+                            val height = 2.dp.toPx()
+                            drawRect(colors.inkPrimary.copy(alpha = 0.26f), Offset(inset, y), Size(width, height))
+                            drawRect(colors.inkPrimary, Offset(inset, y), Size(width * fraction, height))
+                        },
+                ) { ink -> ActionLabel(playLabel, ink, Icons.Rounded.PlayArrow) }
+                if (resuming && onStartOver != null) {
+                    SlateActionButton(onClick = onStartOver) { ink -> ActionLabel("Start over", ink, Icons.Outlined.Replay) }
+                }
+                SlateActionButton(onClick = onToggleSave) { ink ->
+                    ActionLabel(
+                        if (model.isSaved) "Saved" else "Save",
+                        ink,
+                        if (model.isSaved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                    )
+                }
+                if (model.sources.size > 1) {
+                    SlateActionButton(onClick = onShowSources, modifier = Modifier.focusRequester(sourcesRequester)) { ink ->
+                        ActionLabel("More sources", ink, Icons.Outlined.Layers)
                     }
                 }
             }
@@ -907,63 +435,66 @@ private fun SourcePickerSection(
     }
 }
 
+/** Season tabs over a row of episode stills; moving down lands on the episode to watch next. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun GenresAndCastSection(
-    genres: List<String>,
-    cast: List<String>,
+private fun EpisodeBrowser(
+    model: TitleDetailModel,
+    selectedSeason: Int,
+    onSelectSeason: (Int) -> Unit,
+    seasonRequester: FocusRequester,
+    episodeRequester: FocusRequester,
+    onPlay: (EpisodeModel) -> Unit,
 ) {
-    val colors = SlateTheme.colors
-    val genresText = remember(genres) { genres.joinToString(" · ") }
-    val castText = remember(cast) { cast.take(10).joinToString(" · ") }
+    val seasons = remember(model.seasons) { model.seasons.keys.sorted() }
+    val episodes = model.seasons[selectedSeason].orEmpty()
+    val next = remember(episodes, model.resumeEpisodeId) {
+        episodes.indexOfFirst { it.episodeId == model.resumeEpisodeId }.takeIf { it >= 0 }
+            ?: episodes.indexOfFirst { !it.completed }.coerceAtLeast(0)
+    }
+    val rowState = remember(selectedSeason) { LazyListState((next).coerceAtLeast(0)) }
+    val seasonState = remember { LazyListState((seasons.indexOf(selectedSeason) - 2).coerceAtLeast(0)) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = SlateSpace.s36),
-        verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-    ) {
-        if (genresText.isNotBlank()) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-            ) {
-                Text(
-                    text = "GENRES",
-                    style = SlateTheme.typography.techReadout,
-                    color = colors.inkMuted,
-                    modifier = Modifier
-                        .width(68.dp)
-                        .padding(top = SlateSpace.s2),
-                )
-                Text(
-                    text = genresText,
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LazyRow(
+            state = seasonState,
+            modifier = Modifier
+                .focusProperties { enter = { seasonRequester } }
+                .focusGroup(),
+            contentPadding = PaddingValues(start = DetailEdge - SlateSpace.s12, end = SlateSize.edgeEnd),
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
+        ) {
+            items(seasons, key = { it }) { season ->
+                SlateTab(
+                    label = if (season == 0) "Specials" else "Season $season",
+                    selected = season == selectedSeason,
+                    onClick = { onSelectSeason(season) },
+                    modifier = if (season == selectedSeason) Modifier.focusRequester(seasonRequester) else Modifier,
                 )
             }
         }
-
-        if (castText.isNotBlank()) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-            ) {
-                Text(
-                    text = "STARRING",
-                    style = SlateTheme.typography.techReadout,
-                    color = colors.inkMuted,
-                    modifier = Modifier
-                        .width(68.dp)
-                        .padding(top = SlateSpace.s2),
-                )
-                Text(
-                    text = castText,
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+        LazyRow(
+            state = rowState,
+            modifier = Modifier
+                .focusProperties { enter = { episodeRequester } }
+                .focusGroup(),
+            contentPadding = PaddingValues(
+                start = DetailEdge,
+                end = SlateSize.edgeEnd,
+                top = SlateSpace.s12,
+                bottom = SlateSpace.s8,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(SlateSize.posterGap),
+        ) {
+            items(episodes, key = { it.episodeId }) { episode ->
+                EpisodeCard(
+                    episode = episode,
+                    onClick = { onPlay(episode) },
+                    modifier = if (episodes.getOrNull(next) === episode) {
+                        Modifier.focusRequester(episodeRequester)
+                    } else {
+                        Modifier
+                    },
                 )
             }
         }
@@ -971,145 +502,97 @@ private fun GenresAndCastSection(
 }
 
 @Composable
-private fun EpisodeRowCard(
+private fun EpisodeCard(
     episode: EpisodeModel,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val context = LocalContext.current
-    val episodeCode = remember(episode.seasonNumber, episode.episodeNumber) {
-        String.format(Locale.US, "S%02d · E%02d", episode.seasonNumber, episode.episodeNumber)
-    }
-
-    SlateFocusableCard(
-        onClick = onClick,
-        containerColor = colors.card,
-        focusScale = 1.015f,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(99.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
+    Column(modifier = Modifier.width(SlateSize.liveCardWidth)) {
+        SlateFocusableCard(
+            onClick = onClick,
+            containerColor = colors.cardElevated,
+            modifier = modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f),
         ) {
-            // 16:9 episode still (176x99dp, Alignment.Center, ContentScale.Crop)
             Box(
                 modifier = Modifier
-                    .width(176.dp)
-                    .height(99.dp)
-                    .background(colors.cardElevated),
+                    .fillMaxSize()
+                    .progressLine(
+                        if (episode.completed) 0f else episode.progressFraction,
+                        colors.inkPrimary,
+                        colors.inkPrimary.copy(alpha = 0.26f),
+                        inset = 8.dp,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
+                Text(
+                    text = "Episode ${episode.episodeNumber}",
+                    style = SlateTheme.typography.cardTitle,
+                    color = colors.inkSecondary,
+                    textAlign = TextAlign.Center,
+                )
                 if (episode.stillUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(episode.stillUrl)
-                            .size(352, 198)
-                            .crossfade(false)
-                            .build(),
+                    SizedImage(
+                        url = episode.stillUrl,
+                        widthPx = 416,
+                        heightPx = 234,
                         contentDescription = episode.title,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.Center,
                         modifier = Modifier.fillMaxSize(),
-                    )
-
-                    // Crisp episode code badge over still (S01 · E01)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(SlateSpace.s8)
-                            .clip(SlateShapes.xs)
-                            .background(colors.surfaceOverlay)
-                            .border(1.dp, colors.hairlineCard, SlateShapes.xs)
-                            .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-                    ) {
-                        Text(
-                            text = episodeCode,
-                            style = SlateTheme.typography.techReadout,
-                            color = colors.inkPrimary,
-                        )
-                    }
-                } else {
-                    Text(
-                        text = episodeCode,
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.inkMuted,
-                    )
-                }
-
-                // Flush bottom watch-progress bar
-                if (episode.progressFraction > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(colors.hairlineCard),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(episode.progressFraction.coerceIn(0.02f, 1f))
-                                .fillMaxHeight()
-                                .background(colors.inkPrimary),
-                        )
-                    }
-                }
-            }
-
-            // Editorial episode metadata column
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(horizontal = SlateSpace.s18, vertical = SlateSpace.s12),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-                ) {
-                    Text(
-                        text = episode.title,
-                        style = SlateTheme.typography.cardTitle,
-                        color = colors.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    if (episode.completed) {
-                        Icon(
-                            imageVector = Icons.Outlined.CheckCircle,
-                            contentDescription = "Watched",
-                            tint = colors.rgbGreen,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-
-                    if (episode.durationLabel.isNotBlank()) {
-                        Text(
-                            text = episode.durationLabel,
-                            style = SlateTheme.typography.metaTabular,
-                            color = colors.inkMuted,
-                            maxLines = 1,
-                        )
-                    }
-                }
-
-                if (episode.overview.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(SlateSpace.s6))
-                    Text(
-                        text = stripTrailingEllipsis(episode.overview),
-                        style = SlateTheme.typography.bodySynopsis,
-                        color = colors.inkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
+        Text(
+            text = "${episode.episodeNumber}. ${episode.title}",
+            style = SlateTheme.typography.cardTitle,
+            color = colors.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = SlateSpace.s10),
+        )
+        Text(
+            text = listOf(episode.durationLabel, if (episode.completed) "Watched" else "")
+                .filter { it.isNotBlank() }
+                .joinToString(" · "),
+            style = SlateTheme.typography.metaTabular,
+            color = colors.inkMuted,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SourcesPanel(
+    sources: List<SourceOption>,
+    selectedIndex: Int,
+    onChoose: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val choices = remember(sources) {
+        sources.mapIndexed { index, source ->
+            SlateChoice(
+                key = index.toString(),
+                label = source.rawTitle.ifBlank { source.label.ifBlank { "Source ${index + 1}" } },
+                detail = listOf(
+                    source.qualityLabel,
+                    source.languageTag.uppercase(Locale.US),
+                    if (source.isCam) "Camera recording" else "",
+                    if (source.isPrimary) "Recommended" else "",
+                ).filter { it.isNotBlank() }.joinToString(" · "),
+            )
+        }
+    }
+    SlateBottomPanel(onDismiss = onDismiss) {
+        SlateChoiceList(
+            title = "Sources",
+            choices = choices,
+            selectedKey = selectedIndex.toString(),
+            onChoose = { onChoose(it.toInt()) },
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .heightIn(max = 260.dp),
+        )
     }
 }

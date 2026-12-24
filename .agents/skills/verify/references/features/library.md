@@ -1,8 +1,7 @@
 # Library
 
 ## What exists
-- Top sub-nav tabs: `Continue Watching`, `Saved`, `History`, and `Channels` (favorite Live TV channels), all scoped strictly to the active profile.
-- Multi-column vertical grids for `Saved` posters and favorite `Channels`, plus chronological `Continue Watching` and `History` views.
+- One page (no tabs) of shelves with counts: continue watching, saved, favorite channels and history, all scoped to the active profile. Empty library shows one left-aligned message.
 
 ## Entry points
 - Sidebar → `Library`.
@@ -15,8 +14,8 @@
   - Saving a title on Detail adds it to `Saved`; unsaving removes it cleanly without losing focus.
   - Favoriting a Live TV channel adds it to `Channels`, and clicking it launches live playback.
   - All library state survives a cold app restart.
-- **Navigation & empty states:** `DPAD_UP` from row 0 of any non-first tab lands on the active tab; `DPAD_LEFT` from column 0 opens the sidebar rail; empty tabs remain navigable back to sub-nav and rail.
+- **Navigation & empty states:** `DPAD_LEFT` from column 0 opens the sidebar rail; an empty Library still reaches the rail.
 
 ## What usually lies
-- Empty Library tabs can leave zero focusable elements if focus doesn't fall back cleanly to the sub-nav bar or rail.
-- Removing the currently focused item (unsaving or unfavoriting) can drop focus unless focus transfers to a neighboring card or tab.
+- An empty Library can leave zero focusable elements if focus doesn't fall back to the rail.
+- Removing the currently focused item (unsaving or unfavoriting) can drop focus unless focus transfers to a neighboring card.

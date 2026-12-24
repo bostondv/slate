@@ -1,50 +1,38 @@
 package com.slate.tv.ui.screens
 
-import androidx.compose.foundation.background
-import com.slate.tv.ui.theme.SlateSpace
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
-import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
+import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
-import com.slate.tv.ui.components.HeroStage
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
-import com.slate.tv.ui.components.SlateLoadingState
+import com.slate.tv.ui.components.SlatePlaceholderShelves
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.rememberCarouselScrollStates
+import com.slate.tv.ui.components.rememberTab
 import com.slate.tv.ui.components.stateFor
-import com.slate.tv.ui.components.toHeroStageModel
-import com.slate.tv.ui.theme.SlateTheme
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateSpace
 
-/**
- * Dedicated Providers hub displaying Netflix, Apple TV+, HBO & Max, Disney+, Prime Video,
- * Hulu, Peacock, and Paramount+ in SubNavBar, with separate pure New Series, New Movies,
- * and Top Rated rows per provider.
- */
+/** Streaming: a tab per service, then its newest series and movies. */
 @Composable
 fun ProvidersScreen(
     repository: SlateRepositoryContract,
@@ -55,141 +43,58 @@ fun ProvidersScreen(
     onPlayLive: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = SlateTheme.colors
     val providers = ProviderBits.MAJOR_PROVIDERS
-    var selectedProvider by remember { mutableStateOf(providers.first()) }
+    var selectedId by rememberTab("streaming", providers.first().id)
+    val selected = providers.firstOrNull { it.id == selectedId } ?: providers.first()
+    // Keyed by the service it was built for, so the old shelves stay until the new ones arrive
+    var shown by remember { mutableStateOf<Pair<String, List<ShelfRowModel>>?>(null) }
 
-    var isLoading by remember { mutableStateOf(true) }
-    var activeHero by remember { mutableStateOf<HeroStageModel?>(null) }
-    val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
-    var rows by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
+    LaunchedEffect(selected.id, syncProgress.lastSyncMs, refreshNonce) {
+        val rows = repository.buildProviderFeed(selected).second
+        // The newest series shelf and the newest movies shelf
+        shown = selected.id to listOfNotNull(
+            rows.firstOrNull { it.mediaType == MediaType.SERIES },
+            rows.firstOrNull { it.mediaType == MediaType.MOVIE },
+        )
+    }
 
-    val scope = rememberCoroutineScope()
-    val columnListState = remember(selectedProvider) { LazyListState() }
-    val carouselStates = rememberCarouselScrollStates(pageKey = selectedProvider)
-
+    val tabs = remember { providers.map { SubNavTabItem(it.id, it.label, it.accentHex) } }
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
-    val onVodFocus = remember(pendingHeroFlow, columnListState) {
-        { card: MediaCardModel ->
-            if (columnListState.firstVisibleItemIndex == 0) {
-                pendingHeroFlow.value = card.toHeroStageModel()
-            }
-        }
-    }
-    val onLiveFocus = remember(pendingHeroFlow, columnListState) {
-        { live: LiveCardModel ->
-            if (columnListState.firstVisibleItemIndex == 0) {
-                pendingHeroFlow.value = live.toHeroStageModel()
-            }
-        }
-    }
+    val carouselStates = rememberCarouselScrollStates(pageKey = shown?.first ?: "")
+    val listState = rememberLazyListState()
 
-    val tabs = remember {
-        providers.map { p ->
-            SubNavTabItem(
-                id = p,
-                label = p.label,
-                accentHex = p.accentHex,
-            )
-        }
-    }
-
-    LaunchedEffect(selectedProvider, syncProgress.lastSyncMs, refreshNonce) {
-        isLoading = true
-        val (hero, feedRows) = repository.buildProviderFeed(selectedProvider)
-        rows = feedRows
-        activeHero = hero
-        pendingHeroFlow.value = null
-        isLoading = false
-    }
-
-    LaunchedEffect(pendingHeroFlow, columnListState) {
-        pendingHeroFlow.collectLatest { target ->
-            if (target == null) return@collectLatest
-            delay(180)
-            if (columnListState.firstVisibleItemIndex == 0) {
-                activeHero = target
-            }
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.canvas),
-    ) {
+    Column(modifier = modifier.fillMaxSize()) {
         SubNavBar(
             sectionTitle = "Streaming",
-            sectionAccentHex = selectedProvider.accentHex,
+            sectionAccentHex = selected.accentHex,
             tabs = tabs,
-            selectedTab = selectedProvider,
-            onSelectTab = { selectedProvider = it },
-            statusCue = "Most recent first",
+            selectedTab = selected.id,
+            onSelectTab = { selectedId = it },
         )
 
+        val rows = shown?.second
         when {
-            isLoading -> {
-                SlateLoadingState(message = "Loading ${selectedProvider.label}…")
-            }
-
-            rows.isEmpty() -> {
-                SlateEmptyState(
-                    title = "No ${selectedProvider.label} Titles Matched",
-                    subtitle = "No titles from ${selectedProvider.label} were found in your active playlist.",
-                )
-            }
-
-            else -> {
-                LazyColumn(
-                    state = columnListState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = SlateSpace.s44),
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
-                ) {
-                    if (activeHero != null) {
-                        item(key = "provider_hero", contentType = "hero") {
-                            val hero = activeHero!!
-                            HeroStage(
-                                hero = hero,
-                                onPlayClick = { onPlayVod(hero.itemKey) },
-                                onSourcesClick = { onOpenDetail(hero.itemKey) },
-                            )
-                        }
-                    }
-
-                    itemsIndexed(rows, key = { _, it -> it.id }, contentType = { _, it -> it.cardStyle }) { rowIndex, row ->
-                        // Returning focus to the first shelf after Hero scrolling must reveal the full Hero stage
-                        val rowVodFocus = remember(rowIndex, onVodFocus, columnListState) {
-                            { card: MediaCardModel ->
-                                if (rowIndex == 0 &&
-                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
-                                ) {
-                                    scope.launch { columnListState.scrollToItem(0) }
-                                }
-                                onVodFocus(card)
-                            }
-                        }
-                        val rowLiveFocus = remember(rowIndex, onLiveFocus, columnListState) {
-                            { live: LiveCardModel ->
-                                if (rowIndex == 0 &&
-                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
-                                ) {
-                                    scope.launch { columnListState.scrollToItem(0) }
-                                }
-                                onLiveFocus(live)
-                            }
-                        }
-                        ShelfRowSection(
-                            row = row,
-                            onVodClick = onVodClick,
-                            onLiveClick = onLiveClick,
-                            onVodFocus = rowVodFocus,
-                            onLiveFocus = rowLiveFocus,
-                            showMediaTypeTag = true,
-                            rowListState = carouselStates.stateFor(row.id),
-                        )
-                    }
+            rows == null -> SlatePlaceholderShelves()
+            rows.isEmpty() -> SlateEmptyState(
+                title = "Nothing from ${selected.label}",
+                subtitle = "None of the titles in your playlist are on this service.",
+            )
+            else -> LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+                verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+            ) {
+                items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                    ShelfRowSection(
+                        row = row,
+                        title = if (row.mediaType == MediaType.SERIES) "Series" else "Movies",
+                        onVodClick = onVodClick,
+                        onLiveClick = onLiveClick,
+                        rowListState = carouselStates.stateFor(row.id),
+                        topMargin = SlateSpace.s4,
+                    )
                 }
             }
         }

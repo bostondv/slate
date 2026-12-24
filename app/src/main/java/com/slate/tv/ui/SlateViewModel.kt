@@ -27,24 +27,25 @@ import kotlinx.coroutines.withTimeoutOrNull
 sealed interface PinPromptState {
     val title: String
     val subtitle: String
+    val verifyProfileId: Long
 
     data class SwitchProfile(
         val target: ProfileModel,
-        val verifyProfileId: Long,
+        override val verifyProfileId: Long,
         val verifyViaSwitch: Boolean,
         override val title: String,
         override val subtitle: String,
     ) : PinPromptState
 
     data class OpenSettings(
-        val verifyProfileId: Long,
+        override val verifyProfileId: Long,
         override val title: String,
         override val subtitle: String,
     ) : PinPromptState
 
     data class EditKidsLive(
         val target: ProfileModel,
-        val verifyProfileId: Long,
+        override val verifyProfileId: Long,
         override val title: String,
         override val subtitle: String,
     ) : PinPromptState
@@ -136,8 +137,8 @@ class SlateViewModel(
                     it.copy(
                         pinPrompt = PinPromptState.OpenSettings(
                             verifyProfileId = pinHolder.id,
-                            title = "Parental PIN Required",
-                            subtitle = "Enter ${pinHolder.name}'s 4-digit PIN to open Settings",
+                            title = "Enter ${pinHolder.name}'s PIN",
+                            subtitle = "To open Settings",
                         ),
                         pinErrorMessage = null,
                     )
@@ -177,8 +178,8 @@ class SlateViewModel(
                         target = target,
                         verifyProfileId = target.id,
                         verifyViaSwitch = true,
-                        title = "Enter PIN for ${target.name}",
-                        subtitle = "4-digit profile PIN required",
+                        title = "Enter ${target.name}'s PIN",
+                        subtitle = "This profile is locked",
                     ),
                     pinErrorMessage = null,
                 )
@@ -199,8 +200,8 @@ class SlateViewModel(
                             target = target,
                             verifyProfileId = guardian.id,
                             verifyViaSwitch = false,
-                            title = "Parental PIN Required",
-                            subtitle = "Enter ${guardian.name}'s 4-digit PIN to switch to ${target.name}",
+                            title = "Enter ${guardian.name}'s PIN",
+                            subtitle = "To switch to ${target.name}",
                         ),
                         pinErrorMessage = null,
                     )
@@ -228,8 +229,8 @@ class SlateViewModel(
                     pinPrompt = PinPromptState.EditKidsLive(
                         target = target,
                         verifyProfileId = gate.guardian.id,
-                        title = "Parental PIN Required",
-                        subtitle = "Enter ${gate.guardian.name}'s 4-digit PIN to choose ${target.name}'s channels",
+                        title = "Enter ${gate.guardian.name}'s PIN",
+                        subtitle = "To choose channels for ${target.name}",
                     ),
                     pinErrorMessage = null,
                 )
@@ -261,7 +262,7 @@ class SlateViewModel(
                     } else {
                         _uiState.update {
                             it.copy(
-                                pinErrorMessage = "Incorrect PIN. Try again.",
+                                pinErrorMessage = "That PIN isn't right. Try again.",
                                 pinErrorNonce = it.pinErrorNonce + 1,
                             )
                         }
@@ -276,7 +277,7 @@ class SlateViewModel(
                     } else {
                         _uiState.update {
                             it.copy(
-                                pinErrorMessage = "Incorrect PIN. Try again.",
+                                pinErrorMessage = "That PIN isn't right. Try again.",
                                 pinErrorNonce = it.pinErrorNonce + 1,
                             )
                         }
@@ -298,7 +299,7 @@ class SlateViewModel(
                     } else {
                         _uiState.update {
                             it.copy(
-                                pinErrorMessage = "Incorrect PIN. Try again.",
+                                pinErrorMessage = "That PIN isn't right. Try again.",
                                 pinErrorNonce = it.pinErrorNonce + 1,
                             )
                         }

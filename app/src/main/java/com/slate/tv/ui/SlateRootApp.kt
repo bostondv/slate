@@ -2,7 +2,6 @@ package com.slate.tv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,11 +18,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.unit.dp
+import com.slate.tv.ui.screens.LimitPromptPanel
+import com.slate.tv.ui.screens.LinkingScreen
+import com.slate.tv.ui.screens.tvName
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalContext
+import com.slate.tv.data.update.UpdateChecker
+import com.slate.tv.data.cloud.AccountRepository
+import com.slate.tv.data.cloud.AccountState
+import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
@@ -66,6 +72,8 @@ fun SlateRootApp(
     playerManager: SlatePlayerManager,
     setupUrl: String,
     modifier: Modifier = Modifier,
+    account: AccountRepository? = null,
+    updateChecker: UpdateChecker? = null,
 ) {
     val colors = SlateTheme.colors
     val uiState by viewModel.uiState.collectAsState()
@@ -96,6 +104,8 @@ fun SlateRootApp(
     val detailFocus = remember { FocusMemory() }
     var contentFocused by remember { mutableStateOf(false) }
     var railFocused by remember { mutableStateOf(false) }
+    // Focus also falls into the rail by itself while a screen has nothing to focus yet
+    var railUsed by remember { mutableStateOf(false) }
     var qrSetupFromBackup by remember { mutableStateOf(false) }
     var restoreRelatedKey by remember { mutableStateOf<String?>(null) }
     // True while an overlay (Detail, QR setup, Profiles) covered the shell, so we know to put focus back
@@ -104,8 +114,12 @@ fun SlateRootApp(
     LaunchedEffect(uiState.showQrSetup) {
         if (!uiState.showQrSetup) {
             qrSetupFromBackup = false
+            // Joining from first-run setup ends when the account's playlist arrives
+            if (account?.linking?.value == LinkingState.Linked) account.cancelLinking()
         }
     }
+    val linking = account?.linking?.collectAsState()?.value ?: LinkingState.Idle
+    val limitPromptOpen = account?.limitPrompt?.collectAsState()?.value != null
 
     // Hand focus back to whichever layer is on top. Retries because screens load asynchronously
     // and have nothing focusable until their first rows arrive.
@@ -118,6 +132,7 @@ fun SlateRootApp(
         uiState.showProfiles,
         uiState.kidsLiveEditor == null,
         uiState.pinPrompt == null,
+        limitPromptOpen,
     ) {
         if (
             uiState.isBootstrapping ||
@@ -125,9 +140,10 @@ fun SlateRootApp(
             uiState.showQrSetup ||
             uiState.showProfiles ||
             uiState.kidsLiveEditor != null ||
-            uiState.pinPrompt != null
+            uiState.pinPrompt != null ||
+            limitPromptOpen
         ) {
-            if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null) {
+            if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null || limitPromptOpen) {
                 shellOverlayWasOpen = true
             }
             return@LaunchedEffect
@@ -151,8 +167,9 @@ fun SlateRootApp(
             delay(100)
         }
         var attempt = 0
+        railUsed = false
         while (!contentFocused) {
-            if (attempt++ < FOCUS_RETRY_COUNT || !railFocused) {
+            if (attempt++ < FOCUS_RETRY_COUNT || !railFocused || !railUsed) {
                 if (!shellFocus.restore()) runCatching { contentFocusRequester.requestFocus() }
             }
             delay(FOCUS_RETRY_MS)
@@ -215,7 +232,7 @@ fun SlateRootApp(
             .background(colors.canvas),
     ) {
         if (uiState.isBootstrapping) {
-            SlateLoadingState(message = "Starting SLATE…")
+            SlateLoadingState(message = "Starting…")
         } else {
             // Main content anchored cleanly after the 72dp collapsed rail
             CompositionLocalProvider(
@@ -339,6 +356,8 @@ fun SlateRootApp(
                             },
                             onOpenProfiles = viewModel::openProfiles,
                             onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                            account = account,
+                            updateChecker = updateChecker,
                         )
                     }
                 }
@@ -360,7 +379,12 @@ fun SlateRootApp(
                 activeProfile = activeProfile,
                 isProfilesActive = uiState.showProfiles,
                 onOpenProfiles = viewModel::openProfiles,
-                modifier = Modifier.onFocusChanged { railFocused = it.hasFocus },
+                modifier = Modifier
+                    .onFocusChanged { railFocused = it.hasFocus }
+                    .onPreviewKeyEvent {
+                        railUsed = true
+                        false
+                    },
             )
 
             // Full-bleed Title Detail view (sits cleanly over main shell when open)
@@ -372,6 +396,7 @@ fun SlateRootApp(
                         refreshNonce = uiState.refreshNonce,
                         onBack = popDetail,
                         restoreRelatedKey = restoreRelatedKey,
+                        onStartOver = viewModel::playVodFromBeginning,
                         onPlayItem = { key, sourceIndex, episode ->
                             viewModel.playVod(key, sourceIndex, episode)
                         },
@@ -428,7 +453,14 @@ fun SlateRootApp(
             }
 
             // Local Wi-Fi QR Setup screen
-            if (uiState.showQrSetup) {
+            if (uiState.showQrSetup && account != null && linking != LinkingState.Idle) {
+                Box(Modifier.fillMaxSize().background(colors.canvas).padding(start = SlateSize.railCollapsed)) {
+                    LinkingScreen(account, tvName(LocalContext.current))
+                }
+            } else if (uiState.showQrSetup) {
+                val plan = account?.plan?.collectAsState()?.value
+                val signedOut = account?.account?.collectAsState()?.value is AccountState.SignedOut
+                val context = LocalContext.current
                 QrSetupOverlay(
                     setupUrl = setupUrl,
                     syncProgress = syncProgress,
@@ -439,6 +471,11 @@ fun SlateRootApp(
                     },
                     onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
                     isBackupMode = qrSetupFromBackup,
+                    onLinkAccount = if (signedOut && plan?.premiumAvailable == true && !qrSetupFromBackup && activePlaylist == null) {
+                        { account?.startLinking(tvName(context)) }
+                    } else {
+                        null
+                    },
                     modifier = if (activePlayback == null && uiState.pinPrompt == null) {
                         Modifier.trapFocus()
                     } else {
@@ -456,10 +493,16 @@ fun SlateRootApp(
                     errorMessage = uiState.pinErrorMessage,
                     errorNonce = uiState.pinErrorNonce,
                     onSubmitPin = viewModel::submitPinPrompt,
+                    lockRemainingMs = { repository.pinLockRemainingMs(pinPrompt.verifyProfileId) },
                     onDismiss = viewModel::dismissPinPrompt,
                     modifier = if (activePlayback == null) Modifier.trapFocus() else Modifier,
                 )
             }
+        }
+
+        // Never over playback
+        if (account != null && activePlayback == null && uiState.pinPrompt == null) {
+            LimitPromptPanel(account)
         }
 
         // Player sits above the shell, which stays composed so scroll and focus survive playback
@@ -497,19 +540,15 @@ fun SlateRootApp(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = SlateSpace.s28)
             }
-            Box(
+            // Opaque enough to read over anything. Never white: white means focus.
+            Text(
+                text = banner,
+                style = SlateTheme.typography.bodySynopsis,
+                color = colors.inkPrimary,
                 modifier = bannerModifier
-                    .clip(SlateShapes.md)
-                    .background(colors.cardElevated)
-                    .border(1.dp, colors.hairlineCard, SlateShapes.md)
-                    .padding(horizontal = SlateSpace.s18, vertical = SlateSpace.s10),
-            ) {
-                Text(
-                    text = banner,
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkPrimary,
-                )
-            }
+                    .background(colors.rail, SlateShapes.md)
+                    .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+            )
         }
     }
 }

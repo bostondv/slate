@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
                     repository = app.repository,
                     playerManager = app.playerManager,
                     setupUrl = setupUrl ?: app.qrSetupServer.baseUrl,
+                    account = app.accountRepository,
+                    updateChecker = app.updateChecker,
                 )
             }
         }
