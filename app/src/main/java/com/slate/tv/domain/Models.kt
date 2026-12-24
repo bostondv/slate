@@ -83,6 +83,9 @@ data class LiveCardModel(
     val matchedVodItemKey: String? = null,
     val hasGuide: Boolean = false, // a real (non-placeholder) programme is on now
     val isDead: Boolean = false,
+    val epgChannelId: String = "",
+    /** Days of provider archive; 0 when the channel has no catch-up. */
+    val catchUpDays: Int = 0,
 )
 
 enum class ShelfCardStyle {

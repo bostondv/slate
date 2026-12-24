@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -63,6 +67,8 @@ import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.SlateRepositoryContract
+import com.slate.tv.player.ChannelLogo
+import com.slate.tv.ui.components.LocalRefocusTick
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateLoadingState
@@ -83,6 +89,9 @@ private const val PREFETCH_ROWS = 20
 private val CHANNEL_COLUMN_WIDTH = 200.dp
 private val DP_PER_HOUR = 360.dp
 private val ROW_HEIGHT = 64.dp
+private val OVERLAY_COLUMN_WIDTH = 134.dp
+private val OVERLAY_ROW_HEIGHT = 46.dp
+private const val OVERLAY_PAST_HOURS = 6L
 
 @OptIn(ExperimentalFoundationApi::class)
 private val NoOpBringIntoViewSpec = object : BringIntoViewSpec {
@@ -101,6 +110,15 @@ class GuideSelection(
 )
 
 /**
+ * The guide drawn over live playback: compact rows, opens on [channelKey] at the current time,
+ * reaches back to past shows and keeps D-pad focus inside the grid.
+ */
+class GuideOverlay(
+    val channelKey: String?,
+    val onFocused: (channel: GuideChannelModel, programme: GuideProgrammeModel) -> Unit,
+)
+
+/**
  * 2D programme guide: channels down, time across. Every row shares one horizontal scroll
  * state, so D-pad focus moving through a row scrolls the whole grid, while vertical moves
  * keep the horizontal time window locked across channels.
@@ -116,6 +134,7 @@ fun GuideGrid(
     guideEnterRequester: FocusRequester? = null,
     onManageKidsChannels: (() -> Unit)? = null,
     selection: GuideSelection? = null,
+    overlay: GuideOverlay? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -128,7 +147,8 @@ fun GuideGrid(
     var lastFocusedIndex by remember { mutableStateOf<Int?>(null) }
 
     val nowMs = remember(refreshNonce) { System.currentTimeMillis() }
-    val windowStartMs = remember(nowMs) { nowMs - nowMs % SLOT_MS }
+    val nowSlotMs = remember(nowMs) { nowMs - nowMs % SLOT_MS }
+    val windowStartMs = if (overlay != null) nowSlotMs - OVERLAY_PAST_HOURS * HOUR_MS else nowSlotMs
     val windowEndMs = nowMs + FUTURE_HOURS * HOUR_MS
     val totalWidth = widthFor(windowEndMs - windowStartMs)
 
@@ -182,6 +202,27 @@ fun GuideGrid(
             }
     }
 
+    if (overlay != null) {
+        val refocusTick = LocalRefocusTick.current
+        LaunchedEffect(list, refocusTick) {
+            if (list.isNullOrEmpty()) return@LaunchedEffect
+            val opening = lastFocusedIndex == null
+            val target = lastFocusedIndex
+                ?: list.indexOfFirst { it.channelKey == overlay.channelKey }.coerceAtLeast(0)
+            if (opening) listState.scrollToItem((target - 2).coerceAtLeast(0))
+            snapshotFlow { programmes[list[target].epgChannelId] != null }.first { it }
+            withFrameNanos { }
+            if (opening) {
+                lastFocusedIndex = target
+                hScroll.scrollTo(with(density) { widthFor(nowSlotMs - windowStartMs).roundToPx() })
+            }
+            repeat(3) {
+                withFrameNanos { }
+                runCatching { rowRequesters[target]?.requestFocus() }
+            }
+        }
+    }
+
     when {
         list == null -> SlateLoadingState(message = "Loading guide…")
         list.isEmpty() -> SlateEmptyState(
@@ -195,17 +236,17 @@ fun GuideGrid(
             onAction = onManageKidsChannels.takeIf { isKidsProfile },
         )
         else -> Column(modifier = modifier.fillMaxSize().background(colors.canvas)) {
-            GuideFocusHeader(focused = focused, nowMs = nowMs)
-            TimeRuler(windowStartMs, windowEndMs, totalWidth, hScroll)
+            if (overlay == null) GuideFocusHeader(focused = focused, nowMs = nowMs)
+            TimeRuler(windowStartMs, windowEndMs, totalWidth, hScroll, nowMs.takeIf { overlay != null })
+            Box(modifier = Modifier.weight(1f)) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
                     .clipToBounds()
                     .focusProperties { enter = { nowCellRequester } }
                     .focusGroup(),
-                contentPadding = PaddingValues(bottom = SlateSpace.s16),
+                contentPadding = PaddingValues(bottom = if (overlay == null) SlateSpace.s16 else SlateSpace.s10),
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s4),
             ) {
                 itemsIndexed(list, key = { _, it -> it.channelKey }) { index, channel ->
@@ -231,7 +272,8 @@ fun GuideGrid(
                         onMoveVertical = { delta ->
                             val targetIdx = (index + delta).coerceIn(0, list.lastIndex)
                             if (targetIdx == index) {
-                                false
+                                // Nothing outside the overlay may take focus
+                                overlay != null
                             } else {
                                 val targetReq = rowRequesters[targetIdx]
                                 if (targetReq != null && runCatching { targetReq.requestFocus() }.isSuccess) {
@@ -243,6 +285,7 @@ fun GuideGrid(
                         },
                         onFocus = { prog, isHorizontalMove, startPx, endPx ->
                             focused = channel to prog
+                            overlay?.onFocused?.invoke(channel, prog)
                             lastFocusedIndex = index
                             if (isHorizontalMove) {
                                 cursorTimeMs = maxOf(prog.startMs, windowStartMs)
@@ -259,6 +302,7 @@ fun GuideGrid(
                                 }
                             }
                         },
+                        compact = overlay != null,
                         selectionStatus = selection?.statusOf?.invoke(channel.channelKey),
                         isAllowed = selection?.isAllowed?.invoke(channel.channelKey) == true,
                         onSelect = { prog ->
@@ -280,13 +324,22 @@ fun GuideGrid(
                     )
                 }
             }
+            if (overlay != null) {
+                // The current time, drawn across the rows
+                val columnEnd = SlateSpace.s48 + OVERLAY_COLUMN_WIDTH + SlateSpace.s8
+                val x = columnEnd + widthFor(nowMs - windowStartMs) - with(density) { hScroll.value.toDp() }
+                if (x >= columnEnd) {
+                    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(colors.stateLive))
+                }
+            }
+            }
         }
     }
 }
 
 private fun widthFor(durationMs: Long): Dp = DP_PER_HOUR * (durationMs.toFloat() / HOUR_MS)
 
-private fun canReplay(channel: GuideChannelModel, prog: GuideProgrammeModel, nowMs: Long): Boolean =
+internal fun canReplay(channel: GuideChannelModel, prog: GuideProgrammeModel, nowMs: Long): Boolean =
     channel.catchUpDays > 0 && prog.startMs >= nowMs - channel.catchUpDays * 24L * HOUR_MS
 
 @Composable
@@ -317,17 +370,36 @@ private fun GuideFocusHeader(focused: Pair<GuideChannelModel, GuideProgrammeMode
 }
 
 @Composable
-private fun TimeRuler(windowStartMs: Long, windowEndMs: Long, totalWidth: Dp, hScroll: ScrollState) {
+private fun TimeRuler(
+    windowStartMs: Long,
+    windowEndMs: Long,
+    totalWidth: Dp,
+    hScroll: ScrollState,
+    overlayNowMs: Long?,
+) {
     val colors = SlateTheme.colors
     val type = SlateTheme.typography
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(24.dp)
-            .padding(start = SlateSpace.s36, bottom = SlateSpace.s6),
+            .height(if (overlayNowMs == null) 24.dp else 36.dp)
+            .padding(
+                start = if (overlayNowMs == null) SlateSpace.s36 else SlateSpace.s48,
+                bottom = SlateSpace.s6,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(Modifier.width(CHANNEL_COLUMN_WIDTH + SlateSpace.s8))
+        if (overlayNowMs == null) {
+            Spacer(Modifier.width(CHANNEL_COLUMN_WIDTH + SlateSpace.s8))
+        } else {
+            Text(
+                text = clock(overlayNowMs),
+                style = type.metaTabular,
+                color = colors.inkPrimary,
+                maxLines = 1,
+                modifier = Modifier.width(OVERLAY_COLUMN_WIDTH + SlateSpace.s8),
+            )
+        }
         Row(modifier = Modifier.horizontalScroll(hScroll, enabled = false).width(totalWidth)) {
             var t = windowStartMs
             while (t < windowEndMs) {
@@ -372,6 +444,7 @@ private fun GuideRow(
     onPlayChannelFallback: () -> Unit,
     selectionStatus: String? = null,
     isAllowed: Boolean = false,
+    compact: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     val type = SlateTheme.typography
@@ -412,10 +485,13 @@ private fun GuideRow(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(start = SlateSpace.s36),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(if (compact) OVERLAY_ROW_HEIGHT else ROW_HEIGHT)
+            .padding(start = if (compact) SlateSpace.s48 else SlateSpace.s36),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = Modifier.width(CHANNEL_COLUMN_WIDTH)) {
+        Box(modifier = Modifier.width(if (compact) OVERLAY_COLUMN_WIDTH else CHANNEL_COLUMN_WIDTH)) {
             // Focus bridge anchored at the left edge of the channel column (to the left of SubNavBar tabs)
             // so DPAD_LEFT from the leftmost EPG cell exits cleanly to the sidebar rail.
             Box(
@@ -431,7 +507,21 @@ private fun GuideRow(
                     }
                     .focusable(),
             )
-            Column(
+            if (compact) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                ) {
+                    ChannelLogo(url = channel.logoUrl, size = 36.dp)
+                    Text(
+                        text = channel.channelNum.takeIf { it > 0 }?.toString() ?: channel.name,
+                        style = type.metaTabular,
+                        color = colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            } else Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.card, SlateShapes.md)
@@ -477,10 +567,13 @@ private fun GuideRow(
                                     if (event.type == KeyEventType.KeyDown) {
                                         when (event.key) {
                                             Key.DirectionLeft -> {
-                                                exitingLeftToRail = true
-                                                runCatching { channelBridgeRequester.requestFocus() }
+                                                if (!compact) {
+                                                    exitingLeftToRail = true
+                                                    runCatching { channelBridgeRequester.requestFocus() }
+                                                }
                                                 true
                                             }
+                                            Key.DirectionRight -> compact
                                             Key.DirectionDown -> onMoveVertical(1)
                                             Key.DirectionUp -> onMoveVertical(-1)
                                             else -> false
@@ -495,8 +588,8 @@ private fun GuideRow(
                             SlateFocusableCard(
                                 onClick = onPlayChannelFallback,
                                 modifier = fallbackModifier
-                                    .width(widthFor(SLOT_MS * 2))
-                                    .height(ROW_HEIGHT)
+                                    .width(widthFor(if (compact) windowEndMs - windowStartMs else SLOT_MS * 2))
+                                    .height(if (compact) OVERLAY_ROW_HEIGHT else ROW_HEIGHT)
                                     .padding(end = SlateSpace.s2)
                                     .alpha(0.65f),
                                 containerColor = colors.card,
@@ -538,7 +631,9 @@ private fun GuideRow(
                                         if (event.type == KeyEventType.KeyDown) {
                                             when (event.key) {
                                                 Key.DirectionLeft -> {
-                                                    if (idx == 0) {
+                                                    if (idx == 0 && compact) {
+                                                        true
+                                                    } else if (idx == 0) {
                                                         exitingLeftToRail = true
                                                         runCatching { channelBridgeRequester.requestFocus() }
                                                         true
@@ -587,6 +682,7 @@ private fun GuideRow(
                                     isNow = isNow,
                                     isPast = prog.endMs <= nowMs,
                                     replayable = prog.endMs <= nowMs && canReplay(channel, prog, nowMs),
+                                    compact = compact,
                                     onFocus = {
                                         val isHoriz = pendingHorizontalMove
                                         pendingHorizontalMove = false
@@ -613,6 +709,7 @@ private fun ProgrammeCell(
     isNow: Boolean,
     isPast: Boolean,
     replayable: Boolean,
+    compact: Boolean,
     onFocus: () -> Unit,
     onClick: () -> Unit,
 ) {
@@ -622,13 +719,21 @@ private fun ProgrammeCell(
         onClick = onClick,
         modifier = modifier
             .width(width)
-            .height(ROW_HEIGHT)
-            .padding(end = SlateSpace.s2)
+            .height(if (compact) OVERLAY_ROW_HEIGHT else ROW_HEIGHT)
+            .padding(end = if (compact) SlateSpace.s4 else SlateSpace.s2)
             .alpha(if (isPast && !replayable) 0.45f else 1f),
-        containerColor = if (isNow) colors.cardElevated else colors.card,
+        shape = if (compact) SlateShapes.sm else SlateShapes.md,
+        containerColor = when {
+            isNow -> colors.cardElevated
+            compact -> colors.rail
+            else -> colors.card
+        },
+        unfocusedBorderColor = if (compact) Color.Transparent else colors.hairlineCard,
         focusScale = 1f,
         onFocusChanged = { if (it) onFocus() },
-    ) {
+    ) { isFocused ->
+        val inverted = compact && isFocused
+        if (inverted) Box(Modifier.matchParentSize().background(colors.ctaPrimaryBg))
         // Sticky-pin title & metadata to the visible left edge when the cell starts before hScroll.value
         Column(
             modifier = Modifier
@@ -648,8 +753,15 @@ private fun ProgrammeCell(
                 }
                 .padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s6),
         ) {
-            Text(text = prog.title, style = type.cardTitle, color = colors.inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
+                text = prog.title,
+                style = type.cardTitle,
+                color = if (inverted) colors.ctaPrimaryInk else colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (compact) Modifier.padding(vertical = SlateSpace.s6) else Modifier,
+            )
+            if (!compact) Text(
                 text = (if (replayable) "↺ " else "") + timeRange(prog),
                 style = type.techReadout,
                 color = if (isNow) colors.stateLive else colors.inkMuted,

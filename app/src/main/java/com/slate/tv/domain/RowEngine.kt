@@ -965,6 +965,8 @@ object RowEngine {
             matchedVodItemKey = matchedVodKey,
             hasGuide = nowProg != null,
             isDead = channel.isDead,
+            epgChannelId = channel.epgChannelId,
+            catchUpDays = if (channel.tvArchive) channel.tvArchiveDays.coerceAtLeast(1) else 0,
         )
     }
 

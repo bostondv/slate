@@ -23,6 +23,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -44,6 +46,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.slate.tv.domain.EpisodeModel
+import com.slate.tv.domain.GuideProgrammeModel
+import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.SlateRepositoryContract
@@ -54,9 +58,13 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.videolan.libvlc.util.VLCVideoLayout
 
 internal const val OSD_AUTO_HIDE_MS = 4_500L
+private const val LIVE_CLOCK_MS = 15_000L
+private const val LIVE_PAST_MS = 6 * 3_600_000L
+private const val LIVE_AHEAD_MS = 12 * 3_600_000L
 private const val SEEK_LABEL_MS = 1_400L
 internal const val POST_END_NEXT_COUNTDOWN_SEC = 5
 internal const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
@@ -79,7 +87,10 @@ fun PlayerScreen(
     onZapChannel: ((delta: Int) -> Unit)? = null,
     onLiveWatchObserved: ((channelKey: String, observedQuality: String) -> Unit)? = null,
     onLiveChannelDead: ((channelKey: String) -> Unit)? = null,
-    onWatchFromBeginningVod: ((vodItemKey: String) -> Unit)? = null,
+    onPlayLive: (channelKey: String) -> Unit = {},
+    onPlayRequest: (PlaybackRequest) -> Unit = {},
+    onFavoriteChanged: () -> Unit = {},
+    isKidsProfile: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val uiState by playerManager.uiState.collectAsState()
@@ -92,7 +103,6 @@ fun PlayerScreen(
     val latestOnExit by rememberUpdatedState(onExit)
     val latestOnPlayNextEpisode by rememberUpdatedState(onPlayNextEpisode)
     val latestOnLiveChannelDead by rememberUpdatedState(onLiveChannelDead)
-    val latestOnWatchFromBeginningVod by rememberUpdatedState(onWatchFromBeginningVod)
 
     var remote by remember { mutableStateOf(RemoteState()) }
     var interactionTick by remember { mutableLongStateOf(0L) }
@@ -101,6 +111,38 @@ fun PlayerScreen(
     var sleep by remember { mutableStateOf(SleepTimer()) }
     var seasons by remember(request.itemKey) { mutableStateOf<Map<Int, List<EpisodeModel>>>(emptyMap()) }
     val consumedKeys = remember { mutableSetOf<Int>() }
+    val scope = rememberCoroutineScope()
+
+    // Live: the channel being watched, the one before it, and what is on around now
+    val channel = request.liveChannel?.takeIf { request.mediaType == MediaType.LIVE_TV }
+    var tunedChannel by remember { mutableStateOf<LiveCardModel?>(null) }
+    var lastChannel by remember { mutableStateOf<LiveCardModel?>(null) }
+    var favorite by remember(channel?.channelKey) { mutableStateOf(channel?.isFavorite == true) }
+    var schedule by remember(channel?.channelKey) { mutableStateOf<List<GuideProgrammeModel>>(emptyList()) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var channelGroups by remember { mutableStateOf<List<ChannelGroup>>(emptyList()) }
+    val groupChannels = remember { mutableStateMapOf<Int, List<LiveCardModel>>() }
+    var sleepEndsAtMs by remember { mutableLongStateOf(0L) }
+    val programmes = liveProgrammes(schedule, nowMs)
+
+    LaunchedEffect(channel?.channelKey) {
+        val tuned = channel ?: return@LaunchedEffect
+        if (tunedChannel != null && tunedChannel?.channelKey != tuned.channelKey) lastChannel = tunedChannel
+        tunedChannel = tuned
+    }
+    LaunchedEffect(channel?.channelKey) {
+        if (channel == null) return@LaunchedEffect
+        while (isActive) {
+            nowMs = System.currentTimeMillis()
+            val epgId = channel.epgChannelId
+            // Reload when the loaded guide runs out of upcoming shows
+            if (epgId.isNotBlank() && schedule.none { it.startMs > nowMs }) {
+                schedule = repository.getGuideProgrammes(listOf(epgId), nowMs - LIVE_PAST_MS, nowMs + LIVE_AHEAD_MS)[epgId]
+                    .orEmpty()
+            }
+            delay(LIVE_CLOCK_MS)
+        }
+    }
 
     val canvasFocusRequester = remember { FocusRequester() }
     val retryFocusRequester = remember { FocusRequester() }
@@ -241,8 +283,11 @@ fun PlayerScreen(
     // Sleep timer: "when this ends" closes the player instead of starting the next episode
     val sleepAtEnd = sleep.option == SleepOption.END
     LaunchedEffect(sleep) {
-        val minutes = sleep.option.minutes ?: return@LaunchedEffect
-        delay(minutes * 60_000L)
+        val wait = sleep.option.minutes?.let { it * 60_000L }
+            // A live stream never ends by itself, so "when this ends" is the show's end time
+            ?: (sleepEndsAtMs - System.currentTimeMillis()).takeIf { sleepAtEnd && sleepEndsAtMs > 0L }
+            ?: return@LaunchedEffect
+        delay(wait)
         performCleanExit()
     }
     LaunchedEffect(sleepAtEnd, uiState.hasEnded) {
@@ -313,8 +358,12 @@ fun PlayerScreen(
     }
     val previous = previousEpisode(seasons, request.episodeId)
     val next = request.nextEpisode
+    val canStartOver = channel?.canReplay(programmes.current, nowMs) == true
     val controls = playerControls(
         kind = kind,
+        hasLastChannel = lastChannel != null,
+        canStartOver = canStartOver,
+        canFavorite = channel != null && !isKidsProfile,
         hasPrevious = previous != null,
         hasNext = next != null,
         hasEpisodes = seasons.isNotEmpty(),
@@ -325,8 +374,13 @@ fun PlayerScreen(
     fun episodesOn(tab: Int): List<EpisodeModel> =
         seasonNumbers.getOrNull(tab)?.let { seasons[it] }.orEmpty().sortedBy { it.episodeNumber }
 
-    // Live TV has no known programme end yet, so it can't sleep "when this ends"
-    val panel = panelColumns(kind, request.sources, uiState, sleep.option, canSleepToEnd = kind != PlayerKind.LIVE)
+    val panel = panelColumns(
+        kind,
+        request.sources,
+        uiState,
+        sleep.option,
+        canSleepToEnd = kind != PlayerKind.LIVE || programmes.current != null,
+    )
 
     fun choose(choice: PanelChoice) {
         when (choice) {
@@ -343,7 +397,10 @@ fun PlayerScreen(
             PanelChoice.SwitchEngine -> playerManager.togglePlaybackEngine()
             is PanelChoice.Speed -> playerManager.setSpeed(choice.speed)
             is PanelChoice.Picture -> playerManager.setPictureSize(choice.size)
-            is PanelChoice.Sleep -> sleep = SleepTimer(choice.option, System.currentTimeMillis())
+            is PanelChoice.Sleep -> {
+                sleepEndsAtMs = if (kind == PlayerKind.LIVE) programmes.current?.endMs ?: 0L else 0L
+                sleep = SleepTimer(choice.option, System.currentTimeMillis())
+            }
             is PanelChoice.Timing -> playerManager.setSubtitleDelay(
                 choice.stepMs?.let { uiState.subtitleDelayMs + it } ?: 0L,
             )
@@ -356,12 +413,31 @@ fun PlayerScreen(
         paused = uiState.isPaused,
         seekable = isSeekableStream,
         columns = panel.map { it.info() },
-        rail = RailInfo(tabs = seasonNumbers.size, items = episodesOn(remote.tab).size),
+        segments = programmes.segments,
+        rail = if (kind == PlayerKind.LIVE) {
+            RailInfo(tabs = channelGroups.size, items = groupChannels[remote.tab]?.size ?: 0)
+        } else {
+            RailInfo(tabs = seasonNumbers.size, items = episodesOn(remote.tab).size)
+        },
         upNextShown = activeNextEpisode != null,
     )
 
     fun playEpisode(episode: EpisodeModel) {
         if (episode.episodeId != request.episodeId) triggerPlayNextEpisode(episode)
+    }
+
+    fun tune(channelKey: String) {
+        if (channelKey == channel?.channelKey) {
+            remote = remote.copy(level = PlayerLevel.LINE, segment = LiveSegment.NOW, zapBanner = false)
+        } else {
+            onPlayLive(channelKey)
+        }
+    }
+
+    fun replay(programme: GuideProgrammeModel?) {
+        val tuned = channel ?: return
+        if (programme == null || !tuned.canReplay(programme, nowMs)) return
+        scope.launch { repository.buildCatchUpPlaybackRequest(tuned.channelKey, programme)?.let(onPlayRequest) }
     }
 
     fun perform(action: PlayerAction) {
@@ -375,13 +451,25 @@ fun PlayerScreen(
                 PlayerControl.PLAY_PAUSE -> playerManager.togglePlayPause()
                 PlayerControl.PREVIOUS_EPISODE -> previous?.let { playEpisode(it) }
                 PlayerControl.NEXT_EPISODE -> next?.let { playEpisode(it) }
+                PlayerControl.LAST_CHANNEL -> lastChannel?.let { tune(it.channelKey) }
+                PlayerControl.LIVE_START_OVER -> replay(programmes.current)
+                PlayerControl.FAVORITE -> channel?.let {
+                    scope.launch {
+                        favorite = repository.toggleFavoriteChannel(it.channelKey)
+                        onFavoriteChanged()
+                    }
+                }
                 else -> Unit
             }
-            is PlayerAction.PlayRailItem -> episodesOn(action.tab).getOrNull(action.item)?.let { playEpisode(it) }
+            is PlayerAction.PlayRailItem -> if (kind == PlayerKind.LIVE) {
+                groupChannels[action.tab]?.getOrNull(action.item)?.let { tune(it.channelKey) }
+            } else {
+                episodesOn(action.tab).getOrNull(action.item)?.let { playEpisode(it) }
+            }
             PlayerAction.CancelUpNext -> nextEpisodeCancelled = true
             is PlayerAction.SelectRow ->
                 panel.firstOrNull { it.column == action.column }?.rows?.getOrNull(action.row)?.let { choose(it.choice) }
-            PlayerAction.ReplayPrevious -> Unit
+            PlayerAction.ReplayPrevious -> replay(programmes.previous)
         }
     }
 
@@ -423,6 +511,30 @@ fun PlayerScreen(
         val item = remote.item.takeIf { it >= 0 }
             ?: episodesOn(tab).indexOfFirst { it.episodeId == request.episodeId }.coerceAtLeast(0)
         if (tab != remote.tab || item != remote.item) remote = remote.copy(tab = tab, item = item)
+    }
+
+    // Channels open on Favorites when the current channel is one, on the current channel
+    LaunchedEffect(level, remote.tab, channelGroups) {
+        if (level != PlayerLevel.CHANNELS) {
+            groupChannels.clear()
+            return@LaunchedEffect
+        }
+        if (channelGroups.isEmpty()) {
+            channelGroups = loadChannelGroups(repository)
+            return@LaunchedEffect
+        }
+        if (remote.tab < 0) {
+            remote = remote.copy(tab = if (favorite) 0 else 1)
+            return@LaunchedEffect
+        }
+        val group = channelGroups.getOrNull(remote.tab) ?: return@LaunchedEffect
+        val list = groupChannels[remote.tab]
+            ?: repository.getLiveChannels(group.subTab, group.categoryId).also { groupChannels[remote.tab] = it }
+        if (list.isEmpty()) {
+            remote = remote.copy(onTabs = true, item = -1)
+        } else if (remote.item < 0) {
+            remote = remote.copy(item = list.indexOfFirst { it.channelKey == channel?.channelKey }.coerceAtLeast(0))
+        }
     }
 
     BackHandler(enabled = true) {
@@ -588,11 +700,18 @@ fun PlayerScreen(
                 ) {
                     val engine = "VLC engine".takeIf { uiState.usingVlcFallback }
                     if (kind == PlayerKind.LIVE) {
-                        val channel = request.liveChannel
-                        LineTitle(
-                            title = channel?.nowTitle?.ifBlank { request.title } ?: request.title,
-                            detail = listOfNotNull(channel?.channelName, engine).joinToString(" · "),
-                        )
+                        if (channel != null) {
+                            LiveLine(
+                                channel = channel,
+                                programmes = programmes,
+                                favorite = favorite,
+                                engine = engine,
+                                nowMs = nowMs,
+                                segment = remote.segment,
+                                focused = level == PlayerLevel.LINE,
+                                onSegment = { click(remote.copy(level = PlayerLevel.LINE, segment = it)) },
+                            )
+                        }
                     } else {
                         val isEpisode = kind == PlayerKind.SERIES
                         LineTitle(
@@ -634,7 +753,7 @@ fun PlayerScreen(
                 controls = controls,
                 focused = remote.control.takeIf { level == PlayerLevel.CONTROLS },
                 paused = uiState.isPaused,
-                favorite = false,
+                favorite = favorite,
                 reserveEpisodeSlots = kind == PlayerKind.SERIES && seasons.isNotEmpty(),
                 label = { control ->
                     when (control) {
@@ -648,7 +767,11 @@ fun PlayerScreen(
                         PlayerControl.SUBTITLES -> "Subtitles"
                         PlayerControl.AUDIO -> "Audio"
                         PlayerControl.SOURCE -> "Source"
-                        else -> ""
+                        PlayerControl.GUIDE -> "TV guide"
+                        PlayerControl.CHANNELS -> "Channels"
+                        PlayerControl.LAST_CHANNEL -> "Last: ${lastChannel?.channelName.orEmpty()}"
+                        PlayerControl.LIVE_START_OVER -> "Start over"
+                        PlayerControl.FAVORITE -> if (favorite) "Remove favorite" else "Favorite"
                     }
                 },
                 onClick = { click(remote.copy(level = PlayerLevel.CONTROLS, control = it)) },
@@ -671,6 +794,28 @@ fun PlayerScreen(
                 onTab = { tab -> remote = remote.copy(tab = tab, item = -1, onTabs = false) },
                 onPlay = { item -> click(remote.copy(item = item, onTabs = false)) },
                 modifier = Modifier.align(Alignment.BottomStart),
+            )
+        }
+
+        if (level == PlayerLevel.CHANNELS) {
+            PlayerScrim(height = 430.dp, modifier = Modifier.align(Alignment.BottomCenter))
+            ChannelRail(
+                groups = channelGroups,
+                channels = groupChannels[remote.tab],
+                state = remote,
+                onTab = { tab -> remote = remote.copy(tab = tab, item = -1, onTabs = false) },
+                onChannel = { item -> click(remote.copy(item = item, onTabs = false)) },
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
+        }
+
+        if (level == PlayerLevel.GUIDE) {
+            PlayerGuide(
+                repository = repository,
+                channelKey = channel?.channelKey,
+                isKidsProfile = isKidsProfile,
+                onPlayLive = { tune(it) },
+                onPlayRequest = onPlayRequest,
             )
         }
 
