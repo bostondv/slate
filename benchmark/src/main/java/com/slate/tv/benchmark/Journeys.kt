@@ -16,13 +16,14 @@ import android.view.KeyEvent.KEYCODE_DPAD_UP
  */
 class Journey(val prepare: () -> Unit, val run: (MutableList<Long>) -> Unit)
 
+private val LIVE_TABS = setOf("Guide", "Favorites", "Categories", "All")
+
 private fun openChannel() {
     Tv.freshScreen("Live TV")
     // Tabs sit above the list and the full channel list takes seconds to load: step down until a row has focus
-    val tabs = setOf("Guide", "Favorites", "Categories", "All")
     repeat(20) {
         val labels = Tv.focusedLabels()
-        if (labels.isNotEmpty() && labels.none { it in tabs }) return
+        if (labels.isNotEmpty() && labels.none { it in LIVE_TABS }) return
         Tv.press(KEYCODE_DPAD_DOWN, 700)
     }
     error("no channel row took focus: ${Tv.focusedLabels()}")
@@ -78,7 +79,9 @@ val JOURNEYS: Map<String, Journey> = mapOf(
     },
     "guide" to Journey({
         Tv.freshScreen("Live TV")
-        // Walk the tab row left until Guide is focused, open it, then step into the grid
+        // Focus may land on a channel row, where Left leaves for the sidebar: climb to the tabs first
+        repeat(30) { if (Tv.focusedLabels().none { it in LIVE_TABS }) Tv.press(KEYCODE_DPAD_UP, 500) }
+        // Then walk the tab row left until Guide is focused, open it, and step into the grid
         repeat(6) { if ("Guide" !in Tv.focusedLabels()) Tv.press(KEYCODE_DPAD_LEFT, 400) }
         check("Guide" in Tv.focusedLabels()) { "Guide tab not found: ${Tv.focusedLabels()}" }
         Tv.press(KEYCODE_DPAD_CENTER, 2500)

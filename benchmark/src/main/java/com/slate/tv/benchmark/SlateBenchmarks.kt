@@ -104,9 +104,12 @@ class SlateBenchmarks {
         while (SystemClock.uptimeMillis() - started < minutes * 60_000) {
             lap++
             for ((name, journey) in JOURNEYS) {
-                journey.prepare()
-                journey.run(mutableListOf())
-                sample(lap, name)
+                // A lost journey must not end the soak; its sample says it was cut short
+                val ran = runCatching {
+                    journey.prepare()
+                    journey.run(mutableListOf())
+                }
+                sample(lap, if (ran.isSuccess) name else "$name (incomplete)")
                 if (SystemClock.uptimeMillis() - started >= minutes * 60_000) break
             }
         }
