@@ -24,3 +24,4 @@
 ## What usually lies
 - Geometric 2D focus lookup often jumps from `Watch Fullscreen` back to a Y-aligned channel row instead of the previously highlighted row — always verify with a non-first row.
 - Guide text encoding and missing EPG rows are common regression points; verify clean UTF-8 text and that channels without EPG data remain focusable and playable.
+- **All and Favorites, side panel:** logo and channel, show, progress, time left, description, next show, then `Watch`, `Add to favorites` and, when the film is in the library, `Start over`. A long description shortens; the buttons always show in full.

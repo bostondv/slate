@@ -1,7 +1,9 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.ui.components.progressLine
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Star
@@ -51,7 +51,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
@@ -59,13 +58,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.slate.tv.data.db.LiveCategoryEntity
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.LiveCuration
@@ -404,7 +399,7 @@ private fun LiveChannelRowItem(
             ) {
                 if (channel.channelNum > 0) {
                     Text(
-                        text = channel.channelNum.toString().padStart(3, '0'),
+                        text = channel.channelNum.toString(),
                         style = SlateTheme.typography.metaTabular,
                         color = colors.inkMuted,
                         modifier = Modifier.width(34.dp),
@@ -430,14 +425,9 @@ private fun LiveChannelRowItem(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val secondaryLabel = if (channel.hasGuide) {
-                        channel.channelName
-                    } else {
-                        channel.categoryName.takeIf { it.isNotBlank() && !it.equals("LIVE", ignoreCase = true) }
-                            ?: "No guide info"
-                    }
                     val meta = buildList {
-                        add(secondaryLabel)
+                        if (channel.hasGuide) add(channel.channelName)
+                        if (!channel.hasGuide && channel.nextTitle.isBlank()) add("No guide information")
                         if (channel.remainingLabel.isNotBlank()) add(channel.remainingLabel)
                         if (channel.nextTitle.isNotBlank()) add("Next: ${channel.nextTitle}")
                     }.joinToString(" · ")
@@ -454,7 +444,7 @@ private fun LiveChannelRowItem(
                     Icon(
                         imageVector = Icons.Outlined.Star,
                         contentDescription = "Favorite",
-                        tint = colors.stateRating,
+                        tint = colors.inkPrimary,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -499,238 +489,111 @@ private fun LiveChannelDetailPanel(
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val context = LocalContext.current
     var logoFailed by remember(channel.logoUrl) { mutableStateOf(false) }
+    // nowTitle falls back to the channel name when there is no guide
+    val hasShow = channel.hasGuide && channel.nowTitle.isNotBlank()
 
-    Box(
-        modifier = modifier
-            .clip(SlateShapes.lg)
-            .background(colors.card)
-            .border(1.dp, colors.hairlineCard, SlateShapes.lg),
+    Column(
+        modifier = modifier.padding(start = SlateSpace.s16, top = SlateSpace.s10, bottom = SlateSpace.s24),
+        verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
     ) {
-        // Optional 30% dark-scrimmed backdrop ONLY when matched backdropUrl is non-empty
-        if (channel.backdropUrl.isNotBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(channel.backdropUrl)
-                    .crossfade(false)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-                    .alpha(0.30f),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+        ) {
+            ChannelLogoBadge(
+                channelName = channel.channelName,
+                channelNum = channel.channelNum,
+                logoUrl = channel.logoUrl,
+                logoFailed = logoFailed,
+                onLogoError = { logoFailed = true },
             )
+            if (hasShow) {
+                Text(
+                    text = channel.channelName,
+                    style = SlateTheme.typography.rowText,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Text(
+            text = if (hasShow) channel.nowTitle else channel.channelName,
+            style = SlateTheme.typography.rowHeading,
+            color = colors.inkPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        if (hasShow) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(180.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to colors.card.copy(alpha = 0.30f),
-                            1.0f to colors.card,
-                        ),
-                    ),
+                    .height(3.dp)
+                    .progressLine(channel.progressFraction.coerceAtLeast(0.01f), colors.stateLive, colors.inkPrimary.copy(alpha = 0.22f)),
+            )
+        }
+
+        val facts = listOf(
+            if (hasShow) channel.remainingLabel else "No guide information",
+            channel.qualityLabel,
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+        if (facts.isNotBlank()) {
+            Text(text = facts, style = SlateTheme.typography.metaTabular, color = colors.inkSecondary, maxLines = 1)
+        }
+
+        // Takes what is left, so the buttons below are never pushed off
+        if (channel.nowDescription.isNotBlank()) {
+            Text(
+                text = channel.nowDescription,
+                style = SlateTheme.typography.bodySynopsis,
+                color = colors.inkSecondary,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+
+        if (channel.nextTitle.isNotBlank()) {
+            Text(
+                text = "Next: ${channel.nextTitle}",
+                style = SlateTheme.typography.metaTabular,
+                color = colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(SlateSpace.s24),
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                ChannelLogoBadge(
-                    channelName = channel.channelName,
-                    channelNum = channel.channelNum,
-                    logoUrl = channel.logoUrl,
-                    logoFailed = logoFailed,
-                    onLogoError = { logoFailed = true },
-                )
-
-                Row(
-                    modifier = Modifier
-                        .clip(SlateShapes.sm)
-                        .background(colors.stateLive.copy(alpha = 0.16f))
-                        .border(1.dp, colors.stateLive.copy(alpha = 0.50f), SlateShapes.sm)
-                        .padding(horizontal = SlateSpace.s8, vertical = SlateSpace.s3),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s5),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(colors.stateLive),
-                    )
-                    Text(
-                        text = "LIVE",
-                        style = SlateTheme.typography.techReadout,
-                        color = colors.stateLive,
-                    )
-                }
-            }
-
-            // nowTitle falls back to the channel name when there is no EPG, so gate on hasGuide
-            val hasProgrammeTitle = channel.hasGuide && channel.nowTitle.isNotBlank()
-            if (hasProgrammeTitle) {
-                Text(
-                    text = channel.channelName,
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkSecondary,
-                )
-            }
-
-            Text(
-                text = if (hasProgrammeTitle) channel.nowTitle else channel.channelName,
-                style = SlateTheme.typography.rowHeading,
-                color = colors.inkPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            val categoryDisplay = channel.categoryName.takeIf {
-                it.isNotBlank() && !it.equals("LIVE", ignoreCase = true)
-            }
-            val metaParts = listOfNotNull(
-                categoryDisplay,
-                if (!hasProgrammeTitle) "No guide info" else null,
-                channel.remainingLabel.ifBlank { null },
-                channel.qualityLabel.ifBlank { null },
-            ).joinToString(" · ")
-            if (metaParts.isNotBlank()) {
-                Text(
-                    text = metaParts,
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkSecondary,
-                )
-            }
-
-            val fill = channel.progressFraction.coerceIn(0f, 1f)
-            if (fill > 0f || hasProgrammeTitle) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(SlateShapes.hairline)
-                        .background(colors.hairlineCard),
-                ) {
-                    if (fill > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(fill)
-                                .fillMaxHeight()
-                                .background(colors.stateLive),
-                        )
-                    }
-                }
-            }
-
-            if (channel.nowDescription.isNotBlank()) {
-                Text(
-                    text = channel.nowDescription,
-                    style = SlateTheme.typography.bodySynopsis,
-                    color = colors.inkSecondary,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (channel.nextTitle.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(SlateShapes.md)
-                        .background(colors.cardElevated)
-                        .border(1.dp, colors.hairlineSubtle, SlateShapes.md)
-                        .padding(horizontal = SlateSpace.s12, vertical = 9.dp),
-                ) {
-                    Text(
-                        text = "UP NEXT · ${channel.nextTitle}",
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(SlateSpace.s6))
-
-            Column(
-                modifier = Modifier.onPreviewKeyEvent { event ->
+                .offset(x = -SlateSpace.s14)
+                .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
                         onReturnToChannel()
                     } else {
                         false
                     }
                 },
-                verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-            ) {
-                SlateActionButton(
-                    onClick = onWatchFullscreen,
-                    primary = true,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { ink ->
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = ink,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Watch Fullscreen",
-                        style = SlateTheme.typography.cardTitle,
-                        color = ink,
-                    )
-                }
-
-                SlateActionButton(
-                    onClick = onToggleFavorite,
-                    primary = false,
-                    selected = channel.isFavorite,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { ink ->
-                    Icon(
-                        imageVector = if (channel.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                        contentDescription = null,
-                        tint = if (channel.isFavorite) colors.stateRating else ink,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Text(
-                        text = if (channel.isFavorite) "Favorited Channel" else "Add to Favorites",
-                        style = SlateTheme.typography.cardTitle,
-                        color = ink,
-                    )
-                }
-
-                val vodKey = channel.matchedVodItemKey
-                if (!vodKey.isNullOrBlank()) {
-                    SlateActionButton(
-                        onClick = { onStartFromBeginningVod(vodKey) },
-                        primary = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { ink ->
-                        Icon(
-                            imageVector = Icons.Outlined.Replay,
-                            contentDescription = null,
-                            tint = ink,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Text(
-                            text = "Start from Beginning in VOD",
-                            style = SlateTheme.typography.cardTitle,
-                            color = ink,
-                        )
-                    }
-                }
+        ) {
+            PanelAction(Icons.Rounded.PlayArrow, "Watch", onWatchFullscreen, primary = true)
+            PanelAction(
+                icon = if (channel.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                label = if (channel.isFavorite) "Remove from favorites" else "Add to favorites",
+                onClick = onToggleFavorite,
+            )
+            channel.matchedVodItemKey?.takeIf { it.isNotBlank() }?.let { key ->
+                PanelAction(Icons.Outlined.Replay, "Start over", { onStartFromBeginningVod(key) })
             }
         }
+    }
+}
+
+@Composable
+private fun PanelAction(icon: ImageVector, label: String, onClick: () -> Unit, primary: Boolean = false) {
+    SlateActionButton(onClick = onClick, primary = primary) { ink ->
+        Icon(imageVector = icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+        Text(text = label, style = SlateTheme.typography.cardTitle, color = ink, maxLines = 1)
     }
 }
