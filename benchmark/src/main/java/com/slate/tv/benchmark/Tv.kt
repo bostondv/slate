@@ -90,9 +90,18 @@ object Tv {
         return if (index >= 0) index else RAIL.indexOf("profile")
     }
 
+    private fun railIndexWithin(timeoutMs: Long): Int? {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (true) {
+            railIndex()?.let { return it }
+            if (SystemClock.uptimeMillis() > end) return null
+            SystemClock.sleep(150)
+        }
+    }
+
     private fun openRail(): Int {
         repeat(6) {
-            railIndex()?.let { return it }
+            railIndexWithin(400)?.let { return it }
             // Back from content (or Detail) walks towards the rail; it is never pressed once there,
             // because Back on Home's rail exits the app.
             press(KeyEvent.KEYCODE_BACK, 900)
@@ -107,7 +116,8 @@ object Tv {
         repeat(12) {
             if (at == want) return@repeat
             press(if (want > at) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP, 300)
-            at = railIndex() ?: error("lost the sidebar on the way to $destination")
+            // Accessibility can lag a busy main thread; re-open the rail if focus really left it
+            at = railIndexWithin(1500) ?: openRail()
         }
         check(at == want) { "could not reach $destination" }
         press(KeyEvent.KEYCODE_DPAD_CENTER, settleMs)

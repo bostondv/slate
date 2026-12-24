@@ -4,8 +4,6 @@ import android.os.SystemClock
 import androidx.benchmark.macro.BaselineProfileMode
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
-import androidx.benchmark.macro.StartupMode
-import androidx.benchmark.macro.StartupTimingMetric
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -41,21 +39,6 @@ private fun writeExtra(name: String, value: JSONObject) {
 class SlateBenchmarks {
     @get:Rule
     val rule = MacrobenchmarkRule()
-
-    /** Cold start with a cached library, as shipped (the launch also kicks off its refresh sync). */
-    @Test
-    fun startup() = rule.measureRepeated(
-        packageName = TARGET,
-        metrics = listOf(StartupTimingMetric()),
-        compilationMode = compilation,
-        startupMode = StartupMode.COLD,
-        iterations = iterations,
-        setupBlock = { pressHome() },
-    ) {
-        startActivityAndWait()
-        // Keep the process up until the shelves report fully drawn
-        SystemClock.sleep(6000)
-    }
 
     @Test
     fun journey() {

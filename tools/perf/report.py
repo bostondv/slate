@@ -40,19 +40,6 @@ def _benchmark(folder):
     return None
 
 
-def startup(folder):
-    data = _benchmark(folder)
-    if not data:
-        return {}
-    result = {}
-    for metric in ("timeToInitialDisplayMs", "timeToFullDisplayMs"):
-        values = data["metrics"].get(metric)
-        if values:
-            result[metric] = {k: round(values[k]) for k in ("minimum", "median", "maximum")}
-            result[metric]["runs"] = [round(v) for v in values["runs"]]
-    return result
-
-
 def journey(folder, label):
     result = {}
     data = _benchmark(folder)

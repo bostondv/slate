@@ -11,6 +11,7 @@ Only ever installs, clears or drives com.slate.tv.perf and com.slate.tv.benchmar
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -154,6 +155,11 @@ def build_and_install(device, build):
         found = subprocess.run([aapt, "dump", "packagename", apk], capture_output=True, text=True, check=True).stdout.strip()
         if found != package:
             sys.exit("%s has application id %s, expected %s" % (path, found, package))
+        with open(apk, "rb") as handle:
+            built = hashlib.md5(handle.read()).hexdigest()
+        installed = device.shell("pm path %s | head -1 | cut -d: -f2 | xargs -r md5sum || true" % package).split()
+        if installed[:1] == [built]:
+            continue  # reinstalling would make the next launch re-sync for minutes
         print("install %s -> %s" % (found, device.serial))
         device.adb("install", "-r", apk)
 
@@ -250,6 +256,40 @@ def instrument(device, raw_dir, label, method, extras):
     return result
 
 
+def measure_startup(device, iterations, compilation):
+    """Cold starts timed from the system's own "Displayed" and "Fully drawn" log lines.
+
+    (StartupTimingMetric reads no metrics from this app's traces on the Streamer.)
+    """
+    device.require_unused()
+    device.shell("input keyevent KEYCODE_WAKEUP")
+    device.shell("am broadcast -a androidx.profileinstaller.action.INSTALL_PROFILE "
+                 "-n %s/androidx.profileinstaller.ProfileInstallReceiver" % APP)
+    mode = {"partial": "speed-profile", "full": "speed", "none": "verify"}[compilation]
+    device.shell("cmd package compile -f -m %s %s" % (mode, APP))
+    launched, drawn = [], []
+    print("-- startup", flush=True)
+    for _ in range(iterations):
+        device.shell("am force-stop %s" % APP)
+        device.shell("input keyevent KEYCODE_HOME")
+        time.sleep(2)
+        device.require_unused()
+        device.adb("logcat", "-c", check=False)
+        device.shell("am start -W -n %s/com.slate.tv.MainActivity" % APP)
+        time.sleep(7)
+        log = device.adb("logcat", "-d", "-s", "ActivityTaskManager:I")
+        for label, values in (("Displayed", launched), ("Fully drawn", drawn)):
+            match = re.search(r"%s %s/\S+.*?\+(?:(\d+)s)?(\d+)ms" % (label, re.escape(APP)), log)
+            if match:
+                values.append(int(match.group(1) or 0) * 1000 + int(match.group(2)))
+    result = {"ok": len(launched) == len(drawn) == iterations}
+    for key, values in (("timeToInitialDisplayMs", launched), ("timeToFullDisplayMs", drawn)):
+        if values:
+            result[key] = {"minimum": min(values), "median": round(report.percentile(values, 50)),
+                           "maximum": max(values), "runs": values}
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("serial")
@@ -322,10 +362,8 @@ def main():
         for name in names:
             if name == "startup":
                 device.hook("--es cmd quiet --ez on false")
-                results["journeys"]["startup"] = dict(
-                    instrument(device, raw, "startup", "SlateBenchmarks#startup", common))
+                results["journeys"]["startup"] = measure_startup(device, args.iterations, args.compilation)
                 device.hook("--es cmd quiet --ez on true")
-                results["journeys"]["startup"].update(report.startup(os.path.join(raw, "startup")))
                 save()
                 if args.data or args.journeys == "all":
                     data()
