@@ -116,4 +116,25 @@ class StartLockTest {
         assertNull(viewModel.uiState.value.pinPrompt)
         assertFalse(viewModel.uiState.value.showProfiles)
     }
+
+    @Test
+    fun `leaving a title after saving it reloads the screen underneath, once`() = runBlocking {
+        val viewModel = start(adultPin = null)
+        val before = viewModel.uiState.value.refreshNonce
+        viewModel.openDetail("movie:1")
+        viewModel.popDetail()
+        assertEquals(before, viewModel.uiState.value.refreshNonce)
+
+        viewModel.openDetail("movie:1")
+        viewModel.openDetail("movie:2")
+        viewModel.onSavedChanged()
+        viewModel.popDetail()
+        assertEquals(before, viewModel.uiState.value.refreshNonce)
+        viewModel.popDetail()
+        assertEquals(before + 1, viewModel.uiState.value.refreshNonce)
+
+        viewModel.openDetail("movie:1")
+        viewModel.popDetail()
+        assertEquals(before + 1, viewModel.uiState.value.refreshNonce)
+    }
 }

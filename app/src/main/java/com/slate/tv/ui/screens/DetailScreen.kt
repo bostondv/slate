@@ -104,6 +104,7 @@ fun DetailScreen(
     /** When unwinding from a "More like this" title, the related card (by item key) that launched it. */
     restoreRelatedKey: String? = null,
     onStartOver: ((itemKey: String, sourceIndex: Int) -> Unit)? = null,
+    onSavedChanged: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
@@ -205,6 +206,7 @@ fun DetailScreen(
                                 scope.launch {
                                     val saved = repository.toggleSaved(card.itemKey, card.mediaType)
                                     detail = model.copy(isSaved = saved)
+                                    onSavedChanged()
                                 }
                             },
                             onShowSources = { showSources = true },

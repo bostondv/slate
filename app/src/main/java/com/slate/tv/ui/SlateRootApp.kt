@@ -415,6 +415,7 @@ fun SlateRootApp(
                         onPlayItem = { key, sourceIndex, episode ->
                             viewModel.playVod(key, sourceIndex, episode)
                         },
+                        onSavedChanged = viewModel::onSavedChanged,
                         onOpenRelated = { key ->
                             restoreRelatedKey = null
                             viewModel.openDetail(key)

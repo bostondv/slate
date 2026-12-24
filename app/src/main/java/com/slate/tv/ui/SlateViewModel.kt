@@ -436,9 +436,20 @@ class SlateViewModel(
 
     fun popDetail() {
         _uiState.update { state ->
-            if (state.detailStack.isEmpty()) state
-            else state.copy(detailStack = state.detailStack.dropLast(1))
+            if (state.detailStack.isEmpty()) return@update state
+            val left = state.detailStack.dropLast(1)
+            // The screen underneath stayed open, so it still lists what was saved before
+            val reload = savedChanged && left.isEmpty()
+            state.copy(detailStack = left, refreshNonce = if (reload) state.refreshNonce + 1 else state.refreshNonce)
         }
+        if (_uiState.value.detailStack.isEmpty()) savedChanged = false
+    }
+
+    private var savedChanged = false
+
+    /** A title was saved or unsaved on its page. */
+    fun onSavedChanged() {
+        savedChanged = true
     }
 
     fun openQrSetup() {
