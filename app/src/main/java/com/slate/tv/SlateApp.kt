@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.cloud.DefaultAccountRepository
 import com.slate.tv.data.cloud.KeystoreSecretStore
@@ -114,11 +115,18 @@ class SlateApp : Application(), ImageLoaderFactory {
 
         accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)
         accountRepository.start()
+        appScope.launch { updateChecker?.checkIfDue() }
         appScope.launch {
             playerManager.uiState.map { it.isPlaying }.distinctUntilChanged()
                 .collect(accountRepository::setPlaybackActive)
         }
         appScope.launch { repository.playbackSettings.drop(1).collect { accountRepository.noteLocalChange() } }
+    }
+
+    /** Direct builds only: a store build is updated by its store. It only tells the viewer. */
+    val updateChecker: UpdateChecker? by lazy {
+        if (BuildConfig.STORE != "direct") return@lazy null
+        UpdateChecker(okHttpClient, getSharedPreferences("updates", MODE_PRIVATE), BuildConfig.VERSION_CODE)
     }
 
     override fun newImageLoader(): ImageLoader = coilImageLoader

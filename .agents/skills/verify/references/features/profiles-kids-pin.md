@@ -6,6 +6,8 @@
 - **Manage profiles:** picking a profile opens a two-column editor: `Set a PIN` / `Change PIN` / `Remove PIN` (adults), `Live TV channels` (Kids), `Delete profile` (not the first profile, confirm panel).
 - **Parental PIN modal:** full-screen four dots over one row of digits (remote number keys work) protecting PIN-locked profiles, exiting Kids mode to an Adult profile, and opening `Settings` from Kids mode.
 
+- After too many wrong PINs the pad says `Too many tries. Wait m:ss.` and ignores digits until it reaches zero.
+
 ## Entry points
 - Sidebar bottom `Profile` button.
 - `Settings → Backup → Open Profiles & Kids Mode`.

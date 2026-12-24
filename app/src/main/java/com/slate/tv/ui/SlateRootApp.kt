@@ -21,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import com.slate.tv.ui.screens.LimitPromptPanel
+import com.slate.tv.data.update.UpdateChecker
+import com.slate.tv.data.cloud.AccountRepository
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
@@ -63,6 +66,8 @@ fun SlateRootApp(
     playerManager: SlatePlayerManager,
     setupUrl: String,
     modifier: Modifier = Modifier,
+    account: AccountRepository? = null,
+    updateChecker: UpdateChecker? = null,
 ) {
     val colors = SlateTheme.colors
     val uiState by viewModel.uiState.collectAsState()
@@ -335,6 +340,8 @@ fun SlateRootApp(
                             },
                             onOpenProfiles = viewModel::openProfiles,
                             onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
+                            account = account,
+                            updateChecker = updateChecker,
                         )
                     }
                 }
@@ -453,10 +460,16 @@ fun SlateRootApp(
                     errorMessage = uiState.pinErrorMessage,
                     errorNonce = uiState.pinErrorNonce,
                     onSubmitPin = viewModel::submitPinPrompt,
+                    lockRemainingMs = { repository.pinLockRemainingMs(pinPrompt.verifyProfileId) },
                     onDismiss = viewModel::dismissPinPrompt,
                     modifier = if (activePlayback == null) Modifier.trapFocus() else Modifier,
                 )
             }
+        }
+
+        // Never over playback
+        if (account != null && activePlayback == null && uiState.pinPrompt == null) {
+            LimitPromptPanel(account)
         }
 
         // Player sits above the shell, which stays composed so scroll and focus survive playback

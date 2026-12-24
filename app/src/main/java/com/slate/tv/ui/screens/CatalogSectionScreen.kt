@@ -307,7 +307,7 @@ private fun BrowsePane(
             CatalogSubTab.GENRES -> (if (mediaType == MediaType.MOVIE) MovieGenres else SeriesGenres)
                 .map { BrowseItem(it.id?.toString().orEmpty(), it.label) }
             CatalogSubTab.PROVIDERS -> ProviderBits.MAJOR_PROVIDERS.map { BrowseItem(it.id, it.label, it.accentHex) }
-            else -> categories?.map { BrowseItem(it.categoryId, it.name) }
+            else -> categories?.map { BrowseItem(it.key, it.name) }
         }
     }
     if (items == null) {

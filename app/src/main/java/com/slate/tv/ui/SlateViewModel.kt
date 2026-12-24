@@ -27,24 +27,25 @@ import kotlinx.coroutines.withTimeoutOrNull
 sealed interface PinPromptState {
     val title: String
     val subtitle: String
+    val verifyProfileId: Long
 
     data class SwitchProfile(
         val target: ProfileModel,
-        val verifyProfileId: Long,
+        override val verifyProfileId: Long,
         val verifyViaSwitch: Boolean,
         override val title: String,
         override val subtitle: String,
     ) : PinPromptState
 
     data class OpenSettings(
-        val verifyProfileId: Long,
+        override val verifyProfileId: Long,
         override val title: String,
         override val subtitle: String,
     ) : PinPromptState
 
     data class EditKidsLive(
         val target: ProfileModel,
-        val verifyProfileId: Long,
+        override val verifyProfileId: Long,
         override val title: String,
         override val subtitle: String,
     ) : PinPromptState

@@ -1,6 +1,13 @@
 package com.slate.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
+import com.slate.tv.data.update.UpdateChecker
+import com.slate.tv.data.cloud.LinkingState
+import com.slate.tv.data.cloud.AccountState
+import com.slate.tv.data.cloud.AccountRepository
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import android.os.Build
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +70,7 @@ enum class SettingsSection(val label: String) {
     ABOUT("About"),
 }
 
+private val TvNames = listOf("Living room", "Bedroom", "Kitchen", "Office", "Den")
 private val ChannelChangeDelays = listOf(100L, 200L, 350L, 500L)
 private val SourceLanguages = listOf("EN" to "English", "ES" to "Spanish", "FR" to "French", "DE" to "German", "ALL" to "Any")
 private val AudioLanguages = listOf("" to "Original", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German")
@@ -103,11 +111,23 @@ fun SettingsScreen(
     onOpenProfiles: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
-    account: AccountSettings? = null,
+    account: AccountRepository? = null,
+    updateChecker: UpdateChecker? = null,
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
     var section by rememberTab("settings", SettingsSection.PLAYLISTS)
+    val plan = account?.plan?.collectAsState()?.value
+    val accountState = account?.account?.collectAsState()?.value
+    val linking = account?.linking?.collectAsState()?.value
+    val devices = account?.devices?.collectAsState()?.value.orEmpty()
+    val syncStatus = account?.syncStatus?.collectAsState()?.value
+    // Hidden while sign-ups are closed, unless this TV is already linked
+    val showAccount = plan?.premiumAvailable == true || accountState is AccountState.Linked
+    var addingTv by remember { mutableStateOf(false) }
+    var unlinking by remember { mutableStateOf(false) }
+    val update = updateChecker?.available?.collectAsState()?.value
+    val deviceName = Build.MODEL
     var catalogCount by remember { mutableIntStateOf(0) }
     var catalogUpdatedMs by remember { mutableLongStateOf(0L) }
     var openRowKey by remember { mutableStateOf<String?>(null) }
@@ -116,6 +136,13 @@ fun SettingsScreen(
     var returnKey by remember { mutableStateOf<String?>(null) }
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val sectionRequester = remember { FocusRequester() }
+
+    LaunchedEffect(section) {
+        if (section == SettingsSection.ACCOUNT) account?.refresh()
+        if (section == SettingsSection.ABOUT) updateChecker?.checkIfDue()
+    }
+    // Leaving Settings ends a linking attempt
+    DisposableEffect(account) { onDispose { account?.cancelLinking() } }
 
     LaunchedEffect(syncProgress.lastSyncMs, syncProgress.isRunning) {
         val (count, updated) = repository.getSnapshotStats()
@@ -133,9 +160,10 @@ fun SettingsScreen(
         openRowKey = null
     }
     // Put focus back on the row that opened the list
-    LaunchedEffect(returnKey, removing) {
+    val overlayOpen = removing != null || unlinking || addingTv || (linking != null && linking != LinkingState.Idle)
+    LaunchedEffect(returnKey, overlayOpen) {
         val key = returnKey ?: return@LaunchedEffect
-        if (removing != null) return@LaunchedEffect
+        if (overlayOpen) return@LaunchedEffect
         repeat(4) {
             withFrameNanos { }
             if (rowRequesters[key]?.let { runCatching { it.requestFocus() }.isSuccess } == true) {
@@ -147,7 +175,7 @@ fun SettingsScreen(
         returnKey = null
     }
 
-    fun update(settings: PlaybackSettings) {
+    fun save(settings: PlaybackSettings) {
         scope.launch { repository.updatePlaybackSettings(settings) }
     }
 
@@ -222,7 +250,7 @@ fun SettingsScreen(
                 )
             }
             rows += SettingRow("add", "Add a playlist", help = "Scan a code with your phone and enter the details there.") {
-                onOpenQrSetup()
+                scope.launch { if (account == null || account.canAddPlaylist()) onOpenQrSetup() }
             }
             if (playlists.isNotEmpty()) {
                 rows += SettingRow("sync_all", "Update all now", help = "Fetches new movies, episodes, channels and guide times.") {
@@ -234,35 +262,58 @@ fun SettingsScreen(
             }
         }
 
-        SettingsSection.ACCOUNT -> if (account != null) {
-            val email = account.email
-            if (email == null) {
-                rows += SettingRow("sign_in", "Sign in", help = "Keep playlists, history and favorites the same on every TV.") {
-                    account.signIn()
+        SettingsSection.ACCOUNT -> if (account != null && plan != null && showAccount) {
+            val state = accountState
+            if (state !is AccountState.Linked) {
+                rows += SettingRow(
+                    key = "link",
+                    label = "Link this TV",
+                    help = "Keeps playlists, profiles, history and favorites the same on every TV." +
+                        plan.accountUrl?.let { " Plans are at ${it.removePrefix("https://")}." }.orEmpty(),
+                ) {
+                    returnKey = "link"
+                    account.startLinking(deviceName)
                 }
             } else {
-                rows += SettingRow("email", "Signed in", email, "${account.planName} plan")
-                rows += SettingRow("sync", "Sync", account.syncStatus, "Playlists, history and favorites across your TVs.")
-                account.tvs.forEach { tv ->
-                    val key = "tv_${tv.id}"
+                rows += SettingRow("email", "Signed in", state.emailHint)
+                rows += SettingRow(
+                    key = "plan",
+                    label = "Plan",
+                    value = when {
+                        !plan.premium -> "Free"
+                        plan.premiumUntil > 0 -> "Premium until ${formatDay(plan.premiumUntil)}"
+                        else -> "Premium"
+                    },
+                    help = plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }.orEmpty(),
+                )
+                rows += SettingRow(
+                    key = "sync",
+                    label = "Sync now",
+                    value = syncStatus?.let(::syncLabel).orEmpty(),
+                    help = syncStatus?.error ?: "Last synced ${formatWhen(syncStatus?.lastSyncMs ?: 0)}.",
+                ) { scope.launch { account.syncNow() } }
+                devices.forEach { tv ->
                     rows += SettingRow(
-                        key = key,
-                        label = tv.name,
-                        value = if (tv.isThisTv) "This TV" else tv.lastSeen,
-                        help = "${account.tvs.size} of ${account.tvLimit} TVs on your plan.",
-                    ) { if (!tv.isThisTv) openRowKey = key }
-                    choices[key] = OpenChoice(
-                        rowKey = key,
-                        title = tv.name,
-                        choices = listOf(SlateChoice("remove", "Remove this TV")),
-                        selected = null,
-                        onChoose = {
-                            account.removeTv(tv.id)
-                            closeChoice()
-                        },
+                        key = "tv_${tv.id}",
+                        label = tv.name.ifBlank { tv.model },
+                        value = if (tv.thisTv) "This TV" else "Seen ${formatDay(tv.lastSeen)}",
+                        help = if (tv.thisTv) "" else "Other TVs can be removed on your account page.",
                     )
                 }
-                rows += SettingRow("sign_out", "Sign out") { account.signOut() }
+                rows += SettingRow("add_tv", "Add another TV", help = "Shows a code for your phone.") {
+                    returnKey = "add_tv"
+                    addingTv = true
+                }
+                add(
+                    choice(
+                        "rename", "Rename this TV", "The name shown in your TV list.",
+                        TvNames.map { it to it }, devices.firstOrNull { it.thisTv }?.name.orEmpty(),
+                    ) { name -> scope.launch { account.rename(name) } },
+                )
+                rows += SettingRow("unlink", "Unlink this TV", help = "Stops sync. Everything on this TV stays.") {
+                    returnKey = "unlink"
+                    unlinking = true
+                }
             }
         }
 
@@ -271,27 +322,27 @@ fun SettingsScreen(
                 choice(
                     "player", "Player", "Try VLC if streams often fail to play.",
                     listOf(false to "Standard", true to "VLC"), s.preferVlcEngine,
-                ) { update(s.copy(preferVlcEngine = it)) },
+                ) { save(s.copy(preferVlcEngine = it)) },
             )
             add(
                 choice(
                     "audio_out", "Audio output", "Pass through only if your receiver or soundbar decodes surround sound.",
                     listOf(false to "Decode on this TV", true to "Pass through"), s.preferAudioPassthrough,
-                ) { update(s.copy(preferAudioPassthrough = it)) },
+                ) { save(s.copy(preferAudioPassthrough = it)) },
             )
             if (!s.preferAudioPassthrough) {
                 add(
                     choice(
                         "loudness", "Even out loudness", "Lifts quiet speech and softens loud effects.",
                         listOf(false to "Off", true to "On"), s.enableLoudnessNormalization,
-                    ) { update(s.copy(enableLoudnessNormalization = it)) },
+                    ) { save(s.copy(enableLoudnessNormalization = it)) },
                 )
             }
             add(
                 choice(
                     "source_language", "Preferred source", "Which language to pick when a title has several sources.",
                     SourceLanguages, s.preferredLanguage.uppercase(Locale.US),
-                ) { update(s.copy(preferredLanguage = it)) },
+                ) { save(s.copy(preferredLanguage = it)) },
             )
         }
 
@@ -301,13 +352,13 @@ fun SettingsScreen(
                 choice(
                     "audio_language", "Audio language", "Picked when playback starts, if the stream has it.",
                     AudioLanguages, audio,
-                ) { update(s.copy(preferredAudioLanguage = it)) },
+                ) { save(s.copy(preferredAudioLanguage = it)) },
             )
             add(
                 choice(
                     "subtitle_language", "Subtitles", "Turned on when playback starts, if the stream has them.",
                     SubtitleLanguages, s.preferredSubtitleLanguage.lowercase(Locale.US),
-                ) { update(s.copy(preferredSubtitleLanguage = it)) },
+                ) { save(s.copy(preferredSubtitleLanguage = it)) },
             )
         }
 
@@ -315,7 +366,7 @@ fun SettingsScreen(
             choice(
                 "zap", "Channel change delay", "How long to wait while you flip before opening the channel.",
                 ChannelChangeDelays.map { it to "${it / 1000f} seconds" }, s.zapDebounceMs,
-            ) { update(s.copy(zapDebounceMs = it)) },
+            ) { save(s.copy(zapDebounceMs = it)) },
         )
 
         SettingsSection.PROFILES -> rows += SettingRow(
@@ -334,6 +385,9 @@ fun SettingsScreen(
 
         SettingsSection.ABOUT -> {
             rows += SettingRow("version", "Version", BuildConfig.VERSION_NAME, "Slate plays your own playlists. It comes with none.")
+            if (update != null) {
+                rows += SettingRow("update", "Update available", update.versionName, "Get it at ${update.address}.")
+            }
             rows += SettingRow(
                 key = "details",
                 label = "Movie and show details",
@@ -365,7 +419,7 @@ fun SettingsScreen(
                         .focusGroup(),
                 ) {
                     SettingsSection.entries
-                        .filter { it != SettingsSection.ACCOUNT || account != null }
+                        .filter { it != SettingsSection.ACCOUNT || showAccount }
                         .forEach { entry ->
                             SlateRow(
                                 label = entry.label,
@@ -415,6 +469,9 @@ fun SettingsScreen(
                         }
                         // One line of help, for the focused row only; its space is always there
                         SettingHelp((rows.firstOrNull { it.key == focusedKey } ?: rows.firstOrNull())?.help.orEmpty())
+                        if (section == SettingsSection.ACCOUNT && (accountState as? AccountState.SignedOut)?.removedRemotely == true) {
+                            SettingHelp("This TV was removed from your account. Everything on it is still here.")
+                        }
                     }
                 }
             }
@@ -431,6 +488,24 @@ fun SettingsScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = SlateSize.edgeStart, bottom = SlateSpace.s8),
+                )
+            }
+        }
+
+        if (account != null) {
+            if (addingTv) AddTvScreen(account) { addingTv = false }
+            LinkingScreen(account, deviceName)
+            if (unlinking) {
+                SlateConfirmPanel(
+                    title = "Unlink this TV?",
+                    message = "Sync stops. Playlists, profiles and history stay on this TV.",
+                    confirmLabel = "Unlink",
+                    cancelLabel = "Keep",
+                    onConfirm = {
+                        scope.launch { account.unlink() }
+                        unlinking = false
+                    },
+                    onDismiss = { unlinking = false },
                 )
             }
         }

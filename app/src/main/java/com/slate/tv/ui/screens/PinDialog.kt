@@ -62,6 +62,8 @@ fun PinDialog(
     onSubmitPin: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** How long entry is locked after too many wrong PINs; 0 when open. */
+    lockRemainingMs: () -> Long = { 0L },
 ) {
     val colors = SlateTheme.colors
     val reducedMotion = SlateTheme.isReducedMotion
@@ -71,6 +73,13 @@ fun PinDialog(
     var hasFocus by remember { mutableStateOf(false) }
     val firstKey = remember { FocusRequester() }
     val shake = remember { Animatable(0f) }
+    var lockedMs by remember(title) { mutableStateOf(lockRemainingMs()) }
+    LaunchedEffect(title, errorNonce) {
+        do {
+            lockedMs = lockRemainingMs()
+            if (lockedMs > 0) delay(250)
+        } while (lockedMs > 0)
+    }
 
     BackHandler { onDismiss() }
 
@@ -92,7 +101,7 @@ fun PinDialog(
     }
 
     fun append(digit: Char) {
-        if (digits.length >= PIN_LENGTH || submitted) return
+        if (digits.length >= PIN_LENGTH || submitted || lockRemainingMs() > 0) return
         digits += digit
         if (digits.length == PIN_LENGTH) {
             submitted = true
@@ -155,8 +164,9 @@ fun PinDialog(
         }
         // The words for a wrong PIN; the space is always there
         Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
-            if (!errorMessage.isNullOrBlank()) {
-                Text(text = errorMessage, style = SlateTheme.typography.bodySynopsis, color = colors.inkPrimary)
+            val words = if (lockedMs > 0) "Too many tries. Wait ${countdown(lockedMs)}." else errorMessage
+            if (!words.isNullOrBlank()) {
+                Text(text = words, style = SlateTheme.typography.bodySynopsis, color = colors.inkPrimary)
             }
         }
         Spacer(Modifier.height(SlateSpace.s16))
@@ -180,6 +190,12 @@ fun PinDialog(
             }
         }
     }
+}
+
+/** "0:27", rounded up so it never reads zero while still locked. */
+internal fun countdown(ms: Long): String {
+    val seconds = (ms + 999) / 1000
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 }
 
 @Composable

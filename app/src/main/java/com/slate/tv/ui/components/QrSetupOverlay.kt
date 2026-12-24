@@ -170,7 +170,7 @@ fun QrSetupOverlay(
     }
 }
 
-private fun generateQrBitmap(content: String, sizePx: Int): Bitmap? {
+internal fun generateQrBitmap(content: String, sizePx: Int): Bitmap? {
     if (content.isBlank()) return null
     return runCatching {
         val hints = mapOf(
