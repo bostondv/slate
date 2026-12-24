@@ -525,8 +525,15 @@ class SlateRepository(
     override var cachedHomeFeed: Pair<HeroStageModel?, List<ShelfRowModel>>? = null
         private set(value) {
             field = value
-            if (value == null) homeStore.clear()
+            if (value == null) {
+                homeStore.clear()
+                discoverFeeds.clear()
+            }
         }
+
+    private val discoverFeeds = java.util.concurrent.ConcurrentHashMap<MediaType, List<ShelfRowModel>>()
+
+    override fun cachedDiscoverFeed(mediaType: MediaType): List<ShelfRowModel>? = discoverFeeds[mediaType]
 
     private val homeStore = HomeFeedStore(java.io.File(context.filesDir, "home_feed.json"))
 
@@ -640,6 +647,8 @@ class SlateRepository(
     ): Pair<HeroStageModel?, List<ShelfRowModel>> = withContext(Dispatchers.IO) {
         if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null to emptyList()
         val nowMs = System.currentTimeMillis()
+        val builtFor = profileId
+        val generation = kidsAllowGeneration.get()
         val typeStr = mediaType.name
         val isKids = isKidsProfileActive()
         markBusy()
@@ -749,7 +758,14 @@ class SlateRepository(
             providerBit = providerBit,
             categoryId = effectiveFolderCatId,
             nowEpochMs = nowMs,
-        )
+        ).also {
+            // As with Home: a build that raced a profile switch or allowlist edit must not be shown later
+            if (subTab == CatalogSubTab.DISCOVER && it.second.isNotEmpty() &&
+                builtFor == profileId && generation == kidsAllowGeneration.get()
+            ) {
+                discoverFeeds[mediaType] = it.second
+            }
+        }
     }
 
     override suspend fun buildProviderFeed(

@@ -44,6 +44,9 @@ interface SlateRepositoryContract {
 
     /** Home as this profile last saw it, from disk, with what's on now looked up fresh. */
     suspend fun loadSavedHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>>? = null
+
+    /** Last Discover shelves built this process, so Movies and Series can paint instantly while they rebuild. */
+    fun cachedDiscoverFeed(mediaType: MediaType): List<ShelfRowModel>? = null
     suspend fun buildCatalogSectionFeed(mediaType: MediaType, subTab: CatalogSubTab, genreId: Int? = null, providerBit: Long? = null, categoryId: String? = null): Pair<HeroStageModel?, List<ShelfRowModel>>
     suspend fun buildProviderFeed(provider: StreamingProvider): Pair<HeroStageModel?, List<ShelfRowModel>>
     suspend fun buildLibraryFeed(subTab: LibrarySubTab): List<ShelfRowModel>

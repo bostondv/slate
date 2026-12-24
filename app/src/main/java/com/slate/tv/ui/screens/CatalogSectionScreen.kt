@@ -176,8 +176,8 @@ private fun DiscoverPane(
     header: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val steady = remember(mediaType) { SteadyRows() }
-    var first by remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
+    val steady = remember(mediaType) { SteadyRows(repository.cachedDiscoverFeed(mediaType)) }
+    var first by remember(mediaType) { mutableStateOf(steady.rows?.firstPicture()) }
     val focused = remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
     val shown = remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
     val listState = rememberLazyListState()
@@ -189,7 +189,7 @@ private fun DiscoverPane(
     LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
         val feed = repository.buildCatalogSectionFeed(mediaType = mediaType, subTab = CatalogSubTab.DISCOVER).second
         steady.update(feed, refreshNonce)
-        first = feed.firstOrNull { it.vodItems.isNotEmpty() }?.vodItems?.first()
+        first = feed.firstPicture()
     }
     // The picture follows focus once it settles
     LaunchedEffect(focused.value) {
@@ -235,6 +235,8 @@ private fun DiscoverPane(
         }
     }
 }
+
+private fun List<ShelfRowModel>.firstPicture(): MediaCardModel? = firstNotNullOfOrNull { it.vodItems.firstOrNull() }
 
 /** Reads the settled card here so only the picture recomposes when it changes. */
 @Composable

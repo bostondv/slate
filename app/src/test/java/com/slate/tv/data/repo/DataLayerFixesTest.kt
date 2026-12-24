@@ -147,6 +147,24 @@ class DataLayerFixesTest {
     }
 
     @Test
+    fun `a kept Discover page is dropped when the catalogue or profile changes`() = runBlocking {
+        h.provider.account("a").movies = (1..20).map { Triple("$it", "Some Film Number $it", "1") }
+        val a = h.addXtream("a")
+        repo.syncAll()
+        db.openHelper.writableDatabase.execSQL(
+            "UPDATE vod_items SET matchConfidence = 2, tmdbId = rowid, voteCount = 5000, voteAverage = 7.5, popularity = 50, " +
+                "posterUrl = 'p', backdropUrl = 'b', releaseYear = 2020, releaseDate = '2020-01-01', latestReleaseDate = '2020-01-01'",
+        )
+        val built = repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.DISCOVER).second
+        assertTrue(built.isNotEmpty())
+        assertEquals(built, repo.cachedDiscoverFeed(MediaType.MOVIE))
+        assertNull(repo.cachedDiscoverFeed(MediaType.SERIES))
+
+        repo.setPlaylistEnabled(a.id, false)
+        assertNull(repo.cachedDiscoverFeed(MediaType.MOVIE))
+    }
+
+    @Test
     fun `now and next reads only the programmes in its window`() = runBlocking {
         h.addXtream("a")
         repo.syncAll()

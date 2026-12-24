@@ -1,5 +1,7 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.ui.components.SteadyRows
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.background
@@ -121,6 +123,17 @@ fun HomeScreen(
             isLoading = false
         } finally {
             isRefreshing = false
+        }
+    }
+
+    // Once Home is up and quiet, get Movies and Series ready so they open at once
+    LaunchedEffect(isRefreshing, rows.isEmpty()) {
+        if (isRefreshing || rows.isEmpty()) return@LaunchedEffect
+        delay(2_000)
+        for (type in listOf(MediaType.MOVIE, MediaType.SERIES)) {
+            if (repository.cachedDiscoverFeed(type) == null) {
+                repository.buildCatalogSectionFeed(type, CatalogSubTab.DISCOVER)
+            }
         }
     }
 
