@@ -1,6 +1,7 @@
 package com.slate.tv.data.remote
 
 import com.slate.tv.BuildConfig
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.SkipSegment
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -15,7 +16,7 @@ import org.json.JSONObject
 
 /**
  * Where an episode's recap and intro are, from IntroDB (introdb.app, reads need no key). It knows shows by
- * IMDb id, which TMDB supplies. It is told the show and episode number, nothing about the viewer.
+ * IMDb id, which the catalogue or TMDB supplies. It is told the show and episode number, nothing about the viewer.
  */
 class SkipTimesClient(
     client: OkHttpClient,
@@ -27,10 +28,13 @@ class SkipTimesClient(
     private val imdbIds = ConcurrentHashMap<Int, String>()
 
     /** Empty when unknown or on any failure: the episode simply plays without the button. */
-    suspend fun segments(tmdbId: Int, season: Int, episode: Int): List<SkipSegment> = withContext(Dispatchers.IO) {
-        if (tmdbId <= 0 || season <= 0 || episode <= 0 || tmdbKey.isBlank()) return@withContext emptyList()
+    suspend fun segments(tmdbId: Int, season: Int, episode: Int, knownImdbId: String = ""): List<SkipSegment> = withContext(Dispatchers.IO) {
+        if (season <= 0 || episode <= 0) return@withContext emptyList()
         try {
-            val imdbId = imdbIds[tmdbId] ?: imdbId(tmdbId)?.also { imdbIds[tmdbId] = it } ?: return@withContext emptyList()
+            val imdbId = knownImdbId.takeIf { IMDB_ID.matches(it) }
+                ?: imdbIds[tmdbId]
+                ?: imdbId(tmdbId)?.also { imdbIds[tmdbId] = it }
+                ?: return@withContext emptyList()
             val url = introDb.newBuilder()
                 .addQueryParameter("imdb_id", imdbId)
                 .addQueryParameter("season", season.toString())
@@ -46,6 +50,7 @@ class SkipTimesClient(
 
     private fun imdbId(tmdbId: Int): String? {
         val key = tmdbKey.trim()
+        if (key.isEmpty() || !CatalogSource.isTmdbId(tmdbId)) return null
         val bearer = key.contains('.') || key.length > 48
         val url = tmdb.newBuilder().addPathSegments("tv/$tmdbId/external_ids")
             .apply { if (!bearer) addQueryParameter("api_key", key) }

@@ -25,6 +25,7 @@ import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
 import com.slate.tv.domain.CatalogMatcher
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.HeroStageModel
@@ -67,7 +68,7 @@ import java.util.Collections
 import java.util.Locale
 
 /**
- * Pulls the TMDB snapshot, playlist catalogs (Xtream or M3U) and XMLTV guide into Room.
+ * Pulls the catalogue snapshot, playlist catalogs (Xtream or M3U) and XMLTV guide into Room.
  * Owns no user data; every write here is safe to repeat on the next sync.
  */
 internal class CatalogSyncer(
@@ -87,7 +88,18 @@ internal class CatalogSyncer(
     private val epgDao = database.epgDao()
     private val writer = CatalogWriter(database)
 
+    /** Two sources never mix: an update that changes the source starts its catalogue from empty. */
+    internal suspend fun dropOtherSource(source: CatalogSource = CatalogSource.current) {
+        if ((prefs.getString(KEY_CATALOG_SOURCE, null) ?: CatalogSource.TMDB.name) == source.name) return
+        tmdbCatalogDao.clearAll()
+        prefs.edit()
+            .remove(KEY_SNAPSHOT_UPDATED_MS).remove(KEY_SNAPSHOT_ETAG).remove(KEY_SEED_LOADED_MS)
+            .putString(KEY_CATALOG_SOURCE, source.name)
+            .apply()
+    }
+
     internal suspend fun ensureSnapshotLoaded(forceRefresh: Boolean): Int {
+        dropOtherSource()
         val existingCount = tmdbCatalogDao.getCount()
         val lastFetchMs = prefs.getLong(KEY_SNAPSHOT_UPDATED_MS, 0L)
         val lastEtag = prefs.getString(KEY_SNAPSHOT_ETAG, "").orEmpty().trim()
@@ -579,12 +591,7 @@ internal class CatalogSyncer(
                     catchUpChannelIds = catchUpIds,
                     movieMatcher = { title ->
                         movieMatcher.matchEpgMovieTitle(title)?.let { m ->
-                            val backdrop = if (m.backdropPath.isNotBlank()) {
-                                CatalogMatcher.TMDB_BACKDROP_BASE + m.backdropPath
-                            } else {
-                                ""
-                            }
-                            m.tmdbId to backdrop
+                            m.tmdbId to CatalogSource.imageUrl(CatalogMatcher.TMDB_BACKDROP_BASE, m.backdropPath)
                         }
                     },
                 ) { batch ->
@@ -640,6 +647,7 @@ internal class CatalogSyncer(
         internal const val KEY_SNAPSHOT_UPDATED_MS = "snapshot_updated_ms"
         private const val KEY_SEED_LOADED_MS = "catalog_seed_loaded_ms"
         internal const val KEY_SNAPSHOT_ETAG = "snapshot_etag"
+        private const val KEY_CATALOG_SOURCE = "catalog_source"
         internal const val SNAPSHOT_TTL_MS = 24L * 3600L * 1000L
     }
 }

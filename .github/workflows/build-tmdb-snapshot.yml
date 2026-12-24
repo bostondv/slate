@@ -1,4 +1,4 @@
-name: Build Daily TMDB Catalog Snapshot
+name: Build Daily Catalogue Snapshot
 
 on:
   schedule:
@@ -22,8 +22,11 @@ concurrency:
   group: tmdb-snapshot-build
   cancel-in-progress: true
 
+# The catalogue host trusts this file by name, so both sources build here. TheTVDB's job runs only while the
+# repository variable TVDB_CATALOGUE is "on"; TMDB_CATALOGUE "off" stops TMDB's.
 jobs:
   build-snapshot:
+    if: vars.TMDB_CATALOGUE != 'off'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -62,6 +65,51 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CATALOG_ORIGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
           echo "::add-mask::$TOKEN"
           curl -sS --fail-with-body --retry 3 --retry-delay 10 -X PUT "$CATALOG_ORIGIN/v1/catalog.json.gz" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "X-Sha256: $(sha256sum catalog.json.gz | cut -d' ' -f1)" \
+            --data-binary @catalog.json.gz
+
+  build-tvdb:
+    if: vars.TVDB_CATALOGUE == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run snapshot-builder unit tests
+        run: python3 -m unittest discover -s snapshot-builder -p "test_*.py"
+
+      # Titles fetched before, so each run asks TheTVDB only for the ones that changed
+      - name: Restore fetched titles
+        uses: actions/cache@v4
+        with:
+          path: tvdb-cache.json.gz
+          key: tvdb-${{ github.run_id }}
+          restore-keys: tvdb-
+
+      - name: Build TheTVDB catalogue
+        env:
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+        run: |
+          python3 snapshot-builder/build_tvdb_snapshot.py --mode "${{ inputs.mode || 'full' }}" \
+            --out catalog.json.gz --cache tvdb-cache.json.gz
+          cat manifest.json
+
+      - name: Publish to catalog.getslate.fyi
+        env:
+          CATALOG_ORIGIN: https://catalog.getslate.fyi
+        run: |
+          TOKEN=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CATALOG_ORIGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          echo "::add-mask::$TOKEN"
+          curl -sS --fail-with-body --retry 3 --retry-delay 10 -X PUT "$CATALOG_ORIGIN/v1/tvdb/catalog.json.gz" \
             -H "Authorization: Bearer $TOKEN" \
             -H "X-Sha256: $(sha256sum catalog.json.gz | cut -d' ' -f1)" \
             --data-binary @catalog.json.gz

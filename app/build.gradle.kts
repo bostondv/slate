@@ -34,10 +34,11 @@ fun envQuoted(key: String, default: String = ""): String {
 // Store the APK is built for: "direct" (default) or "play" (no prices or purchase links)
 val store = providers.gradleProperty("slate.store").orNull ?: "direct"
 require(store == "direct" || store == "play") { "slate.store must be direct or play, not $store" }
-// "bundled" ships the seed catalogue; "none" ships no TMDB data, key or snapshot address
+// Where title details come from: "bundled" is TMDB, "tvdb" is TheTVDB, "none" ships no catalogue, key or address
 val catalogue = providers.gradleProperty("slate.catalogue").orNull ?: "bundled"
-require(catalogue == "bundled" || catalogue == "none") { "slate.catalogue must be bundled or none, not $catalogue" }
-val noCatalogue = catalogue == "none"
+require(catalogue in listOf("bundled", "tvdb", "none")) { "slate.catalogue must be bundled, tvdb or none, not $catalogue" }
+val seedNames = mapOf("bundled" to "catalog_seed.json", "tvdb" to "catalog_seed_tvdb.json")
+val seedName = seedNames[catalogue]
 
 // The newest "## vYYYY.MM.DD[.N]" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
 val releaseVersion: List<Int> = providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.get()
@@ -63,14 +64,18 @@ android {
         versionName = releaseVersion.joinToString(".")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "TMDB_API_KEY", if (noCatalogue) "\"\"" else envQuoted("TMDB_API_KEY"))
+        buildConfigField("String", "TMDB_API_KEY", if (catalogue == "bundled") envQuoted("TMDB_API_KEY") else "\"\"")
         buildConfigField("String", "STORE", "\"$store\"")
         buildConfigField("String", "CATALOGUE", "\"$catalogue\"")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", envQuoted("OPENSUBTITLES_API_KEY"))
         buildConfigField(
             "String",
             "SNAPSHOT_URL",
-            if (noCatalogue) "\"\"" else envQuoted("SNAPSHOT_URL", "https://catalog.getslate.fyi/v1/catalog.json.gz"),
+            when (catalogue) {
+                "bundled" -> envQuoted("SNAPSHOT_URL", "https://catalog.getslate.fyi/v1/catalog.json.gz")
+                "tvdb" -> envQuoted("TVDB_SNAPSHOT_URL", "https://catalog.getslate.fyi/v1/tvdb/catalog.json.gz")
+                else -> "\"\""
+            },
         )
         // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
         buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))
@@ -78,10 +83,10 @@ android {
         buildConfigField("String", "DEV_XTREAM_PASS", envQuoted("XTREME_PASSWORD"))
     }
 
-    if (noCatalogue) {
-        androidResources {
-            ignoreAssetsPattern = "!catalog_seed.json.gz:!catalog_seed.json:!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
-        }
+    // Only the chosen source's data goes in the APK
+    androidResources {
+        val unused = seedNames.values.filter { it != seedName }.joinToString(":") { "!$it.gz:!$it" }
+        ignoreAssetsPattern = "$unused:!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
     }
 
     // Exported Room schemas feed MigrationTestHelper in instrumented tests
@@ -182,8 +187,8 @@ androidComponents {
 }
 
 // A fresh checkout has no seed (it is gitignored); shipping without it means nothing matches.
-if (!noCatalogue) {
-    val seed = file("src/main/assets/catalog_seed.json.gz")
+if (seedName != null) {
+    val seed = file("src/main/assets/$seedName.gz")
     tasks.configureEach {
         if (name.startsWith("pre") && name.endsWith("Build") && (name.contains("Release") || name.contains("Benchmark"))) {
             doFirst {

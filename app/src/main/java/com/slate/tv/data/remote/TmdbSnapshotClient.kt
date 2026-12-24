@@ -6,6 +6,7 @@ import android.util.JsonToken
 import android.util.Log
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.TmdbCatalogEntity
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.TitleNormalizer
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
@@ -34,7 +35,7 @@ class TmdbSnapshotClient(
 ) {
     /**
      * Streams gzipped `catalog.json.gz` from `BuildConfig.SNAPSHOT_URL` in 500-row batches.
-     * Falls back to bundled `assets/catalog_seed.json.gz` if offline or URL is unavailable.
+     * Falls back to the seed bundled in assets if offline or URL is unavailable.
      */
     suspend fun streamCatalogSnapshot(
         snapshotUrl: String = BuildConfig.SNAPSHOT_URL,
@@ -62,8 +63,9 @@ class TmdbSnapshotClient(
         }
 
         // AAPT decompresses `.gz` assets at build time and drops the suffix, so the packaged
-        // name is usually `catalog_seed.json`; parseSnapshotStream sniffs gzip either way.
-        for (name in listOf(SEED_ASSET_NAME, SEED_ASSET_NAME.removeSuffix(".gz"))) {
+        // name usually ends in `.json`; parseSnapshotStream sniffs gzip either way.
+        val seed = CatalogSource.current.seedAsset
+        for (name in listOf(seed, seed.removeSuffix(".gz"))) {
             val assetStream = try {
                 context.assets.open(name)
             } catch (_: FileNotFoundException) {
@@ -123,7 +125,7 @@ class TmdbSnapshotClient(
         apiKey: String = BuildConfig.TMDB_API_KEY,
     ): TmdbDetailResult? {
         val trimmedKey = apiKey.trim()
-        if (trimmedKey.isEmpty() || tmdbId <= 0) return null
+        if (trimmedKey.isEmpty() || !CatalogSource.isTmdbId(tmdbId)) return null
 
         val endpointType = if (mediaType == "SERIES") "tv" else "movie"
         val append = if (mediaType == "SERIES") "credits,content_ratings" else "credits,release_dates"
@@ -244,6 +246,8 @@ class TmdbSnapshotClient(
         var backdropPath = ""
         var recommendedIdsCsv = ""
         var overview = ""
+        var castCsv = ""
+        var imdbId = ""
 
         reader.beginObject()
         while (reader.hasNext()) {
@@ -284,6 +288,8 @@ class TmdbSnapshotClient(
                     recommendedIdsCsv = reader.readIntCsvSafe()
                 }
                 "overview", "ov" -> overview = reader.readStringSafe()
+                "ca" -> castCsv = reader.readStringSafe()
+                "im" -> imdbId = reader.readStringSafe()
                 else -> reader.skipValue()
             }
         }
@@ -321,6 +327,8 @@ class TmdbSnapshotClient(
             backdropPath = backdropPath,
             recommendedIdsCsv = recommendedIdsCsv,
             overview = overview,
+            castCsv = castCsv,
+            imdbId = imdbId,
         )
     }
 
@@ -368,7 +376,6 @@ class TmdbSnapshotClient(
     companion object {
         private const val TAG = "TmdbSnapshotClient"
         const val DEFAULT_BATCH_SIZE = 500
-        private const val SEED_ASSET_NAME = "catalog_seed.json.gz"
     }
 }
 

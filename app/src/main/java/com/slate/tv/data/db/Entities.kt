@@ -29,7 +29,7 @@ data class PlaylistConfigEntity(
 )
 
 /**
- * Local mirror of the daily pre-baked public TMDB catalog snapshot (~40k worthwhile movies/series).
+ * Local mirror of the daily pre-baked catalogue snapshot, from TMDB or TheTVDB (see CatalogSource).
  * Zero user data; downloaded as a static gzipped JSON artifact.
  */
 @Entity(
@@ -58,12 +58,14 @@ data class TmdbCatalogEntity(
     val providerMask: Long,        // 32-bit ProviderBits
     val microGenreMask: Long,      // 64-bit MicroGenreBits
     val certification: String,     // e.g. "PG-13", "TV-MA"
-    val posterPath: String,        // TMDB relative path e.g. "/abc.jpg"
-    val backdropPath: String,      // TMDB relative path e.g. "/xyz.jpg"
+    val posterPath: String,        // TMDB relative path e.g. "/abc.jpg", or a whole TheTVDB address
+    val backdropPath: String,      // as posterPath
     val recommendedIdsCsv: String, // e.g. "123,456,789"
     val overview: String = "",     // optional short overview / lazy-cached full overview
     val castCsv: String = "",      // lazy-cached top cast names
     val detailFetchedAtMs: Long = 0,
+    /** From TheTVDB's catalogue, for Skip intro. Empty with TMDB, which is asked for it when needed. */
+    @ColumnInfo(defaultValue = "''") val imdbId: String = "",
 )
 
 /**

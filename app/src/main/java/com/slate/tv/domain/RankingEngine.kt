@@ -71,7 +71,11 @@ object RankingEngine {
         return max(MIN_RECENCY_FLOOR, decay).toFloat()
     }
 
+    /** Known, but from a source without ratings: a rated title always scores above zero. */
+    fun isUnrated(voteCount: Int, voteAverage: Float): Boolean = voteCount > 0 && voteAverage <= 0f
+
     fun computeBayesianRating(voteCount: Int, voteAverage: Float): Float {
+        if (isUnrated(voteCount, voteAverage)) return PRIOR_MEAN_RATING
         val count = voteCount.coerceAtLeast(0).toFloat()
         val avg = voteAverage.coerceIn(0f, 10f)
         return (count * avg + PRIOR_VOTE_WEIGHT * PRIOR_MEAN_RATING) / (count + PRIOR_VOTE_WEIGHT)

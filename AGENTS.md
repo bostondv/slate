@@ -55,7 +55,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradl
 ```
 If `snapshot-builder/` changed:
 ```bash
-cd snapshot-builder && python3 -m unittest test_snapshot
+cd snapshot-builder && python3 -m unittest
 ```
 Changes to Home rails, `MediaCards.kt`, `GuideGrid.kt`, `LiveTvScreen.kt`, `SearchScreen.kt`, `DetailScreen.kt` or their models must keep the [Compose stability bar](ARCHITECTURE.md#compose-stability). Audit with:
 ```bash

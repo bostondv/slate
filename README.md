@@ -41,7 +41,7 @@ python3 snapshot-builder/build_snapshot.py --mode quick --out snapshot-builder/o
 
 ```bash
 ./gradlew --no-watch-fs slateLint :app:lintDebug :app:compileDebugKotlin :app:testDebugUnitTest
-cd snapshot-builder && python3 -m unittest test_snapshot
+cd snapshot-builder && python3 -m unittest
 ```
 
 ## Release

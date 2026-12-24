@@ -67,6 +67,8 @@ private val RowTitles = mapOf(
     "Popular New Series" to "Popular new series",
     "Trending Movies" to "Trending movies",
     "Trending Series" to "Trending series",
+    "Popular Movies" to "Popular movies",
+    "Popular Series" to "Popular series",
     "Top Rated Movies" to "Top rated movies",
     "Top Rated Series" to "Top rated series",
     "Live Sports On Now" to "Sports on now",

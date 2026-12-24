@@ -1,5 +1,6 @@
 package com.slate.tv.data.remote
 
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.SkipSegment
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.runBlocking
@@ -48,6 +49,15 @@ class SkipTimesClientTest {
         client.segments(7, 1, 3)
         assertEquals(1, asked.count { it.startsWith("/tv/") })
         assertEquals("/segments?imdb_id=tt0903747&season=1&episode=2", asked[1])
+    }
+
+    @Test
+    fun `an IMDb id from the catalogue saves asking TMDB`() = runBlocking {
+        times = """{"intro":{"start_ms":60000,"end_ms":95000}}"""
+        assertEquals(1, client.segments(CatalogSource.TVDB_ID_BASE + 5, 1, 2, "tt0903747").size)
+        assertEquals(listOf("/segments?imdb_id=tt0903747&season=1&episode=2"), asked)
+        assertEquals(emptyList<SkipSegment>(), client.segments(CatalogSource.TVDB_ID_BASE + 5, 1, 2))
+        assertEquals(1, asked.size)
     }
 
     @Test

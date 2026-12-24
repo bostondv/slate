@@ -1,6 +1,7 @@
 package com.slate.tv.data.remote
 
 import com.slate.tv.BuildConfig
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.MediaType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,7 +49,7 @@ class OpenSubtitlesClient(
         }
 
         val urlBuilder = SUBTITLES_URL.toHttpUrl().newBuilder()
-        if (tmdbId != null && tmdbId > 0) {
+        if (tmdbId != null && CatalogSource.isTmdbId(tmdbId)) {
             if (mediaType == MediaType.SERIES) {
                 urlBuilder.addQueryParameter("parent_tmdb_id", tmdbId.toString())
                 if (seasonNumber > 0) urlBuilder.addQueryParameter("season_number", seasonNumber.toString())

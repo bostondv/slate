@@ -386,7 +386,7 @@ class SlateRepository(
             }
 
             try {
-                // 1. TMDB Catalog Snapshot
+                // 1. Catalogue snapshot
                 _syncProgress.value = SyncProgress(
                     isRunning = true,
                     stage = "Catalog",
@@ -1514,7 +1514,8 @@ class SlateRepository(
     override suspend fun getSkipSegments(request: PlaybackRequest): List<SkipSegment> {
         val tmdbId = request.tmdbId ?: return emptyList()
         if (request.mediaType != MediaType.SERIES || !_playbackSettings.value.offerSkipIntro) return emptyList()
-        return skipTimes.segments(tmdbId, request.seasonNumber, request.episodeNumber)
+        val imdbId = withContext(Dispatchers.IO) { tmdbCatalogDao.getById(tmdbId, "SERIES")?.imdbId.orEmpty() }
+        return skipTimes.segments(tmdbId, request.seasonNumber, request.episodeNumber, imdbId)
     }
 
     override suspend fun markSourceFailed(sourceId: String, errorCode: Int) =

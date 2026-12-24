@@ -13,6 +13,13 @@ import java.time.Instant
 
 class RankingAndRowEngineTest {
 
+    @Test
+    fun `a title from a source without ratings ranks as average, not as bad`() {
+        val unrated = RankingEngine.computeBayesianRating(voteCount = 5000, voteAverage = 0f)
+        assertEquals(RankingEngine.computeBayesianRating(voteCount = 0, voteAverage = 0f), unrated)
+        assertTrue(unrated > RankingEngine.computeBayesianRating(voteCount = 5000, voteAverage = 4f))
+    }
+
     private val nowMs = Instant.parse("2026-12-13T01:00:00Z").toEpochMilli()
 
     private fun makeVod(

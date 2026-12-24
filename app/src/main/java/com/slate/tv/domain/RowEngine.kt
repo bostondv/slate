@@ -23,6 +23,11 @@ object RowEngine {
     private const val SERIES_ACCENT = 0xFF8B5CF6L
     private const val MOVIE_ACCENT = 0xFF0EA5E9L
 
+    // TheTVDB ranks by overall popularity and has no weekly chart
+    private val hasWeeklyChart = CatalogSource.current != CatalogSource.TVDB
+    private val popularLabel = if (hasWeeklyChart) "Trending" else "Popular"
+    private val popularCue = if (hasWeeklyChart) "This Week" else "Most Popular"
+
     private val SPORTS_KEYWORDS = listOf(
         "sport", "espn", "fox sports", "bein", "sky sports", "dazn", "nfl", "nba",
         "mlb", "nhl", "ufc", "soccer", "football", "premier league", "f1", "formula",
@@ -123,7 +128,7 @@ object RowEngine {
             title = "Popular New Movies",
             mediaType = MediaType.MOVIE,
             accentHex = MOVIE_ACCENT,
-            sortCue = "Trending & Recent",
+            sortCue = "$popularLabel & Recent",
             items = gatedMovies.sortedByDescendingOnce {
                 RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
             },
@@ -136,7 +141,7 @@ object RowEngine {
             title = "Popular New Series",
             mediaType = MediaType.SERIES,
             accentHex = SERIES_ACCENT,
-            sortCue = "Trending & Recent",
+            sortCue = "$popularLabel & Recent",
             items = gatedSeries.sortedByDescendingOnce {
                 RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
             },
@@ -146,10 +151,10 @@ object RowEngine {
         addVodCandidate(
             candidates,
             id = "trending_movies",
-            title = "Trending Movies",
+            title = "$popularLabel Movies",
             mediaType = MediaType.MOVIE,
             accentHex = MOVIE_ACCENT,
-            sortCue = "This Week",
+            sortCue = popularCue,
             items = gatedMovies
                 .sortedByDescendingOnce {
                     val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
@@ -161,10 +166,10 @@ object RowEngine {
         addVodCandidate(
             candidates,
             id = "trending_series",
-            title = "Trending Series",
+            title = "$popularLabel Series",
             mediaType = MediaType.SERIES,
             accentHex = SERIES_ACCENT,
-            sortCue = "This Week",
+            sortCue = popularCue,
             items = gatedSeries
                 .sortedByDescendingOnce {
                     val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
@@ -181,7 +186,7 @@ object RowEngine {
             accentHex = MOVIE_ACCENT,
             sortCue = "Highest Rated",
             items = gatedMovies
-                .filter { it.voteCount >= 150 }
+                .filter { it.voteCount >= 150 && it.voteAverage > 0f }
                 .sortedByDescendingOnce { RankingEngine.computeTopRatedScore(it) },
             basePriority = 82f,
             lastWatchedByKey = lastWatchedByKey,
@@ -194,7 +199,7 @@ object RowEngine {
             accentHex = SERIES_ACCENT,
             sortCue = "Highest Rated",
             items = gatedSeries
-                .filter { it.voteCount >= 100 }
+                .filter { it.voteCount >= 100 && it.voteAverage > 0f }
                 .sortedByDescendingOnce { RankingEngine.computeTopRatedScore(it) },
             basePriority = 81f,
             lastWatchedByKey = lastWatchedByKey,
@@ -428,17 +433,17 @@ object RowEngine {
                     "Popular New $label",
                     mediaType,
                     accent,
-                    "Trending & Recent",
+                    "$popularLabel & Recent",
                     gated.sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) },
                     lastWatchedByKey = lastWatchedByKey,
                 )
                 addRowIfViable(
                     rows,
                     "sec_trend_$typeStr",
-                    "Trending $label",
+                    "$popularLabel $label",
                     mediaType,
                     accent,
-                    "This Week",
+                    popularCue,
                     gated.sortedByDescendingOnce { RankingEngine.computeTrendingScore(it) },
                     lastWatchedByKey = lastWatchedByKey,
                 )

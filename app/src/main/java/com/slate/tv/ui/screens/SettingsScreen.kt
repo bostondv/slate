@@ -1,6 +1,7 @@
 package com.slate.tv.ui.screens
 
 import com.slate.tv.ui.components.RequestFocusOnce
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.ChannelGroupModel
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
@@ -420,6 +421,10 @@ fun SettingsScreen(
                 value = "${formatCount(catalogCount)} titles",
                 help = "Updated ${formatWhen(catalogUpdatedMs)}. Press OK to check for newer details.",
             ) { if (!syncProgress.isRunning) scope.launch { repository.syncAll(forceSnapshotRefresh = true) } }
+            val source = CatalogSource.current
+            if (source != CatalogSource.NONE) {
+                rows += SettingRow("credit", "Details and artwork from", source.label, source.credit)
+            }
             rows += SettingRow("privacy", "Privacy", "On this TV", "Your playlist details and history stay on your network.")
         }
     }

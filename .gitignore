@@ -19,7 +19,7 @@ dist/
 
 # Generated local snapshot outputs (published via GitHub Releases, not git)
 snapshot-builder/out/
-app/src/main/assets/catalog_seed.json.gz
+app/src/main/assets/catalog_seed*.json.gz
 
 # IDE & OS
 .idea/

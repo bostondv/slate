@@ -34,6 +34,7 @@ class FormatTest {
     fun rowTitlesAreSentenceCase() {
         assertEquals("New series on HBO & Max", displayRowTitle("New on HBO & Max · Series"))
         assertEquals("Trending movies", displayRowTitle("Trending Movies"))
+        assertEquals("Popular series", displayRowTitle("Popular Series"))
         assertEquals("FR | Films 4K", displayRowTitle("FR | Films 4K"))
     }
 

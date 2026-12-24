@@ -1,5 +1,6 @@
 package com.slate.tv.data.sync
 
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.TraktStatus
 import kotlinx.coroutines.Dispatchers
@@ -230,7 +231,7 @@ class TraktClient(
         episodeNumber: Int = 0,
     ): Boolean = withContext(Dispatchers.IO) {
         val cid = runtimeClientId
-        if (!isConfigured || accessToken.isBlank() || tmdbId <= 0) return@withContext false
+        if (!isConfigured || accessToken.isBlank() || !CatalogSource.isTmdbId(tmdbId)) return@withContext false
 
         val clampedProgress = progressPercent.coerceIn(0f, 100f).toDouble()
         val payload = when (mediaType) {

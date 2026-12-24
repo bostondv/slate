@@ -231,22 +231,22 @@ class CatalogMatcher(
             val latestAdded = group.maxOf { it.entry.addedEpochSec }
 
             val vodItem = if (catalog != null) {
-                val poster = if (catalog.posterPath.isNotBlank()) {
-                    TMDB_POSTER_BASE + catalog.posterPath
-                } else {
+                val poster = CatalogSource.imageUrl(TMDB_POSTER_BASE, catalog.posterPath).ifEmpty {
                     group.firstOrNull { it.entry.streamIcon.isNotBlank() }?.entry?.streamIcon.orEmpty()
                 }
-                val backdrop = if (catalog.backdropPath.isNotBlank()) {
-                    TMDB_BACKDROP_BASE + catalog.backdropPath
+                val backdrop = CatalogSource.imageUrl(TMDB_BACKDROP_BASE, catalog.backdropPath)
+                // TheTVDB has no ratings, so its titles show the playlist's own, as unmatched ones do
+                val rating = if (RankingEngine.isUnrated(catalog.voteCount, catalog.voteAverage)) {
+                    sortedGroup.firstOrNull { it.entry.providerRating > 0f }?.entry?.providerRating ?: 0f
                 } else {
-                    ""
+                    catalog.voteAverage
                 }
                 val latestDate = catalog.latestReleaseDate.ifBlank { catalog.releaseDate }
                 val score = RankingEngine.computePopularNewScore(
                     latestReleaseDate = latestDate,
                     releaseYear = catalog.releaseYear,
                     voteCount = catalog.voteCount,
-                    voteAverage = catalog.voteAverage,
+                    voteAverage = rating,
                     microGenreMask = catalog.microGenreMask,
                     nowEpochMs = nowEpochMs,
                 )
@@ -267,7 +267,7 @@ class CatalogMatcher(
                     categoryName = bestGroup.entry.categoryName,
                     posterUrl = poster,
                     backdropUrl = backdrop,
-                    voteAverage = catalog.voteAverage,
+                    voteAverage = rating,
                     voteCount = catalog.voteCount,
                     popularity = catalog.popularity,
                     runtime = catalog.runtime,

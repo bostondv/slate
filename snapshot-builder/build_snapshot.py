@@ -188,17 +188,17 @@ def redact_secret(text: str, secret: str = "") -> str:
     return cleaned
 
 
-def load_tmdb_api_key(env_path: Optional[Path] = None) -> str:
-    """Read TMDB_API_KEY from environment or .env without ever logging its value."""
-    key = os.environ.get("TMDB_API_KEY", "").strip()
+def load_api_key(name: str, env_path: Optional[Path] = None) -> str:
+    """Read a key from the environment, the repo's .env or the one beside the repo, without ever logging its value."""
+    key = os.environ.get(name, "").strip()
     if key:
         return key
 
-    if env_path is None:
-        env_path = Path(__file__).resolve().parent.parent / ".env"
-
-    if env_path.is_file():
-        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+    root = Path(__file__).resolve().parent.parent
+    for path in [env_path] if env_path is not None else [root / ".env", root.parent / ".env"]:
+        if not path.is_file():
+            continue
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
@@ -207,7 +207,7 @@ def load_tmdb_api_key(env_path: Optional[Path] = None) -> str:
             if "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            if k.strip() == "TMDB_API_KEY":
+            if k.strip() == name:
                 val = v.strip()
                 if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
                     val = val[1:-1]
@@ -215,9 +215,11 @@ def load_tmdb_api_key(env_path: Optional[Path] = None) -> str:
                 if val:
                     return val
 
-    raise RuntimeError(
-        "TMDB_API_KEY not found in environment or .env file."
-    )
+    raise RuntimeError(f"{name} not found in environment or .env file.")
+
+
+def load_tmdb_api_key(env_path: Optional[Path] = None) -> str:
+    return load_api_key("TMDB_API_KEY", env_path)
 
 
 def detect_auth_mode(api_key: str) -> str:
@@ -687,7 +689,11 @@ def build_catalog_item(
 
 
 class TmdbClient:
-    """Thread-safe keep-alive TMDB API client using Python stdlib only."""
+    """Thread-safe keep-alive JSON API client using Python stdlib only."""
+
+    host = TMDB_HOST
+    base_path = TMDB_BASE_PATH
+    service = "TMDB"
 
     def __init__(self, api_key: str, max_retries: int = 4, timeout: float = 15.0) -> None:
         self._api_key = api_key.strip()
@@ -703,7 +709,7 @@ class TmdbClient:
     def _get_conn(self) -> http.client.HTTPSConnection:
         conn = getattr(self._local, "conn", None)
         if conn is None:
-            conn = http.client.HTTPSConnection(TMDB_HOST, timeout=self._timeout)
+            conn = http.client.HTTPSConnection(self.host, timeout=self._timeout)
             self._local.conn = conn
         return conn
 
@@ -717,10 +723,11 @@ class TmdbClient:
             self._local.conn = None
 
     def get_json(self, path: str, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-        """Execute a GET request to TMDB /3/... with retries and 429 backoff."""
+        """GET a path under `base_path`, with retries and 429 backoff."""
         query: Dict[str, Any] = dict(params or {})
         headers = {
             "Accept": "application/json",
+            "Accept-Encoding": "gzip",
             "Connection": "keep-alive",
             "User-Agent": "SlateSnapshotBuilder/1.0",
         }
@@ -730,7 +737,7 @@ class TmdbClient:
             query["api_key"] = self._api_key
 
         qs = urllib.parse.urlencode(query)
-        full_path = f"{TMDB_BASE_PATH}{path}"
+        full_path = f"{self.base_path}{path}"
         if qs:
             full_path = f"{full_path}?{qs}"
 
@@ -745,6 +752,8 @@ class TmdbClient:
                 status = resp.status
 
                 if status == 200:
+                    if resp.getheader("Content-Encoding") == "gzip":
+                        body = gzip.decompress(body)
                     return json.loads(body.decode("utf-8"))
                 if status == 404:
                     return None
@@ -757,7 +766,7 @@ class TmdbClient:
                     time.sleep(wait_s)
                     continue
                 if status in (401, 403):
-                    raise RuntimeError(f"TMDB authentication failed with HTTP {status}.")
+                    raise RuntimeError(f"{self.service} authentication failed with HTTP {status}.")
                 with self._lock:
                     self.errors += 1
                 return None
