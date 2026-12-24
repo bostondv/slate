@@ -188,13 +188,12 @@ internal class CatalogSyncer(
         val partialErrors = ArrayList<String>()
         var lastError: Exception? = null
 
-        for ((idx, playlist) in playlists.withIndex()) {
+        for (playlist in playlists) {
             val prefLang = playlist.preferredLanguage.ifBlank { defaultPreferredLanguage }
-            val prefix = if (playlists.size > 1) "[${idx + 1}/${playlists.size} ${playlist.name}] " else ""
             fun stage(stage: String, detail: String) {
                 _syncProgress.value = _syncProgress.value.copy(
                     stage = stage,
-                    detail = prefix + detail,
+                    detail = detail,
                     snapshotCount = snapshotCount,
                 )
             }

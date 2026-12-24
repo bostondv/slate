@@ -3,6 +3,7 @@ package com.slate.tv.ui.screens
 import androidx.activity.compose.BackHandler
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.cloud.LinkingState
+import com.slate.tv.ui.components.updateProblem
 import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.AccountRepository
 import androidx.compose.runtime.collectAsState
@@ -478,7 +479,7 @@ fun SettingsScreen(
             }
             val status = when {
                 syncProgress.isRunning -> syncProgress.detail.ifBlank { syncProgress.stage }
-                !syncProgress.error.isNullOrBlank() -> "Couldn't update: ${syncProgress.error}"
+                !syncProgress.error.isNullOrBlank() -> updateProblem(syncProgress.error)
                 else -> ""
             }
             if (status.isNotBlank()) {
@@ -503,7 +504,11 @@ fun SettingsScreen(
                     confirmLabel = "Unlink",
                     cancelLabel = "Keep",
                     onConfirm = {
-                        scope.launch { account.unlink() }
+                        scope.launch {
+                            account.unlink()
+                            // The row that was focused is gone
+                            runCatching { sectionRequester.requestFocus() }
+                        }
                         unlinking = false
                     },
                     onDismiss = { unlinking = false },

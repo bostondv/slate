@@ -21,3 +21,4 @@
 ## What usually lies
 - Playback preference toggles can update UI state without propagating to the active playback engine — verify changed settings on actual playback, not just in Settings.
 - Never expose real playlist URLs or Xtream credentials in logs or screenshots.
+- **Plan changes:** after paying, `Plan` shows Premium at the next sync, not the next day. A playlist that never loaded doesn't count toward the Free limit. Closing a limit message returns focus to where it was.

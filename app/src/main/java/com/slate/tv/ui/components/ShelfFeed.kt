@@ -235,6 +235,9 @@ fun ShelfRowSection(
     }
 }
 
+internal fun updateProblem(error: String?): String =
+    error.orEmpty().let { if (it.startsWith("Couldn't")) it else "Couldn't update: $it" }
+
 /** One quiet line while the catalogue syncs or after it fails. It floats; it never pushes content. */
 @Composable
 fun SlateSyncStatusStrip(
@@ -248,7 +251,7 @@ fun SlateSyncStatusStrip(
         text = if (syncProgress.isRunning) {
             syncProgress.detail.ifBlank { syncProgress.stage }
         } else {
-            "Couldn't update the library: $error"
+            updateProblem(error)
         },
         style = SlateTheme.typography.metaTabular,
         color = colors.inkSecondary,

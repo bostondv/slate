@@ -285,8 +285,8 @@ fun HomeScreen(
             SlateSyncStatusStrip(
                 syncProgress = syncProgress,
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = SlateSize.edgeStart - SlateSpace.s8, bottom = SlateSpace.s4),
+                    .align(Alignment.TopEnd)
+                    .padding(end = SlateSize.edgeEnd, top = SlateSpace.s20),
             )
         }
     }

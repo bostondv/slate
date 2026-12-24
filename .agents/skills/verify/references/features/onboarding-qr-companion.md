@@ -24,3 +24,5 @@
 ## What usually lies
 - Opening the QR modal from Backup can display onboarding copy or leave focus behind the scrim — always test both entry points and verify D-pad stays inside the modal.
 - Never log, print, or capture real playlist URLs or Xtream credentials in screenshots or verification reports.
+- **Joining an account:** a TV without a playlist shows `I have an account` when the server says Premium is on sale. It opens the link screen; once approved, the account's playlist arrives and setup closes. Back returns to setup.
+- **Correcting a mistake:** sending new details for the same server or username replaces a playlist whose first load failed. A playlist that has worked, or is still loading, is never replaced.

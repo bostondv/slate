@@ -18,3 +18,4 @@
 ## What usually lies
 - Returning from Detail or Player can leave the vertical feed slightly offset so the top of the Hero or column 0 clips under the collapsed sidebar rail — inspect bounds and a screenshot on return.
 - A background sync finishing while the user is browsing Home must never hijack focus back to the Hero.
+- **Update label:** one line at the top right while the library updates or after it fails; it never covers a poster. While Home has nothing to focus yet, focus returns to Home's content once it loads, unless the viewer has used the rail.
