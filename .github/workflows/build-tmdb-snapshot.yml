@@ -102,6 +102,12 @@ jobs:
             --out catalog.json.gz --cache tvdb-cache.json.gz
           cat manifest.json
 
+      # A day without new ratings must not hold back the catalogue; the last step still reports it
+      - name: Build the ratings
+        id: ratings
+        continue-on-error: true
+        run: python3 snapshot-builder/build_ratings.py --out ratings.json.gz
+
       - name: Publish to catalog.getslate.fyi
         env:
           CATALOG_ORIGIN: https://catalog.getslate.fyi
@@ -109,7 +115,14 @@ jobs:
           TOKEN=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CATALOG_ORIGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
           echo "::add-mask::$TOKEN"
-          curl -sS --fail-with-body --retry 3 --retry-delay 10 -X PUT "$CATALOG_ORIGIN/v1/tvdb/catalog.json.gz" \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "X-Sha256: $(sha256sum catalog.json.gz | cut -d' ' -f1)" \
-            --data-binary @catalog.json.gz
+          for FILE in catalog.json.gz ratings.json.gz; do
+            [ -f "$FILE" ] || continue
+            curl -sS --fail-with-body --retry 3 --retry-delay 10 -X PUT "$CATALOG_ORIGIN/v1/tvdb/$FILE" \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "X-Sha256: $(sha256sum "$FILE" | cut -d' ' -f1)" \
+              --data-binary "@$FILE"
+          done
+
+      - name: Report missing ratings
+        if: steps.ratings.outcome == 'failure'
+        run: exit 1

@@ -200,6 +200,8 @@ data class TitleDetailModel(
     val relatedPlayable: List<MediaCardModel> = emptyList(),
     val resumePositionMs: Long = 0L,
     val resumeEpisodeId: String = "",
+    /** Whose rating it is, when it isn't viewers' own: "critics". */
+    val ratingNote: String = "",
 )
 
 /** A recap or intro the viewer can jump past. */

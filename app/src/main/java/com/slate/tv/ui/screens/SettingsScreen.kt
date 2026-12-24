@@ -425,6 +425,9 @@ fun SettingsScreen(
             if (source != CatalogSource.NONE) {
                 rows += SettingRow("credit", "Details and artwork from", source.label, source.credit)
             }
+            if (source.ratingsLabel.isNotEmpty()) {
+                rows += SettingRow("ratings", "Ratings from", source.ratingsLabel, source.ratingsCredit)
+            }
             rows += SettingRow("privacy", "Privacy", "On this TV", "Your playlist details and history stay on your network.")
         }
     }

@@ -132,12 +132,13 @@ internal class CatalogSyncer(
                         response.isSuccessful -> {
                             val body = response.body ?: throw IOException("Empty snapshot body")
                             val newEtag = response.header("ETag").orEmpty().trim()
+                            val ratings = tmdbSnapshotClient.loadRatings(url = BuildConfig.RATINGS_URL)
                             val inserted = tmdbSnapshotClient.parseSnapshotStream(
                                 rawStream = body.byteStream(),
                                 batchSize = BATCH_SIZE,
                             ) { batch ->
                                 database.withTransaction {
-                                    tmdbCatalogDao.insertBatch(batch)
+                                    tmdbCatalogDao.insertBatch(ratings.addTo(batch))
                                 }
                             }
                             if (inserted > 0) {
@@ -158,12 +159,13 @@ internal class CatalogSyncer(
         }
 
         if (existingCount == 0 || appUpdated || forceRefresh) {
+            val ratings = tmdbSnapshotClient.loadRatings()
             val inserted = tmdbSnapshotClient.streamCatalogSnapshot(
                 snapshotUrl = if (snapshotUrl.isNotEmpty()) "" else snapshotUrl,
                 batchSize = BATCH_SIZE,
             ) { batch ->
                 database.withTransaction {
-                    tmdbCatalogDao.insertBatch(batch)
+                    tmdbCatalogDao.insertBatch(ratings.addTo(batch))
                 }
             }
             if (inserted > 0) {

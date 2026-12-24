@@ -339,12 +339,13 @@ fun GroupHeading(
     }
 }
 
-/** Metadata joined with " · ", the rating in gold. */
+/** Metadata joined with " · ", the rating in gold, then whose rating it is when [ratingNote] says so. */
 @Composable
 fun MetaLine(
     text: String,
     modifier: Modifier = Modifier,
     rating: Float = 0f,
+    ratingNote: String = "",
     leading: (@Composable () -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
@@ -370,6 +371,9 @@ fun MetaLine(
                 Text("·", style = SlateTheme.typography.metaTabular, color = colors.inkMuted)
             }
             Text(stars, style = SlateTheme.typography.metaTabular, color = colors.stateRating)
+            if (ratingNote.isNotEmpty()) {
+                Text(ratingNote, style = SlateTheme.typography.metaTabular, color = colors.inkSecondary)
+            }
         }
     }
 }

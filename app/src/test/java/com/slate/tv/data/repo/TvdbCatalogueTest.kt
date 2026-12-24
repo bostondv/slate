@@ -2,6 +2,7 @@ package com.slate.tv.data.repo
 
 import android.app.Application
 import com.slate.tv.data.db.TmdbCatalogEntity
+import com.slate.tv.data.remote.TitleRatings
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
@@ -9,6 +10,7 @@ import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.RawProviderVodEntry
 import com.slate.tv.domain.SyncProgress
+import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -17,6 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
 
 /** The catalogue written by snapshot-builder/build_tvdb_snapshot.py, read the way the app reads it. */
 @RunWith(RobolectricTestRunner::class)
@@ -60,6 +64,41 @@ class TvdbCatalogueTest {
         assertEquals(8.2f, matrix.voteAverage)
         assertEquals(0f, match(copy.copy(providerRating = 0f)).single().voteAverage)
         assertEquals("SERIES:tmdb:1000000169", match(copy.copy(mediaType = "SERIES", rawTitle = "Little Known")).single().itemKey)
+    }
+
+    @Test
+    fun `ratings join by IMDb id and beat the playlist's`() {
+        val file = """{"version":1,"films":{"tt0133093":7.6},"series":{"tt0133093":9.9,"tt1":8.1}}"""
+        val rows = TitleRatings.parse(file.byteInputStream()).addTo(read())
+        assertEquals(listOf(7.6f, 0f), rows.map { it.voteAverage })
+        val copy = RawProviderVodEntry("1", "MOVIE", "The Matrix (1999)", "mp4", "http://x/1.mp4", "", "1", "Movies", providerRating = 2f)
+        val items = CatalogMatcher(rows).matchAndCollapse(playlistId = 1L, entries = listOf(copy), preferredLanguage = "EN").items
+        assertEquals(7.6f, items.single().voteAverage)
+    }
+
+    @Test
+    fun `hosted ratings are used, and the bundled ones when they fail`() {
+        val server = object : NanoHTTPD("127.0.0.1", 0) {
+            override fun serve(session: IHTTPSession): Response = when (session.uri) {
+                "/good" -> {
+                    val zipped = ByteArrayOutputStream()
+                    GZIPOutputStream(zipped).use { it.write("""{"films":{"tt0133093":7.6},"series":{"tt1":8.1}}""".toByteArray()) }
+                    newFixedLengthResponse(Response.Status.OK, "application/gzip", zipped.toByteArray().inputStream(), zipped.size().toLong())
+                }
+                "/broken" -> newFixedLengthResponse("{\"films\":{")
+                else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "")
+            }
+        }.apply { start() }
+        fun rating(source: CatalogSource, path: String) = TmdbSnapshotClient(h.context)
+            .loadRatings(source, "http://127.0.0.1:${server.listeningPort}/$path").addTo(read()).first().voteAverage
+        try {
+            assertEquals(7.6f, rating(CatalogSource.TVDB, "good"))
+            assertEquals(0f, rating(CatalogSource.TMDB, "good"))
+            val bundled = TmdbSnapshotClient(h.context).loadRatings(CatalogSource.TVDB).addTo(read()).first().voteAverage
+            assertEquals(listOf(bundled, bundled), listOf("broken", "missing").map { rating(CatalogSource.TVDB, it) })
+        } finally {
+            server.stop()
+        }
     }
 
     @Test

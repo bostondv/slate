@@ -62,19 +62,44 @@ class TmdbSnapshotClient(
             }
         }
 
-        // AAPT decompresses `.gz` assets at build time and drops the suffix, so the packaged
-        // name usually ends in `.json`; parseSnapshotStream sniffs gzip either way.
-        val seed = CatalogSource.current.seedAsset
-        for (name in listOf(seed, seed.removeSuffix(".gz"))) {
-            val assetStream = try {
-                context.assets.open(name)
-            } catch (_: FileNotFoundException) {
-                continue
-            }
-            return assetStream.use { parseSnapshotStream(it, batchSize, onBatch) }
-        }
+        openSeed(CatalogSource.current.seedAsset)?.use { return parseSnapshotStream(it, batchSize, onBatch) }
         Log.e(TAG, "No bundled catalog seed in APK; titles cannot be matched")
         return 0
+    }
+
+    /** Ratings for this build's catalogue: the hosted file when [url] is given and works, else the bundled one. */
+    fun loadRatings(source: CatalogSource = CatalogSource.current, url: String = ""): TitleRatings {
+        if (source.ratingsAsset.isEmpty()) return TitleRatings.NONE
+        if (url.isNotBlank()) {
+            try {
+                val request = Request.Builder().url(url).header("User-Agent", "SLATE-TV/0.1").get().build()
+                okHttpClient.newCall(request).execute().use { response ->
+                    val body = response.body
+                    if (response.isSuccessful && body != null) return TitleRatings.parse(unzipped(body.byteStream()))
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Ratings download failed (${e.javaClass.simpleName}); using the bundled ones")
+            }
+        }
+        return openSeed(source.ratingsAsset)?.use { TitleRatings.parse(unzipped(it)) } ?: TitleRatings.NONE
+    }
+
+    /**
+     * AAPT decompresses `.gz` assets at build time and drops the suffix, so the packaged name usually ends in
+     * `.json`; [unzipped] copes with either.
+     */
+    private fun openSeed(asset: String): InputStream? =
+        listOf(asset, asset.removeSuffix(".gz")).firstNotNullOfOrNull { name ->
+            try {
+                context.assets.open(name)
+            } catch (_: FileNotFoundException) {
+                null
+            }
+        }
+
+    private fun unzipped(rawStream: InputStream): InputStream {
+        val buffered = BufferedInputStream(rawStream, 32 * 1024)
+        return if (isGzip(buffered)) GZIPInputStream(buffered, 32 * 1024) else buffered
     }
 
     suspend fun parseSnapshotStream(
@@ -82,11 +107,8 @@ class TmdbSnapshotClient(
         batchSize: Int = DEFAULT_BATCH_SIZE,
         onBatch: suspend (List<TmdbCatalogEntity>) -> Unit,
     ): Int {
-        val buffered = BufferedInputStream(rawStream, 32 * 1024)
-        val effectiveStream = if (isGzip(buffered)) GZIPInputStream(buffered, 32 * 1024) else buffered
-
         var totalCount = 0
-        JsonReader(BufferedReader(InputStreamReader(effectiveStream, StandardCharsets.UTF_8))).use { reader ->
+        JsonReader(BufferedReader(InputStreamReader(unzipped(rawStream), StandardCharsets.UTF_8))).use { reader ->
             reader.isLenient = true
             when (reader.peek()) {
                 JsonToken.BEGIN_ARRAY -> {

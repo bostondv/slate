@@ -9,6 +9,12 @@ enum class CatalogSource(
     val label: String,
     /** The credit this source's terms ask for. */
     val credit: String,
+    /** Bundled ratings, for a source that has none of its own. */
+    val ratingsAsset: String = "",
+    /** Said after a film's rating on its page when it is not viewers' own. */
+    val filmRatingNote: String = "",
+    val ratingsLabel: String = "",
+    val ratingsCredit: String = "",
 ) {
     TMDB(
         seedAsset = "catalog_seed.json.gz",
@@ -19,6 +25,11 @@ enum class CatalogSource(
         seedAsset = "catalog_seed_tvdb.json.gz",
         label = "TheTVDB",
         credit = "Metadata provided by TheTVDB. Please consider adding missing information or subscribing at thetvdb.com.",
+        ratingsAsset = "ratings_seed.json.gz",
+        filmRatingNote = "critics",
+        ratingsLabel = "TVmaze and Wikidata",
+        ratingsCredit = "Series ratings from TVmaze, tvmaze.com (CC BY-SA 4.0). Films show critics' averages from Wikidata. " +
+            "Titles without either show your playlist's rating.",
     ),
     NONE(seedAsset = "", label = "", credit = ""),
     ;

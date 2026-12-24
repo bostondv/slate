@@ -1,6 +1,7 @@
 package com.slate.tv.data.repo
 
 import com.slate.tv.data.remote.SkipTimesClient
+import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.SkipSegment
 import android.content.Context
 import android.content.SharedPreferences
@@ -1077,6 +1078,12 @@ class SlateRepository(
                 relatedPlayable = relatedPlayable,
                 resumePositionMs = if (history != null && !history.completed) history.positionMs else 0L,
                 resumeEpisodeId = history?.resumeEpisodeId().orEmpty(),
+                // The catalogue's own rating, not the playlist's standing in for a missing one
+                ratingNote = if (vod.mediaType == "MOVIE" && catalog != null && catalog.voteAverage > 0f) {
+                    CatalogSource.current.filmRatingNote
+                } else {
+                    ""
+                },
             )
         }
 

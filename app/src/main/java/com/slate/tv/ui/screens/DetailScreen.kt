@@ -377,7 +377,7 @@ private fun DetailHeader(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(SlateSpace.s8))
-            MetaLine(text = meta, rating = card.rating)
+            MetaLine(text = meta, rating = card.rating, ratingNote = model.ratingNote)
             val synopsis = cleanSynopsis(model.overview.ifBlank { card.synopsis })
             if (synopsis.isNotBlank()) {
                 Spacer(Modifier.height(SlateSpace.s8))
