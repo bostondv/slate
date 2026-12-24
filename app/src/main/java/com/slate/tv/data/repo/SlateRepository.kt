@@ -1063,6 +1063,18 @@ class SlateRepository(
         }
     }
 
+    override suspend fun getSeriesEpisodes(itemKey: String): Map<Int, List<EpisodeModel>> =
+        withContext(Dispatchers.IO) {
+            val vod = vodDao.getItem(itemKey) ?: return@withContext emptyMap()
+            if (vod.mediaType != "SERIES") return@withContext emptyMap()
+            if (isKidsProfileActive() && !KidsFilter.isSafeForKids(vod)) return@withContext emptyMap()
+            val history = watchHistoryDao.getForItem(profileId, itemKey)
+            seriesSeasonsCache[itemKey]
+                ?: loadSeriesSeasons(vodDao.getSourcesForItem(itemKey), history).also {
+                    if (it.isNotEmpty()) seriesSeasonsCache[itemKey] = it
+                }
+        }
+
     override suspend fun buildPlaybackRequestForLive(channelKey: String): PlaybackRequest? =
         withContext(Dispatchers.IO) {
             val channel = liveDao.getChannel(channelKey, profileId) ?: return@withContext null

@@ -466,6 +466,7 @@ fun SlateRootApp(
             PlayerScreen(
                 request = activePlayback,
                 playerManager = playerManager,
+                repository = repository,
                 onExit = { viewModel.exitPlayback() },
                 onSaveProgress = { posMs, durMs -> viewModel.savePlaybackProgress(posMs, durMs) },
                 onPlayNextEpisode = { nextEpisode -> viewModel.playNextEpisode(nextEpisode) },

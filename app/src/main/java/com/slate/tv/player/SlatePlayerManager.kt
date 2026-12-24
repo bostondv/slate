@@ -73,6 +73,10 @@ data class TrackOption(
 data class PlayerUiState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    /** Paused on purpose (not buffering, ended or failed). */
+    val isPaused: Boolean = false,
+    /** The stream played to its end. */
+    val hasEnded: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
@@ -153,7 +157,19 @@ class SlatePlayerManager(
         context = appContext,
         onPlayingChanged = { playing ->
             if (_uiState.value.usingVlcFallback) {
-                _uiState.update { it.copy(isPlaying = playing, isBuffering = if (playing) false else it.isBuffering) }
+                _uiState.update {
+                    it.copy(
+                        isPlaying = playing,
+                        isPaused = if (playing) false else it.isPaused,
+                        hasEnded = if (playing) false else it.hasEnded,
+                        isBuffering = if (playing) false else it.isBuffering,
+                    )
+                }
+            }
+        },
+        onPaused = {
+            if (_uiState.value.usingVlcFallback) {
+                _uiState.update { it.copy(isPaused = true) }
             }
         },
         onBufferingChanged = { buffering ->
@@ -199,6 +215,8 @@ class SlatePlayerManager(
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
+                        isPaused = false,
+                        hasEnded = true,
                         isBuffering = false,
                         episodeEnded = request?.mediaType == MediaType.SERIES && request.nextEpisode != null,
                     )
@@ -236,6 +254,7 @@ class SlatePlayerManager(
                     _uiState.update {
                         it.copy(
                             isBuffering = true,
+                            hasEnded = false,
                             episodeEnded = false,
                         )
                     }
@@ -252,6 +271,8 @@ class SlatePlayerManager(
                             isBuffering = false,
                             isPlaying = player.isPlaying,
                             errorMessage = null,
+                            isPaused = !player.playWhenReady,
+                            hasEnded = false,
                             episodeEnded = false,
                             liveChannelUnreachable = false,
                         )
@@ -265,6 +286,8 @@ class SlatePlayerManager(
                         it.copy(
                             isPlaying = false,
                             isBuffering = false,
+                            isPaused = false,
+                            hasEnded = true,
                             episodeEnded = hasNext,
                             showNextEpisodePrompt = false,
                             nextEpisodeCountdownSec = 0,
@@ -290,6 +313,13 @@ class SlatePlayerManager(
                 startPositionTicker()
             } else {
                 syncPositionsFromPlayer(player)
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            val player = exoPlayer ?: return
+            if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING) {
+                _uiState.update { it.copy(isPaused = !playWhenReady) }
             }
         }
 

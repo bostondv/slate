@@ -19,6 +19,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class VlcFallbackEngine(
     context: Context,
     private val onPlayingChanged: (Boolean) -> Unit,
+    private val onPaused: () -> Unit,
     private val onBufferingChanged: (Boolean) -> Unit,
     private val onTimeChanged: (positionMs: Long, durationMs: Long) -> Unit,
     private val onTracksChanged: (audio: List<TrackOption>, subtitles: List<TrackOption>) -> Unit,
@@ -189,7 +190,10 @@ class VlcFallbackEngine(
                         emitTracks(this)
                     }
                     MediaPlayer.Event.Paused -> {
-                        postMain { onPlayingChanged(false) }
+                        postMain {
+                            onPlayingChanged(false)
+                            onPaused()
+                        }
                     }
                     MediaPlayer.Event.TimeChanged -> {
                         val pos = time.coerceAtLeast(0L)

@@ -70,6 +70,9 @@ interface SlateRepositoryContract {
     suspend fun getTitleDetail(itemKey: String): TitleDetailModel?
     suspend fun buildPlaybackRequestForItem(itemKey: String, sourceIndex: Int = 0, episode: EpisodeModel? = null): PlaybackRequest?
     suspend fun buildPlaybackRequestForLive(channelKey: String): PlaybackRequest?
+
+    /** Episodes of a series by season, for the player's previous/next buttons and episode list. */
+    suspend fun getSeriesEpisodes(itemKey: String): Map<Int, List<EpisodeModel>> = emptyMap()
     suspend fun search(query: String): SearchResultsModel
     suspend fun getSearchHistory(): List<String> = emptyList()
     suspend fun recordSearchQuery(query: String): List<String> = emptyList()
