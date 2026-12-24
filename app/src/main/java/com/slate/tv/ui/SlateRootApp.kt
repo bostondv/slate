@@ -22,8 +22,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.slate.tv.ui.screens.LimitPromptPanel
+import com.slate.tv.ui.screens.LinkingScreen
+import com.slate.tv.ui.screens.tvName
+import androidx.compose.ui.platform.LocalContext
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.cloud.AccountRepository
+import com.slate.tv.data.cloud.AccountState
+import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
@@ -106,8 +111,12 @@ fun SlateRootApp(
     LaunchedEffect(uiState.showQrSetup) {
         if (!uiState.showQrSetup) {
             qrSetupFromBackup = false
+            // Joining from first-run setup ends when the account's playlist arrives
+            if (account?.linking?.value == LinkingState.Linked) account.cancelLinking()
         }
     }
+    val linking = account?.linking?.collectAsState()?.value ?: LinkingState.Idle
+    val limitPromptOpen = account?.limitPrompt?.collectAsState()?.value != null
 
     // Hand focus back to whichever layer is on top. Retries because screens load asynchronously
     // and have nothing focusable until their first rows arrive.
@@ -120,6 +129,7 @@ fun SlateRootApp(
         uiState.showProfiles,
         uiState.kidsLiveEditor == null,
         uiState.pinPrompt == null,
+        limitPromptOpen,
     ) {
         if (
             uiState.isBootstrapping ||
@@ -127,9 +137,10 @@ fun SlateRootApp(
             uiState.showQrSetup ||
             uiState.showProfiles ||
             uiState.kidsLiveEditor != null ||
-            uiState.pinPrompt != null
+            uiState.pinPrompt != null ||
+            limitPromptOpen
         ) {
-            if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null) {
+            if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null || limitPromptOpen) {
                 shellOverlayWasOpen = true
             }
             return@LaunchedEffect
@@ -432,7 +443,14 @@ fun SlateRootApp(
             }
 
             // Local Wi-Fi QR Setup screen
-            if (uiState.showQrSetup) {
+            if (uiState.showQrSetup && account != null && linking != LinkingState.Idle) {
+                Box(Modifier.fillMaxSize().background(colors.canvas).padding(start = SlateSize.railCollapsed)) {
+                    LinkingScreen(account, tvName(LocalContext.current))
+                }
+            } else if (uiState.showQrSetup) {
+                val plan = account?.plan?.collectAsState()?.value
+                val signedOut = account?.account?.collectAsState()?.value is AccountState.SignedOut
+                val context = LocalContext.current
                 QrSetupOverlay(
                     setupUrl = setupUrl,
                     syncProgress = syncProgress,
@@ -443,6 +461,11 @@ fun SlateRootApp(
                     },
                     onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
                     isBackupMode = qrSetupFromBackup,
+                    onLinkAccount = if (signedOut && plan?.premiumAvailable == true && !qrSetupFromBackup && activePlaylist == null) {
+                        { account?.startLinking(tvName(context)) }
+                    } else {
+                        null
+                    },
                     modifier = if (activePlayback == null && uiState.pinPrompt == null) {
                         Modifier.trapFocus()
                     } else {

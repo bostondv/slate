@@ -84,9 +84,10 @@ class AccountSyncTest {
             assertNull("sync failed on $name", account.syncStatus.value.error)
         }
 
-        suspend fun addPlaylist(user: String, label: String = user) = db.playlistDao().insertOrReplace(
+        suspend fun addPlaylist(user: String, label: String = user, loaded: Boolean = true) = db.playlistDao().insertOrReplace(
             PlaylistConfigEntity(
                 name = label, protocol = "XTREAM", host = "http://tv.example:8080", username = user, password = "pw-$user",
+                lastSyncEpochMs = if (loaded) 1L else 0L,
             ),
         )
 
@@ -324,6 +325,37 @@ class AccountSyncTest {
         a.link()
         a.save("MOVIE:tmdb:9")
         withTimeout(10_000) { while (cloud.recordsIn("saved") == 0) delay(50) }
+    }
+
+    @Test
+    fun `a playlist that never loaded does not use up the free one`() = runBlocking<Unit> {
+        cloud.limitsEnforced = true
+        val a = tv("a")
+        a.addPlaylist("typo", loaded = false)
+        a.account.refresh()
+        assertNull(a.account.refusalFor("tv.example:8080", "right", ""))
+        a.addPlaylist("right")
+        assertNotNull(a.account.refusalFor("tv.example:8080", "another", ""))
+    }
+
+    @Test
+    fun `paying lifts the free plan on the next sync, not the next day`() = runBlocking<Unit> {
+        cloud.limitsEnforced = true
+        cloud.premium = false
+        val a = tv("a")
+        a.addPlaylist("one")
+        a.account.refresh()
+        a.account.startLinking("a")
+        val waiting = withTimeout(5_000) { a.account.linking.first { it is LinkingState.Waiting } } as LinkingState.Waiting
+        cloud.approve(waiting.code)
+        withTimeout(5_000) { a.account.syncStatus.first { it.phase == SyncStatus.Phase.PAUSED } }
+        assertFalse(a.account.plan.value.premium)
+
+        cloud.premium = true
+        cloud.now += 60_000
+        a.account.syncNow()
+        assertTrue(a.account.plan.value.premium)
+        assertTrue(a.account.canAddPlaylist())
     }
 
     @Test

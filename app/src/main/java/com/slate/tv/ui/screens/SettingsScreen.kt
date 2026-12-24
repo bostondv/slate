@@ -6,8 +6,8 @@ import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.AccountRepository
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.DisposableEffect
-import android.os.Build
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,7 +127,8 @@ fun SettingsScreen(
     var addingTv by remember { mutableStateOf(false) }
     var unlinking by remember { mutableStateOf(false) }
     val update = updateChecker?.available?.collectAsState()?.value
-    val deviceName = Build.MODEL
+    val context = LocalContext.current
+    val deviceName = remember(context) { tvName(context) }
     var catalogCount by remember { mutableIntStateOf(0) }
     var catalogUpdatedMs by remember { mutableLongStateOf(0L) }
     var openRowKey by remember { mutableStateOf<String?>(null) }

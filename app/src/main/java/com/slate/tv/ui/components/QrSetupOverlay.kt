@@ -57,14 +57,16 @@ fun QrSetupOverlay(
     onDismiss: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     isBackupMode: Boolean = false,
+    /** For a TV joining an account that already has playlists; null hides the choice. */
+    onLinkAccount: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     val closeButtonRequester = remember { FocusRequester() }
     var overlayHasFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isBackupMode, canDismiss) {
-        if (canDismiss && (isBackupMode || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
+    LaunchedEffect(isBackupMode, canDismiss, onLinkAccount != null) {
+        if ((canDismiss || onLinkAccount != null) && (isBackupMode || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
             repeat(8) {
                 if (overlayHasFocus) return@LaunchedEffect
                 runCatching { closeButtonRequester.requestFocus() }
@@ -161,6 +163,12 @@ fun QrSetupOverlay(
                         onClick = onDismiss,
                         modifier = Modifier.focusRequester(closeButtonRequester),
                     ) { ink -> ActionLabel("Close", ink) }
+                }
+                if (onLinkAccount != null) {
+                    SlateActionButton(
+                        onClick = onLinkAccount,
+                        modifier = if (canDismiss) Modifier else Modifier.focusRequester(closeButtonRequester),
+                    ) { ink -> ActionLabel("I have an account", ink) }
                 }
                 if (!isBackupMode && BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
                     SlateActionButton(onClick = onLoadDevPlaylist) { ink -> ActionLabel("Load the development playlist", ink) }

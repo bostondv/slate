@@ -131,6 +131,11 @@ private fun Words(text: String) {
     )
 }
 
+/** The name the owner gave this TV in Android's settings, or its model. */
+internal fun tvName(context: android.content.Context): String =
+    android.provider.Settings.Global.getString(context.contentResolver, "device_name")?.trim()
+        ?.ifBlank { null } ?: android.os.Build.MODEL
+
 /** Linking this TV, from Starting through to Linked, Expired or Failed. Shown while linking isn't Idle. */
 @Composable
 internal fun LinkingScreen(account: AccountRepository, deviceName: String) {
@@ -168,7 +173,14 @@ internal fun LinkingScreen(account: AccountRepository, deviceName: String) {
             focusKey = "failed",
         ) { Words(linking.message) }
         LinkingState.Linked -> QrScreen("This TV is linked", null, cancel, "Done", focusKey = "linked") {
-            Words("Playlists, profiles, history and favorites now stay the same on your TVs.")
+            val plan by account.plan.collectAsState()
+            Words(
+                if (plan.premium || !plan.limitsEnforced) {
+                    "Playlists, profiles, history and favorites now stay the same on your TVs."
+                } else {
+                    "Everything on this TV stays as it is. The free plan doesn't sync between TVs."
+                },
+            )
         }
     }
 }
