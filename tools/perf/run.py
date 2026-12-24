@@ -26,7 +26,6 @@ import report
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 APP, TEST, OWNER_APP = "com.slate.tv.perf", "com.slate.tv.benchmark", "com.slate.tv"
-FORBIDDEN_HOSTS = ("192.0.2.45",)
 RECEIVER = APP + "/com.slate.tv.perf.PerfHookReceiver"
 RUNNER = TEST + "/androidx.test.runner.AndroidJUnitRunner"
 DEVICE_OUT = "/sdcard/Android/media/" + TEST
@@ -51,9 +50,18 @@ def sdk():
     sys.exit("Android SDK not found; set ANDROID_HOME")
 
 
+def forbidden_hosts():
+    """TVs these runs must never touch, one address per line in the untracked .perf-forbidden-hosts."""
+    try:
+        with open(os.path.join(ROOT, ".perf-forbidden-hosts"), encoding="utf-8") as lines:
+            return [line.strip() for line in lines if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
 class Device:
     def __init__(self, serial):
-        if any(host in serial for host in FORBIDDEN_HOSTS):
+        if any(host in serial for host in forbidden_hosts()):
             sys.exit("refusing to run on %s" % serial)
         self.serial = serial
         self.adb_path = os.path.join(sdk(), "platform-tools", "adb")

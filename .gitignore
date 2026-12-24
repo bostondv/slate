@@ -28,3 +28,8 @@ app/src/main/assets/*_seed*.json.gz
 __pycache__/
 *.pyc
 .pytest_cache/
+.kotlin/
+.wrangler/
+
+# Addresses of TVs the perf tool must never run on
+.perf-forbidden-hosts
