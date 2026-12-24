@@ -759,6 +759,16 @@ interface EpgDao {
     @Query(
         """
         SELECT * FROM epg_programmes
+        WHERE epgChannelId IN (:channelIds)
+        AND +endEpochMs > :windowStartMs AND startEpochMs <= :windowEndMs
+        ORDER BY epgChannelId, startEpochMs
+        """,
+    )
+    suspend fun getProgrammesInWindowFor(channelIds: List<String>, windowStartMs: Long, windowEndMs: Long): List<EpgProgrammeEntity>
+
+    @Query(
+        """
+        SELECT * FROM epg_programmes
         WHERE epgChannelId IN (:epgChannelIds) AND endEpochMs > :windowStartMs AND startEpochMs < :windowEndMs
         ORDER BY epgChannelId, startEpochMs ASC
         """,

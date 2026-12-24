@@ -100,9 +100,16 @@ fun HomeScreen(
     }
 
     LaunchedEffect(syncProgress.lastSyncMs, syncProgress.isRunning, refreshNonce) {
-        if (rows.isEmpty()) isLoading = true
         isRefreshing = true
         try {
+            if (rows.isEmpty()) {
+                isLoading = true
+                repository.loadSavedHomeFeed()?.let { (hero, savedRows) ->
+                    rows = savedRows
+                    activeHero = hero
+                    isLoading = false
+                }
+            }
             val (hero, feedRows) = repository.buildHomeFeed()
             rows = feedRows
             if (activeHero == null || (hero != null && pendingHeroFlow.value == null)) {

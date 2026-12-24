@@ -1,19 +1,27 @@
 package com.slate.tv.data.repo
 
-import com.slate.tv.data.db.EpgProgrammeEntity
 import android.app.Application
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.slate.tv.data.db.EpgProgrammeEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.LiveSubTab
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.Redactor
+import com.slate.tv.domain.ShelfCardStyle
+import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.TextCleaner
+import com.slate.tv.ui.components.toHeroStageModel
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -99,6 +107,43 @@ class DataLayerFixesTest {
         }
         val live = repo.getLiveCategories().first { it.playlistId == b.id }
         assertEquals(listOf("B Two"), repo.getLiveChannels(LiveSubTab.CATEGORIES, live.key).map { it.channelName })
+    }
+
+    @Test
+    fun `saved Home returns for its own profile with live channels looked up fresh`() = runBlocking {
+        val a = h.addXtream("a")
+        repo.syncAll()
+        val profile = repo.activeProfileId.value
+        val channel = repo.getLiveChannels(LiveSubTab.ALL).first()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.filesDir, "home_feed.json")
+        val store = HomeFeedStore(file)
+        val card = MediaCardModel(
+            itemKey = "MOVIE:raw:1", mediaType = MediaType.MOVIE, tmdbId = null, title = "Saved \"film\"", year = 2024, rating = 7.5f,
+            runtime = 100, posterUrl = "p", backdropUrl = "b", qualityBadge = "4K", sourceCount = 2, progressFraction = 0.25f,
+        )
+        val hero = card.toHeroStageModel()
+        val rows = listOf(
+            ShelfRowModel("m", "Films", MediaType.MOVIE, 1L, "", ShelfCardStyle.POSTER_2_3, vodItems = listOf(card)),
+            ShelfRowModel(
+                "l", "On TV now", MediaType.LIVE_TV, 1L, "", ShelfCardStyle.LIVE_16_9,
+                liveItems = listOf(channel.copy(nowTitle = "Yesterday's show")),
+            ),
+        )
+        store.save(profile, false, hero, rows)
+
+        assertTrue(channel.streamUrl.isNotBlank())
+        assertTrue(channel.streamUrl !in file.readText() && "http" !in file.readText())
+        assertNull(store.load(profile + 1, false))
+        assertNull(store.load(profile, true))
+
+        val (savedHero, savedRows) = repo.loadSavedHomeFeed()!!
+        assertEquals(hero, savedHero)
+        assertEquals(listOf(card), savedRows[0].vodItems)
+        assertEquals(channel, savedRows[1].liveItems.single().copy(progressFraction = channel.progressFraction, remainingLabel = channel.remainingLabel))
+
+        repo.deletePlaylist(a.id)
+        assertTrue(!file.exists())
     }
 
     @Test

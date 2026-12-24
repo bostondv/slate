@@ -523,7 +523,33 @@ class SlateRepository(
 
     @Volatile
     override var cachedHomeFeed: Pair<HeroStageModel?, List<ShelfRowModel>>? = null
-        private set
+        private set(value) {
+            field = value
+            if (value == null) homeStore.clear()
+        }
+
+    private val homeStore = HomeFeedStore(java.io.File(context.filesDir, "home_feed.json"))
+
+    override suspend fun loadSavedHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>>? =
+        withContext(Dispatchers.IO) {
+            val forProfile = profileId
+            val isKids = isKidsProfileActive()
+            val saved = homeStore.load(forProfile, isKids) ?: return@withContext null
+            if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null
+            val nowMs = System.currentTimeMillis()
+            val channels = saved.shelves.flatMap { it.channelKeys }.distinct().chunked(500)
+                .flatMap { liveDao.getChannelsByKeys(it, forProfile) }
+                .associateBy { it.channelKey }
+            val programmes = channels.values.map { it.epgChannelId }.filter { it.isNotBlank() }.distinct().chunked(500)
+                .flatMap { epgDao.getProgrammesInWindowFor(it, nowMs, nowMs + 3 * 3600_000L) }
+                .groupBy { it.epgChannelId }
+            val rows = saved.shelves.mapNotNull { shelf ->
+                val live = shelf.channelKeys.mapNotNull { channels[it] }
+                    .map { RowEngine.toLiveCard(it, programmes[it.epgChannelId].orEmpty(), emptyMap(), nowMs) }
+                shelf.row.copy(liveItems = live).takeIf { it.vodItems.isNotEmpty() || live.isNotEmpty() }
+            }
+            if (forProfile != profileId || rows.isEmpty()) null else saved.hero to rows
+        }
 
     override suspend fun buildHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>> =
         withContext(Dispatchers.IO) homeFeed@{
@@ -596,7 +622,12 @@ class SlateRepository(
             ).also {
                 // A build that raced a profile switch or allowlist edit must not be replayed later
                 val current = builtFor == profileId && generation == kidsAllowGeneration.get()
-                if (it.second.isNotEmpty() && current) cachedHomeFeed = it
+                if (it.second.isNotEmpty() && current) {
+                    cachedHomeFeed = it
+                    runCatching { homeStore.save(builtFor, isKids, it.first, it.second) }
+                    // A reset that landed while the file was being written wins
+                    if (cachedHomeFeed !== it) homeStore.clear()
+                }
             }
         }
 
