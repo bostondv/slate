@@ -47,6 +47,9 @@ interface SlateRepositoryContract {
 
     /** Last Discover shelves built this process, so Movies and Series can paint instantly while they rebuild. */
     fun cachedDiscoverFeed(mediaType: MediaType): List<ShelfRowModel>? = null
+
+    /** The last full channel list, shown while a fresh one loads. */
+    fun cachedLiveChannels(): List<LiveCardModel>? = null
     suspend fun buildCatalogSectionFeed(mediaType: MediaType, subTab: CatalogSubTab, genreId: Int? = null, providerBit: Long? = null, categoryId: String? = null): Pair<HeroStageModel?, List<ShelfRowModel>>
     suspend fun buildProviderFeed(provider: StreamingProvider): Pair<HeroStageModel?, List<ShelfRowModel>>
     suspend fun buildLibraryFeed(subTab: LibrarySubTab): List<ShelfRowModel>

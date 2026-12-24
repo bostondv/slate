@@ -1,5 +1,6 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.ui.components.SteadyRows
@@ -126,7 +127,7 @@ fun HomeScreen(
         }
     }
 
-    // Once Home is up and quiet, get Movies and Series ready so they open at once
+    // Once Home is up and quiet, get Movies, Series and Live TV ready so they open at once
     LaunchedEffect(isRefreshing, rows.isEmpty()) {
         if (isRefreshing || rows.isEmpty()) return@LaunchedEffect
         delay(2_000)
@@ -135,6 +136,7 @@ fun HomeScreen(
                 repository.buildCatalogSectionFeed(type, CatalogSubTab.DISCOVER)
             }
         }
+        if (repository.cachedLiveChannels() == null) repository.getLiveChannels(LiveSubTab.ALL)
     }
 
     // 180ms D-pad focus settle debounce without recomposing HomeScreen on every focus tap

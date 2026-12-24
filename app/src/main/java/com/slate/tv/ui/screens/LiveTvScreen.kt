@@ -111,9 +111,9 @@ fun LiveTvScreen(
     var selectedSubTab by remember { mutableStateOf(LiveSubTab.ALL) }
     var categories by remember { mutableStateOf<List<LiveCategoryEntity>>(emptyList()) }
     var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
-    var channels by remember { mutableStateOf<List<LiveCardModel>>(emptyList()) }
-    var selectedChannel by remember { mutableStateOf<LiveCardModel?>(null) }
-    var isLoading by remember { mutableStateOf(true) }
+    var channels by remember { mutableStateOf(repository.cachedLiveChannels().orEmpty()) }
+    var selectedChannel by remember { mutableStateOf(channels.firstOrNull()) }
+    var isLoading by remember { mutableStateOf(channels.isEmpty()) }
 
     val channelRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var lastChannelRequester by remember { mutableStateOf<FocusRequester?>(null) }
@@ -145,6 +145,7 @@ fun LiveTvScreen(
             return@LaunchedEffect
         }
         if (selectedSubTab == LiveSubTab.CATEGORIES && !categoriesLoaded) return@LaunchedEffect
+        if (selectedSubTab == LiveSubTab.ALL) repository.cachedLiveChannels()?.let { channels = it }
         isLoading = channels.isEmpty()
         val category = selectedCategory(categories, selectedCategoryKey)
             .takeIf { selectedSubTab == LiveSubTab.CATEGORIES }

@@ -533,8 +533,19 @@ class SlateRepository(
             if (value == null) {
                 homeStore.clear()
                 discoverFeeds.clear()
+                allChannels = null
             }
         }
+
+    @Volatile
+    private var allChannels: List<LiveCardModel>? = null
+
+    @Volatile
+    private var allChannelsAtMs = 0L
+
+    // Older than this, too many shows would have changed
+    override fun cachedLiveChannels(): List<LiveCardModel>? =
+        allChannels?.takeIf { System.currentTimeMillis() - allChannelsAtMs < 20 * 60_000L }
 
     private val discoverFeeds = java.util.concurrent.ConcurrentHashMap<MediaType, List<ShelfRowModel>>()
 
@@ -923,6 +934,8 @@ class SlateRepository(
         withContext(Dispatchers.IO) {
             if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
             val nowMs = System.currentTimeMillis()
+            val builtFor = profileId
+            val generation = kidsAllowGeneration.get()
             val isKids = isKidsProfileActive()
             var channels = when (subTab) {
                 LiveSubTab.FAVORITES -> liveDao.getActiveFavoriteChannels(profileId)
@@ -963,6 +976,12 @@ class SlateRepository(
 
             channels.map { ch ->
                 RowEngine.toLiveCard(ch, epgMap[ch.epgChannelId].orEmpty(), movieByTmdb, nowMs)
+            }.also {
+                // Same rule as Discover: never keep a list that raced a profile switch or allowlist edit
+                if (subTab == LiveSubTab.ALL && builtFor == profileId && generation == kidsAllowGeneration.get()) {
+                    allChannels = it
+                    allChannelsAtMs = nowMs
+                }
             }
         }
 
@@ -1454,7 +1473,9 @@ class SlateRepository(
             if (isKidsProfileActive()) {
                 return@withContext liveDao.getChannel(channelKey, profileId)?.isFavorite ?: false
             }
-            activity.toggleFavoriteChannel(channelKey)
+            activity.toggleFavoriteChannel(channelKey).also { favorite ->
+                allChannels = allChannels?.map { if (it.channelKey == channelKey) it.copy(isFavorite = favorite) else it }
+            }
         }
 
     override suspend fun recordVodProgress(

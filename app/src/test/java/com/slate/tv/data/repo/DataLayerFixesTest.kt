@@ -175,11 +175,14 @@ class DataLayerFixesTest {
         repo.syncAll()
         suspend fun shown() = repo.getLiveChannels(LiveSubTab.ALL).map { it.channelName }.toSet()
         assertEquals(setOf("News One", "Sport One", "Sport Two"), shown())
+        assertEquals(3, repo.cachedLiveChannels()?.size)
 
         val sport = repo.getChannelGroups().single { "UK| SPORT" in it.names }
         assertEquals(2, sport.channels)
         repo.toggleFavoriteChannel(repo.getLiveChannels(LiveSubTab.ALL).single { it.channelName == "Sport Two" }.channelKey)
+        assertEquals(listOf("Sport Two"), repo.cachedLiveChannels()?.filter { it.isFavorite }?.map { it.channelName })
         repo.setChannelGroupsHidden(listOf(sport), true)
+        assertNull(repo.cachedLiveChannels())
 
         assertEquals(setOf("News One", "Sport Two"), shown())
         assertEquals(setOf("News One", "Sport Two"), repo.getGuideChannels().map { it.name }.toSet())
