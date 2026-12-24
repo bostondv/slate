@@ -280,8 +280,12 @@ def measure_startup(device, iterations, compilation):
         device.require_unused()
         device.adb("logcat", "-c", check=False)
         device.shell("am start -W -n %s/com.slate.tv.MainActivity" % APP)
-        time.sleep(7)
-        log = device.adb("logcat", "-d", "-s", "ActivityTaskManager:I")
+        # "Fully drawn" waits for the shelves, which can take many seconds on a full catalogue
+        for _ in range(40):
+            time.sleep(1)
+            log = device.adb("logcat", "-d", "-s", "ActivityTaskManager:I")
+            if "Fully drawn %s/" % APP in log:
+                break
         for label, values in (("Displayed", launched), ("Fully drawn", drawn)):
             match = re.search(r"%s %s/\S+.*?\+(?:(\d+)s)?(\d+)ms" % (label, re.escape(APP)), log)
             if match:

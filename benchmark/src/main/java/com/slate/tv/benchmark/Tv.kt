@@ -6,6 +6,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import org.json.JSONObject
@@ -20,7 +21,10 @@ private val RAIL = listOf("Search", "Home", "Live TV", "Movies", "Series", "Stre
 /** Drives the app like a remote. Every key press first checks our app is still in front. */
 object Tv {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    val device: UiDevice = UiDevice.getInstance(instrumentation)
+    val device: UiDevice = UiDevice.getInstance(instrumentation).also {
+        // Screens with progress animations never go idle; don't stall each lookup for the default 10 s
+        Configurator.getInstance().waitForIdleTimeout = 300
+    }
 
     /** Dismisses the screensaver; harmless when already awake. */
     fun wake() {
@@ -110,7 +114,7 @@ object Tv {
     }
 
     /** Selects a sidebar destination and waits for focus to land in its content. */
-    fun goTo(destination: String, settleMs: Long = 2500) {
+    fun goTo(destination: String, settleMs: Long = 1500) {
         var at = openRail()
         val want = RAIL.indexOf(destination)
         repeat(12) {
@@ -120,7 +124,19 @@ object Tv {
             at = railIndexWithin(1500) ?: openRail()
         }
         check(at == want) { "could not reach $destination" }
-        press(KeyEvent.KEYCODE_DPAD_CENTER, settleMs)
+        press(KeyEvent.KEYCODE_DPAD_CENTER, 400)
+        awaitContentFocus()
+        SystemClock.sleep(settleMs)
+    }
+
+    /** Screens take seconds to load on the Streamer and keep focus on the sidebar until then. */
+    private fun awaitContentFocus(timeoutMs: Long = 30_000) {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            if (runCatching { focused() != null && railIndex() == null }.getOrDefault(false)) return
+            SystemClock.sleep(200)
+        }
+        error("content never took focus")
     }
 
     /** A freshly composed screen: leave it and come back, so scroll and focus start at the top. */
