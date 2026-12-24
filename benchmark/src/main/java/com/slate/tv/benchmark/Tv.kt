@@ -90,6 +90,8 @@ object Tv {
         val inRail = runCatching { node.visibleBounds.left < device.displayWidth * 0.015 }.getOrDefault(false)
         if (!inRail) return null
         val names = labels(node)
+        // The avatar is labelled with the profile's name, which may itself be "Home"
+        if ("Switch Profile" in names) return RAIL.indexOf("profile")
         val index = RAIL.indexOfFirst { it in names }
         return if (index >= 0) index else RAIL.indexOf("profile")
     }
@@ -121,8 +123,15 @@ object Tv {
         repeat(12) {
             if (at == want) return@repeat
             press(if (want > at) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP, 300)
-            // Accessibility can lag a busy main thread; re-open the rail if focus really left it
-            at = railIndexWithin(1500) ?: openRail()
+            // Accessibility can lag a busy main thread: wait for focus to be seen to move before
+            // pressing again, and re-open the rail if it really left
+            val end = SystemClock.uptimeMillis() + 2000
+            var now = railIndex()
+            while ((now == null || now == at) && SystemClock.uptimeMillis() < end) {
+                SystemClock.sleep(150)
+                now = railIndex()
+            }
+            at = now ?: openRail()
         }
         check(at == want) { "could not reach $destination: rail index $at, focus ${focusedLabels()}" }
         press(KeyEvent.KEYCODE_DPAD_CENTER, 400)
