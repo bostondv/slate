@@ -219,27 +219,28 @@ for (n, item) in spec.posters.enumerated() {
     let b = context(1280, 720)
     fill(b, CGRect(x: 0, y: 0, width: 1280, height: 720), hex(p[0]))
     compose(b, CGRect(x: 500, y: 0, width: 780, height: 720), family, p, &brng)
-    fill(b, CGRect(x: 496, y: 0, width: 4, height: 720), hex(p[1], 0.35))
-    for i in 0..<3 { fill(b, CGRect(x: 72 + CGFloat(i) * 52, y: 76, width: 38, height: 12), hex(p[[2, 1, 3][i]])) }
+    // Fade the composition in from the left, so no edge shows behind the app's own scrim
+    let ground = hex(p[0])
+    let fade = CGGradient(colorsSpace: ground.colorSpace, colors: [ground, ground.copy(alpha: 0)!] as CFArray, locations: [0, 1])!
+    b.drawLinearGradient(fade, start: CGPoint(x: 500, y: 0), end: CGPoint(x: 700, y: 0), options: [])
     write(b, "\(out)/\(item.id)b.jpg", jpeg: true)
 }
 
 // Channel logos: transparent PNG, one geometric mark plus a condensed name
 for (n, item) in spec.logos.enumerated() {
-    let p = palettes[n % palettes.count]
     let accent = [0xE5483B, 0x22C55E, 0x3B82F6, 0xF2C14E, 0x53C3C9, 0x9B7BB8][n % 6] as UInt32
     let c = context(400, 225)
     switch n % 5 {
     case 0: diamond(c, 200, 74, 56, hex(accent))
-    case 1: disc(c, 200, 74, 50, hex(accent)); disc(c, 220, 66, 30, hex(p[0]))
-    case 2: for i in 0..<3 { fill(c, CGRect(x: 148 + CGFloat(i) * 38, y: 30 + CGFloat(i) * 14, width: 28, height: 88 - CGFloat(i) * 14), hex(i == 1 ? 0xF4F2EC : accent)) }
-    case 3: ring(c, 200, 74, 46, 18, hex(accent)); disc(c, 200, 74, 14, hex(0xF4F2EC))
+    case 1: disc(c, 200, 74, 50, hex(accent)); disc(c, 220, 66, 30, hex(0xF4F2EC))
+    case 2: for i in 0..<3 { fill(c, CGRect(x: 148 + CGFloat(i) * 38, y: 30 + CGFloat(i) * 14, width: 28, height: 88 - CGFloat(i) * 14), hex(i == 1 ? 0x141417 : accent)) }
+    case 3: ring(c, 200, 74, 46, 18, hex(accent)); disc(c, 200, 74, 14, hex(0x141417))
     default: poly(c, [CGPoint(x: 150, y: 122), CGPoint(x: 200, y: 26), CGPoint(x: 250, y: 122)], hex(accent))
     }
     let name = item.title.uppercased()
     let size: CGFloat = name.count > 12 ? 40 : 50
     let font = CTFontCreateWithName("HelveticaNeue-CondensedBold" as CFString, size, nil)
     let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: [.font: font, .kern: 2])), nil, nil, nil)
-    line(c, name, (400 - CGFloat(width)) / 2, 188, size, hex(0xF4F2EC), 2)
+    line(c, name, (400 - CGFloat(width)) / 2, 188, size, hex(0x141417), 2)
     write(c, "\(out)/\(item.id).png", jpeg: false)
 }
