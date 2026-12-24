@@ -24,6 +24,8 @@ data class PlaylistConfigEntity(
     val liveCount: Int = 0,
     /** Higher wins when the same title or channel exists in more than one playlist. */
     @ColumnInfo(defaultValue = "0") val priority: Int = 0,
+    /** Identity of this playlist on every TV of a household; assigned lazily, never shown. */
+    @ColumnInfo(defaultValue = "''") val syncId: String = "",
 )
 
 /**
@@ -112,7 +114,10 @@ data class VodItemEntity(
 
 @Entity(
     tableName = "vod_sources",
-    indices = [Index(value = ["itemKey", "sourceRank"])],
+    indices = [
+        Index(value = ["itemKey", "sourceRank"]),
+        Index(value = ["playlistId", "categoryId"]),
+    ],
 )
 data class VodSourceEntity(
     @PrimaryKey val sourceId: String, // "${playlistId}:${mediaType}:${streamId}"
@@ -129,6 +134,8 @@ data class VodSourceEntity(
     val lastErrorCode: Int = 0,
     val lastVerifiedWidth: Int = 0,
     val lastVerifiedHeight: Int = 0,
+    /** Provider category this copy is listed in, so merged titles appear in each playlist's folder. */
+    @ColumnInfo(defaultValue = "''") val categoryId: String = "",
 )
 
 @Entity(
@@ -140,7 +147,26 @@ data class LiveCategoryEntity(
     val categoryId: String,
     val name: String,
     val sortOrder: Int,
-)
+) {
+    /** Unique across playlists: use for lazy-list keys and as the `categoryId` passed to the repository. */
+    val key: String get() = CategoryKey.of(playlistId, categoryId)
+}
+
+/**
+ * Providers number categories independently, so a bare category id is ambiguous with two playlists.
+ * A key is `<playlistId>US<categoryId>`; a value without the separator is a bare id from any playlist.
+ */
+object CategoryKey {
+    private const val SEPARATOR = '\u001f'
+    fun of(playlistId: Long, categoryId: String) = "$playlistId$SEPARATOR$categoryId"
+
+    /** (playlistId or 0 for any, categoryId) */
+    fun parse(value: String): Pair<Long, String> {
+        val cut = value.indexOf(SEPARATOR)
+        if (cut < 0) return 0L to value
+        return (value.substring(0, cut).toLongOrNull() ?: 0L) to value.substring(cut + 1)
+    }
+}
 
 @Entity(
     tableName = "vod_categories",
@@ -152,7 +178,9 @@ data class VodCategoryEntity(
     val categoryId: String,
     val name: String,
     val sortOrder: Int,
-)
+) {
+    val key: String get() = CategoryKey.of(playlistId, categoryId)
+}
 
 @Entity(
     tableName = "live_channels",
@@ -211,6 +239,7 @@ data class ProfileEntity(
     val pinHash: String = "",
     val accentHex: Long = 0xFF3B82F6L,
     val createdAtMs: Long = 0,
+    @ColumnInfo(defaultValue = "''") val syncId: String = "",
 ) {
     companion object {
         /** Seeded by the v1→v2 migration and on fresh installs; owns all pre-profile data. */
@@ -248,6 +277,11 @@ data class WatchHistoryEntity(
     val episodeId: String = "",
     val episodeTitle: String = "",
     val lastWatchedAtMs: Long,
+    /** Set when a finished episode has a successor: the series stays in Continue Watching. */
+    @ColumnInfo(defaultValue = "''") val nextEpisodeId: String = "",
+    @ColumnInfo(defaultValue = "0") val nextSeasonNumber: Int = 0,
+    @ColumnInfo(defaultValue = "0") val nextEpisodeNumber: Int = 0,
+    @ColumnInfo(defaultValue = "''") val nextEpisodeTitle: String = "",
 )
 
 @Entity(tableName = "saved_items", primaryKeys = ["profileId", "itemKey"])
@@ -287,3 +321,33 @@ data class KidsLiveAllowEntity(
         const val CATEGORY = "CATEGORY"
     }
 }
+
+/** What this TV last knew about one synced record. See data/sync. */
+@Entity(tableName = "sync_state", primaryKeys = ["collection", "plainKey"])
+data class SyncStateEntity(
+    val collection: String,
+    val plainKey: String,
+    /** Primary key of the local row behind the record, "" when there is none yet. */
+    val localKey: String,
+    val updatedAt: Long,
+    val contentHash: String,
+    val deleted: Boolean,
+    val dirty: Boolean,
+    val everSynced: Boolean,
+    /** A record from another TV that nothing here matches yet (JSON), retried on each sync. */
+    val pending: String? = null,
+)
+
+@Entity(tableName = "sync_meta")
+data class SyncMetaEntity(
+    @PrimaryKey val name: String,
+    val value: String,
+)
+
+/** Other sync ids under which a local playlist or profile is known (merged duplicates). */
+@Entity(tableName = "sync_alias", primaryKeys = ["kind", "syncId"])
+data class SyncAliasEntity(
+    val kind: String,
+    val syncId: String,
+    val localId: Long,
+)

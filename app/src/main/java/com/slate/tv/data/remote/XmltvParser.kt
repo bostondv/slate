@@ -5,6 +5,7 @@ import com.slate.tv.data.db.EpgProgrammeEntity
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
+import com.slate.tv.domain.TextCleaner
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -150,8 +151,8 @@ class XmltvParser(
                     val tag = parser.name.orEmpty()
                     if (tag == "programme") {
                         if (inTargetProgramme && currentTitle.isNotBlank()) {
-                            val cleanedTitle = cleanEpgText(currentTitle)
-                            val cleanedDesc = cleanEpgText(currentDesc)
+                            val cleanedTitle = TextCleaner.clean(cleanEpgText(currentTitle))
+                            val cleanedDesc = TextCleaner.clean(cleanEpgText(currentDesc))
                             if (cleanedTitle.isNotBlank()) {
                                 val matchedMovie = movieMatcher?.invoke(cleanedTitle)
                                 batch.add(

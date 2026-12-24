@@ -31,6 +31,14 @@ fun envQuoted(key: String, default: String = ""): String {
     return "\"$value\""
 }
 
+// Store the APK is built for: "direct" (default) or "play" (no prices or purchase links)
+val store = providers.gradleProperty("slate.store").orNull ?: "direct"
+require(store == "direct" || store == "play") { "slate.store must be direct or play, not $store" }
+// "bundled" ships the seed catalogue; "none" ships no TMDB data, key or snapshot address
+val catalogue = providers.gradleProperty("slate.catalogue").orNull ?: "bundled"
+require(catalogue == "bundled" || catalogue == "none") { "slate.catalogue must be bundled or none, not $catalogue" }
+val noCatalogue = catalogue == "none"
+
 android {
     namespace = "com.slate.tv"
     compileSdk = 35
@@ -43,18 +51,37 @@ android {
         versionName = "0.1.0-poc"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "TMDB_API_KEY", envQuoted("TMDB_API_KEY"))
+        buildConfigField("String", "TMDB_API_KEY", if (noCatalogue) "\"\"" else envQuoted("TMDB_API_KEY"))
+        buildConfigField("String", "STORE", "\"$store\"")
+        buildConfigField("String", "CATALOGUE", "\"$catalogue\"")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", envQuoted("OPENSUBTITLES_API_KEY"))
-        buildConfigField("String", "SNAPSHOT_URL", envQuoted("SNAPSHOT_URL", "https://github.com/bostondv/slate/releases/download/catalog-latest/catalog.json.gz"))
+        buildConfigField(
+            "String",
+            "SNAPSHOT_URL",
+            if (noCatalogue) "\"\"" else envQuoted("SNAPSHOT_URL", "https://catalog.getslate.fyi/v1/catalog.json.gz"),
+        )
         // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
         buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))
         buildConfigField("String", "DEV_XTREAM_USER", envQuoted("XTREME_USER"))
         buildConfigField("String", "DEV_XTREAM_PASS", envQuoted("XTREME_PASSWORD"))
     }
 
+    if (noCatalogue) {
+        androidResources {
+            ignoreAssetsPattern = "!catalog_seed.json.gz:!catalog_seed.json:!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+        }
+    }
+
     // Exported Room schemas feed MigrationTestHelper in instrumented tests
     sourceSets {
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        // The ADB playlist-setup hook lives in src/debug only; a "benchmark" build type shares it
+        configureEach {
+            if (name == "benchmark") {
+                java.srcDir("src/debug/java")
+                manifest.srcFile("src/debug/AndroidManifest.xml")
+            }
+        }
     }
 
     // Robolectric runs the Room-backed repository tests on the JVM
@@ -94,6 +121,34 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+// The account server. Release builds always use production; -Pslate.cloud=staging moves the others.
+androidComponents {
+    onVariants { variant ->
+        val staging = providers.gradleProperty("slate.cloud").orNull == "staging" && variant.buildType != "release"
+        val host = if (staging) "https://account-staging.getslate.fyi" else "https://account.getslate.fyi"
+        variant.buildConfigFields?.put(
+            "CLOUD_HOST",
+            com.android.build.api.variant.BuildConfigField("String", "\"$host\"", null),
+        )
+    }
+}
+
+// A fresh checkout has no seed (it is gitignored); shipping without it means nothing matches.
+if (!noCatalogue) {
+    val seed = file("src/main/assets/catalog_seed.json.gz")
+    tasks.configureEach {
+        if (name.startsWith("pre") && name.endsWith("Build") && (name.contains("Release") || name.contains("Benchmark"))) {
+            doFirst {
+                if (!seed.isFile) {
+                    throw GradleException(
+                        "Missing ${seed.path}. Copy the catalogue seed there, or build with -Pslate.catalogue=none.",
+                    )
+                }
+            }
         }
     }
 }

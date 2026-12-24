@@ -60,6 +60,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.Collections
 import java.util.Locale
+import kotlin.math.pow
 
 /**
  * Profile-scoped writes: saved titles, channel favorites, playback progress and the taste
@@ -121,6 +122,7 @@ internal class UserActivityStore(
         episodeNumber: Int,
         episodeId: String,
         episodeTitle: String,
+        nextEpisode: EpisodeModel? = null,
     ) = withContext(Dispatchers.IO) {
         val fraction = if (durationMs > 0L) {
             (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -129,6 +131,9 @@ internal class UserActivityStore(
         }
         val completed = fraction >= 0.92f
         val nowMs = System.currentTimeMillis()
+        val previous = watchHistoryDao.getForItem(profileId, itemKey)
+        // The season list may no longer be cached: keep the pointer found on an earlier save
+        val carried = previous?.takeIf { it.episodeId == episodeId }
         watchHistoryDao.upsert(
             com.slate.tv.data.db.WatchHistoryEntity(
                 profileId = profileId,
@@ -146,18 +151,28 @@ internal class UserActivityStore(
                 episodeId = episodeId,
                 episodeTitle = episodeTitle,
                 lastWatchedAtMs = nowMs,
+                nextEpisodeId = nextEpisode?.episodeId ?: carried?.nextEpisodeId.orEmpty(),
+                nextSeasonNumber = nextEpisode?.seasonNumber ?: carried?.nextSeasonNumber ?: 0,
+                nextEpisodeNumber = nextEpisode?.episodeNumber ?: carried?.nextEpisodeNumber ?: 0,
+                nextEpisodeTitle = nextEpisode?.title ?: carried?.nextEpisodeTitle.orEmpty(),
             ),
         )
-        vodDao.getItem(itemKey)?.let { bumpVodAffinities(it, delta = 1.0f) }
+        // Progress is saved every few seconds; taste is one signal per sitting, not one per save
+        val newSitting = previous == null || previous.episodeId != episodeId ||
+            nowMs - previous.lastWatchedAtMs > SITTING_GAP_MS
+        if (newSitting) vodDao.getItem(itemKey)?.let { bumpVodAffinities(it, delta = 1.0f) }
         Unit
     }
 
     suspend fun recordLiveWatch(channelKey: String, observedQuality: String): Unit =
         withContext(Dispatchers.IO) {
             val nowMs = System.currentTimeMillis()
+            val lastMs = channelPrefsDao.get(profileId, channelKey)?.lastWatchedAtMs ?: 0L
             channelPrefsDao.recordWatch(profileId, channelKey, nowMs)
             liveDao.recordObservedQuality(channelKey, observedQuality.trim())
-            liveDao.getChannel(channelKey, profileId)?.let { bumpLiveAffinity(it, delta = 1.0f) }
+            if (nowMs - lastMs > SITTING_GAP_MS) {
+                liveDao.getChannel(channelKey, profileId)?.let { bumpLiveAffinity(it, delta = 1.0f) }
+            }
             Unit
         }
 
@@ -194,9 +209,17 @@ internal class UserActivityStore(
     }
 
     private suspend fun bumpAffinityTag(tagKey: String, delta: Float, nowMs: Long) {
-        val prev = userAffinityDao.get(profileId, tagKey)?.score ?: 0f
+        // Scores halve every month, so old habits fade instead of pinning at the cap
+        val stored = userAffinityDao.get(profileId, tagKey)
+        val prev = stored?.let {
+            it.score * 0.5f.pow((nowMs - it.updatedAtMs).coerceAtLeast(0L) / HALF_LIFE_MS)
+        } ?: 0f
         val next = (prev + delta).coerceIn(0f, 50f)
         userAffinityDao.upsert(UserAffinityEntity(profileId = profileId, tagKey = tagKey, score = next, updatedAtMs = nowMs))
     }
 
+    private companion object {
+        const val SITTING_GAP_MS = 30L * 60_000L
+        const val HALF_LIFE_MS = 30f * 24f * 3_600_000f
+    }
 }

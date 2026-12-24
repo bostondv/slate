@@ -25,13 +25,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProfileEntity::class,
         ChannelPrefsEntity::class,
         KidsLiveAllowEntity::class,
+        SyncStateEntity::class,
+        SyncMetaEntity::class,
+        SyncAliasEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
         AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4, spec = SlateDatabase.Migration3To4::class),
+        AutoMigration(from = 4, to = 5),
     ],
 )
 abstract class SlateDatabase : RoomDatabase() {
@@ -47,6 +51,7 @@ abstract class SlateDatabase : RoomDatabase() {
     abstract fun profileDao(): ProfileDao
     abstract fun channelPrefsDao(): ChannelPrefsDao
     abstract fun kidsLiveAllowDao(): KidsLiveAllowDao
+    abstract fun syncDao(): SyncDao
 
     /**
      * v2 introduces profiles. Existing history/saved/affinity rows default to profile 1,
