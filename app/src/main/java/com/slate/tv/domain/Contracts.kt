@@ -48,6 +48,7 @@ interface SlateRepositoryContract {
     /** Total playable titles of [mediaType] in active playlists (matched or not), Kids-filtered when a Kids profile is active. */
     suspend fun getVodCount(mediaType: MediaType): Int = 0
     suspend fun getLiveCategories(): List<LiveCategoryEntity>
+    /** [categoryId] is a [com.slate.tv.data.db.CategoryKey], since category ids repeat across playlists. */
     suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String? = null): List<LiveCardModel>
 
     /** Channels that have guide data, favorites first. Adult channels are excluded. */

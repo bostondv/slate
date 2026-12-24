@@ -554,7 +554,7 @@ fun PlayerScreen(
         }
         val group = channelGroups.getOrNull(remote.tab) ?: return@LaunchedEffect
         val list = groupChannels[remote.tab]
-            ?: repository.getLiveChannels(group.subTab, group.categoryId).also { groupChannels[remote.tab] = it }
+            ?: repository.getLiveChannels(group.subTab, group.categoryKey).also { groupChannels[remote.tab] = it }
         if (list.isEmpty()) {
             remote = remote.copy(onTabs = true, item = -1)
         } else if (remote.item < 0) {

@@ -78,13 +78,16 @@ internal fun liveProgrammes(programmes: List<GuideProgrammeModel>, nowMs: Long):
 internal fun LiveCardModel.canReplay(programme: GuideProgrammeModel?, nowMs: Long): Boolean =
     programme != null && catchUpDays > 0 && programme.startMs >= nowMs - catchUpDays * 86_400_000L
 
-internal data class ChannelGroup(val label: String, val subTab: LiveSubTab, val categoryId: String? = null)
+internal data class ChannelGroup(
+    val label: String,
+    val subTab: LiveSubTab,
+    val categoryKey: String? = null,
+)
 
 internal suspend fun loadChannelGroups(repository: SlateRepositoryContract): List<ChannelGroup> =
     listOf(ChannelGroup("Favorites", LiveSubTab.FAVORITES), ChannelGroup("All channels", LiveSubTab.ALL)) +
         repository.getLiveCategories()
-            .distinctBy { it.categoryId }
-            .map { ChannelGroup(it.name, LiveSubTab.CATEGORIES, it.categoryId) } +
+            .map { ChannelGroup(it.name, LiveSubTab.CATEGORIES, it.key) } +
         ChannelGroup("Recent", LiveSubTab.RECENT)
 
 @Composable
