@@ -3,7 +3,7 @@ package com.slate.tv.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -30,11 +31,12 @@ import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.HeroStage
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
-import com.slate.tv.ui.components.SlateLoadingState
+import com.slate.tv.ui.components.SlatePlaceholderShelves
 import com.slate.tv.ui.components.SlateSyncStatusStrip
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.components.toHeroStageModel
+import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
@@ -167,8 +169,7 @@ fun HomeScreen(
         val immediateOk = runCatching { requester.requestFocus() }.isSuccess
         if (!immediateOk) {
             val hasHero = activeHero != null
-            val hasSyncStrip = syncProgress.isRunning || !syncProgress.error.isNullOrBlank()
-            val columnIndex = matchedRowIndex + (if (hasHero) 1 else 0) + (if (hasSyncStrip) 1 else 0)
+            val columnIndex = matchedRowIndex + (if (hasHero) 1 else 0)
             runCatching { columnListState.scrollToItem(columnIndex) }
             runCatching { carouselStates.stateFor(matchedRowId).scrollToItem(matchedItemIndex) }
             for (attempt in 0 until 6) {
@@ -190,27 +191,22 @@ fun HomeScreen(
     ) {
         when {
             isLoading && rows.isEmpty() -> {
-                SlateLoadingState(
-                    message = if (syncProgress.isRunning) {
-                        "Updating catalog…"
-                    } else {
-                        "Loading Home…"
-                    },
-                )
+                SlatePlaceholderShelves(topSpace = 304)
             }
 
             rows.isEmpty() -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    SlateSyncStatusStrip(syncProgress = syncProgress)
+                if (syncProgress.isRunning) {
                     SlateEmptyState(
-                        title = if (syncProgress.isRunning) "Updating Your Library" else "No Catalog Loaded",
-                        subtitle = if (syncProgress.isRunning) {
-                            "Organizing movies, series, and live channels from your playlist…"
-                        } else {
-                            "Connect an Xtream Codes or M3U playlist over Wi-Fi to populate Home."
-                        },
-                        actionLabel = if (syncProgress.isRunning) null else "Connect Playlist",
-                        onAction = if (syncProgress.isRunning) null else onOpenQrSetup,
+                        title = "Getting your library ready",
+                        subtitle = syncProgress.detail.ifBlank { "Reading movies, series and channels from your playlist." },
+                    )
+                } else {
+                    SlateEmptyState(
+                        title = if (syncProgress.error.isNullOrBlank()) "Nothing to watch yet" else "Couldn't load your playlist",
+                        subtitle = syncProgress.error?.takeIf { it.isNotBlank() }
+                            ?: "Add a playlist from your phone to fill Home.",
+                        actionLabel = "Add a playlist",
+                        onAction = onOpenQrSetup,
                     )
                 }
             }
@@ -219,8 +215,8 @@ fun HomeScreen(
                 LazyColumn(
                     state = columnListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = SlateSpace.s44),
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s24),
+                    contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                 ) {
                     if (showHero) {
                         item(key = "hero_stage", contentType = "hero") {
@@ -243,12 +239,6 @@ fun HomeScreen(
                                 },
                                 onSourcesClick = { onOpenDetail(hero.itemKey) },
                             )
-                        }
-                    }
-
-                    if (syncProgress.isRunning || !syncProgress.error.isNullOrBlank()) {
-                        item(key = "sync_strip", contentType = "sync_strip") {
-                            SlateSyncStatusStrip(syncProgress = syncProgress)
                         }
                     }
 
@@ -283,7 +273,6 @@ fun HomeScreen(
                             onLiveClick = onLiveClick,
                             onVodFocus = rowVodFocus,
                             onLiveFocus = rowLiveFocus,
-                            showMediaTypeTag = true,
                             rowListState = carouselStates.stateFor(row.id),
                             onContinueClick = onContinueClick,
                             cardFocusRequesterForKey = rowFocusRequesterLookup,
@@ -291,6 +280,14 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+        if (rows.isNotEmpty()) {
+            SlateSyncStatusStrip(
+                syncProgress = syncProgress,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = SlateSize.edgeStart - SlateSpace.s8, bottom = SlateSpace.s4),
+            )
         }
     }
 }

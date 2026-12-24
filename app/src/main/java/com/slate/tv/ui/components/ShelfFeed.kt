@@ -1,44 +1,51 @@
 package com.slate.tv.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import com.slate.tv.ui.theme.SlateShapes
-import com.slate.tv.ui.theme.SlateSpace
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SyncProgress
+import com.slate.tv.ui.theme.SlateSize
+import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.launch
 
@@ -53,6 +60,35 @@ fun rememberCarouselScrollStates(pageKey: Any): MutableMap<String, LazyListState
 fun MutableMap<String, LazyListState>.stateFor(rowId: String): LazyListState =
     getOrPut(rowId) { LazyListState() }
 
+private val CaptionHeight = 20.dp
+
+/**
+ * The fixed line under a row or grid that names the focused picture. Its space is always there, so
+ * nothing moves. Only this composable reads [card], so focus changes recompose the line alone.
+ */
+@Composable
+fun CaptionLine(card: State<MediaCardModel?>, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.height(CaptionHeight), contentAlignment = Alignment.CenterStart) {
+        val focused = card.value ?: return@Box
+        androidx.compose.foundation.layout.Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+        ) {
+            Text(
+                text = focused.title,
+                style = SlateTheme.typography.cardTitle,
+                color = SlateTheme.colors.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            MetaLine(text = cardMeta(focused), rating = focused.rating)
+        }
+    }
+}
+
+/** One type-pure shelf: heading, row, and the line that names the focused poster. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ShelfRowSection(
     row: ShelfRowModel,
@@ -65,7 +101,12 @@ fun ShelfRowSection(
     onContinueClick: ((MediaCardModel) -> Unit)? = null,
     rowListState: LazyListState? = null,
     cardFocusRequesterForKey: ((key: String) -> FocusRequester?)? = null,
-    showMediaTypeTag: Boolean = true,
+    title: String = displayRowTitle(row.title),
+    count: String = "",
+    /** Room kept above the shelf when it is scrolled into view. */
+    topMargin: Dp = SlateSize.edgeTop,
+    /** Left edge of the heading and the first card. */
+    startPadding: Dp = SlateSize.edgeStart,
 ) {
     val isLive = row.cardStyle == ShelfCardStyle.LIVE_16_9
     if ((isLive && row.liveItems.isEmpty()) || (!isLive && row.vodItems.isEmpty())) {
@@ -74,25 +115,53 @@ fun ShelfRowSection(
 
     val listState = rowListState ?: rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val wholeShelf = remember { BringIntoViewRequester() }
+    var shelfSize by remember { mutableStateOf(IntSize.Zero) }
+    val topMarginPx = with(LocalDensity.current) { topMargin.toPx() }
+    val captioned = row.cardStyle == ShelfCardStyle.POSTER_2_3
+    val focusedCard = remember { mutableStateOf<MediaCardModel?>(null) }
+    // Only a provider's own shelf carries its colour block
+    val providerAccent = remember(row.title, row.accentHex) {
+        row.accentHex.takeIf { hex ->
+            ProviderBits.MAJOR_PROVIDERS.any { it.accentHex == hex && row.title.contains(it.label) }
+        }
+    }
+
+    fun onCardFocused(index: Int) {
+        if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+            scope.launch { listState.scrollToItem(0) }
+        }
+        // Heading and caption come into view with the picture
+        scope.launch {
+            val size = shelfSize
+            wholeShelf.bringIntoView(Rect(0f, -topMarginPx, size.width.toFloat(), size.height.toFloat()))
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(wholeShelf)
+            .onSizeChanged { shelfSize = it }
+            .onFocusChanged { if (!it.hasFocus) focusedCard.value = null }
             .focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
     ) {
-        ShelfHeader(
-            title = row.title,
-            mediaType = row.mediaType,
-            accentHex = row.accentHex,
-            sortCue = row.sortCue,
-            showMediaTypeTag = showMediaTypeTag,
+        GroupHeading(
+            title = title,
+            count = count,
+            accentHex = providerAccent,
+            modifier = Modifier.padding(start = startPadding, end = SlateSize.edgeEnd),
         )
 
         LazyRow(
             state = listState,
-            contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s6),
-            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+            contentPadding = PaddingValues(
+                start = startPadding,
+                end = SlateSize.edgeEnd,
+                top = SlateSpace.s10,
+                bottom = SlateSpace.s8,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(SlateSize.posterGap),
         ) {
             when (row.cardStyle) {
                 ShelfCardStyle.LIVE_16_9 -> {
@@ -105,9 +174,7 @@ fun ShelfRowSection(
                             onClick = { onLiveClick(liveCard) },
                             onFocusChanged = { focused ->
                                 if (focused) {
-                                    if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                                        scope.launch { listState.scrollToItem(0) }
-                                    }
+                                    onCardFocused(index)
                                     onLiveFocus(liveCard)
                                 }
                             },
@@ -127,9 +194,7 @@ fun ShelfRowSection(
                             onLongClick = onContinueClick?.let { { onVodClick(card) } },
                             onFocusChanged = { focused ->
                                 if (focused) {
-                                    if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                                        scope.launch { listState.scrollToItem(0) }
-                                    }
+                                    onCardFocused(index)
                                     onVodFocus(card)
                                 }
                             },
@@ -148,9 +213,8 @@ fun ShelfRowSection(
                             onClick = { onVodClick(card) },
                             onFocusChanged = { focused ->
                                 if (focused) {
-                                    if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                                        scope.launch { listState.scrollToItem(0) }
-                                    }
+                                    focusedCard.value = card
+                                    onCardFocused(index)
                                     onVodFocus(card)
                                 }
                             },
@@ -160,190 +224,79 @@ fun ShelfRowSection(
                 }
             }
         }
+
+        if (captioned) {
+            CaptionLine(
+                card = focusedCard,
+                modifier = Modifier.padding(start = startPadding, end = SlateSize.edgeEnd),
+            )
+        }
     }
 }
 
+/** One quiet line while the catalogue syncs or after it fails. It floats; it never pushes content. */
 @Composable
 fun SlateSyncStatusStrip(
     syncProgress: SyncProgress,
     modifier: Modifier = Modifier,
 ) {
-    if (!syncProgress.isRunning && syncProgress.error.isNullOrBlank()) return
+    val error = syncProgress.error
+    if (!syncProgress.isRunning && error.isNullOrBlank()) return
     val colors = SlateTheme.colors
-
-    Row(
+    Text(
+        text = if (syncProgress.isRunning) {
+            syncProgress.detail.ifBlank { syncProgress.stage }
+        } else {
+            "Couldn't update the library: $error"
+        },
+        style = SlateTheme.typography.metaTabular,
+        color = colors.inkSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s8)
-            .clip(SlateShapes.md)
-            .background(colors.rail)
-            .border(1.dp, colors.hairlineRail, SlateShapes.md)
-            .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s10),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-    ) {
-        if (syncProgress.isRunning) {
-            CircularProgressIndicator(
-                color = colors.inkPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = syncProgress.detail.ifBlank { syncProgress.stage },
-                style = SlateTheme.typography.metaTabular,
-                color = colors.inkPrimary,
-            )
-        } else if (!syncProgress.error.isNullOrBlank()) {
-            Text(
-                text = "Sync warning: ${syncProgress.error}",
-                style = SlateTheme.typography.metaTabular,
-                color = colors.stateLive,
-            )
-        }
-    }
+            .background(colors.canvas.copy(alpha = 0.92f))
+            .padding(horizontal = SlateSpace.s8, vertical = SlateSpace.s4),
+    )
 }
-
-@Composable
-fun SlateLoadingState(
-    message: String = "Loading catalog…",
-    modifier: Modifier = Modifier,
-) {
-    val colors = SlateTheme.colors
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s14),
-        ) {
-            CircularProgressIndicator(
-                color = colors.inkPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(32.dp),
-            )
-            Text(
-                text = message,
-                style = SlateTheme.typography.metaTabular,
-                color = colors.inkSecondary,
-            )
-        }
-    }
-}
-
-@Composable
-fun SlateEmptyState(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    val colors = SlateTheme.colors
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = SlateSpace.s48, vertical = SlateSpace.s32),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier
-                .clip(SlateShapes.lg)
-                .background(colors.card)
-                .border(1.dp, colors.hairlineCard, SlateShapes.lg)
-                .padding(horizontal = SlateSpace.s32, vertical = SlateSpace.s28),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-        ) {
-            SlateRgbMark(modifier = Modifier.size(28.dp))
-            Text(
-                text = title,
-                style = SlateTheme.typography.rowHeading,
-                color = colors.inkPrimary,
-            )
-            Text(
-                text = subtitle,
-                style = SlateTheme.typography.bodySynopsis,
-                color = colors.inkSecondary,
-            )
-            if (!actionLabel.isNullOrBlank() && onAction != null) {
-                Spacer(modifier = Modifier.height(6.dp))
-                SlateActionButton(onClick = onAction, primary = true) { ink ->
-                    Text(
-                        text = actionLabel,
-                        style = SlateTheme.typography.cardTitle,
-                        color = ink,
-                    )
-                }
-            }
-        }
-    }
-}
-
-private val DOUBLE_EPISODE_PREFIX_REGEX =
-    Regex("""^(S\d+\s*E\d+)\s*[·•:\-]\s*\1(?:\s*[·•:\-]\s*|$)""", RegexOption.IGNORE_CASE)
 
 fun MediaCardModel.toHeroStageModel(): HeroStageModel {
-    val typeLabel = if (mediaType == MediaType.SERIES) "Series" else "Movie"
-    val cleanEpisode = episodeLabel.trim().replace(DOUBLE_EPISODE_PREFIX_REGEX) { m ->
-        val code = m.groupValues[1]
-        if (m.value.endsWith("· ") || m.value.contains("·")) "$code · " else code
-    }.trimEnd('·', ' ')
-    val hasRealEpisodeInfo = cleanEpisode.isNotBlank() &&
-        !cleanEpisode.equals("Series", ignoreCase = true) &&
-        !cleanEpisode.equals("Movie", ignoreCase = true)
-    val len = when {
-        hasRealEpisodeInfo -> cleanEpisode
-        runtime > 0 -> "${runtime}m"
-        else -> ""
-    }
-    val readout = techReadout
+    val episode = cleanEpisodeLabel(episodeLabel)
     return HeroStageModel(
         itemKey = itemKey,
         mediaType = mediaType,
         title = title,
         providerLabel = providerName,
         providerAccentHex = providerAccentHex,
-        typeLabel = typeLabel,
+        typeLabel = if (mediaType == MediaType.SERIES) "Series" else "Movie",
         rating = rating,
         year = year,
-        lengthLabel = len,
+        lengthLabel = episode.ifBlank { if (mediaType == MediaType.MOVIE) formatRuntime(runtime) else "" },
         qualityBadge = qualityBadge,
         synopsis = synopsis,
-        playLabel = if (progressFraction > 0.02f) "Resume" else "Play",
+        playLabel = if (progressFraction > 0.02f) "Resume" else "Watch",
         sourceCount = sourceCount,
-        techReadout = readout,
+        techReadout = techReadout,
         backdropUrl = backdropUrl.ifBlank { posterUrl },
         isLive = false,
     )
 }
 
-fun LiveCardModel.toHeroStageModel(): HeroStageModel {
-    val readout = listOfNotNull(
-        if (channelNum > 0) "CH $channelNum" else null,
-        qualityLabel.ifBlank { null },
-        if (nextTitle.isNotBlank()) "NEXT: $nextTitle" else null,
-    ).joinToString(" · ")
-
-    return HeroStageModel(
-        itemKey = channelKey,
-        mediaType = MediaType.LIVE_TV,
-        title = nowTitle.ifBlank { channelName },
-        providerLabel = channelName,
-        providerAccentHex = 0xFFE5483B,
-        typeLabel = categoryName.ifBlank { "Live TV" },
-        rating = 0f,
-        year = 0,
-        lengthLabel = remainingLabel,
-        qualityBadge = qualityLabel,
-        synopsis = nowDescription.ifBlank {
-            if (nextTitle.isNotBlank()) "Up Next: $nextTitle" else ""
-        },
-        playLabel = "Watch Live",
-        sourceCount = 1,
-        techReadout = readout,
-        backdropUrl = backdropUrl,
-        isLive = true,
-        liveChannel = this,
-    )
-}
+fun LiveCardModel.toHeroStageModel(): HeroStageModel = HeroStageModel(
+    itemKey = channelKey,
+    mediaType = MediaType.LIVE_TV,
+    title = nowTitle.ifBlank { channelName },
+    providerLabel = channelName,
+    providerAccentHex = 0xFFE5483B,
+    typeLabel = "",
+    rating = 0f,
+    year = 0,
+    lengthLabel = remainingLabel,
+    qualityBadge = qualityLabel,
+    synopsis = nowDescription,
+    playLabel = "Watch",
+    sourceCount = 1,
+    techReadout = if (nextTitle.isNotBlank()) "Next: $nextTitle" else "",
+    backdropUrl = backdropUrl,
+    isLive = true,
+    liveChannel = this,
+)

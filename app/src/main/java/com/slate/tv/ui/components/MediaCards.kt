@@ -1,14 +1,11 @@
 package com.slate.tv.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,91 +24,75 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
-import com.slate.tv.domain.MediaType
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
-import java.util.Locale
 
-/**
- * Single-baseline row header (Saville 14x6dp solid block + rowHeading + quiet inline type tag + right-aligned sortCue).
- * Strictly zero kickers above headings.
- */
-@Composable
-fun ShelfHeader(
-    title: String,
-    mediaType: MediaType,
-    accentHex: Long,
-    sortCue: String,
-    modifier: Modifier = Modifier,
-    showMediaTypeTag: Boolean = true,
-) {
-    val colors = SlateTheme.colors
-    val typeLabel = when (mediaType) {
-        MediaType.LIVE_TV -> "LIVE TV"
-        MediaType.MOVIE -> "MOVIES"
-        MediaType.SERIES -> "SERIES"
-    }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = SlateSpace.s36),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = SlateSize.savilleBlockWidth, height = SlateSize.savilleBlockHeight)
-                .background(Color(accentHex)),
-        )
-        Spacer(modifier = Modifier.width(SlateSpace.s10))
-        Text(
-            text = title,
-            style = SlateTheme.typography.rowHeading,
-            color = colors.inkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (showMediaTypeTag) {
-            Spacer(modifier = Modifier.width(SlateSpace.s10))
-            Text(
-                text = typeLabel,
-                style = SlateTheme.typography.techReadout,
-                color = colors.inkMuted,
-                maxLines = 1,
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        if (sortCue.isNotBlank()) {
-            Text(
-                text = sortCue,
-                style = SlateTheme.typography.metaTabular,
-                color = colors.inkMuted,
-                maxLines = 1,
-            )
-        }
+/** A thin progress line inside the bottom edge of a picture or card. */
+fun Modifier.progressLine(
+    fraction: Float,
+    fill: Color,
+    track: Color,
+    height: Dp = 3.dp,
+    inset: Dp = 0.dp,
+): Modifier = drawWithContent {
+    drawContent()
+    if (fraction > 0f) {
+        val h = height.toPx()
+        val x = inset.toPx()
+        val y = size.height - h - x
+        val width = size.width - x * 2
+        drawRect(track, Offset(x, y), Size(width, h))
+        drawRect(fill, Offset(x, y), Size(width * fraction.coerceIn(0.02f, 1f), h))
     }
 }
 
-/**
- * Strict 2:3 vertical un-tinted TMDB poster card (7 across on 16:9).
- * Coil sized to w342, 6dp radius, 1dp #27272E border at rest, 2dp solid #F4F2EC + 1.04x on D-pad focus.
- */
+/** An image decoded at the size it is drawn, never larger. */
+@Composable
+fun SizedImage(
+    url: String,
+    widthPx: Int,
+    heightPx: Int,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    contentDescription: String? = null,
+    onError: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val request = remember(url, widthPx, heightPx) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .size(widthPx, heightPx)
+            .crossfade(false)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        onError = { onError() },
+        modifier = modifier,
+    )
+}
+
+/** A bare 2:3 poster. Name, year, length and rating appear under the row, not on the picture. */
 @Composable
 fun PosterCard2x3(
     card: MediaCardModel,
@@ -120,166 +101,41 @@ fun PosterCard2x3(
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val context = LocalContext.current
     var imageFailed by remember(card.posterUrl) { mutableStateOf(false) }
 
     SlateFocusableCard(
         onClick = onClick,
         onFocusChanged = onFocusChanged,
+        containerColor = colors.cardElevated,
         modifier = modifier
             .width(SlateSize.posterWidth)
             .aspectRatio(2f / 3f),
     ) {
-        // Honest matte title fallback sits underneath so cards never render blank while the poster loads
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colors.card),
+                .progressLine(card.progressFraction, colors.inkPrimary, colors.canvas.copy(alpha = 0.6f), inset = 6.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(SlateSize.hairline)
-                    .background(colors.subtleHighlight),
-            )
-            Column(
+            // The title stands in while the poster loads, and for good when there is none
+            Text(
+                text = card.title,
+                style = SlateTheme.typography.cardTitle,
+                color = colors.inkSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(SlateSpace.s12),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 20.dp, height = 4.dp)
-                        .background(Color(card.providerAccentHex)),
-                )
-                Text(
-                    text = card.title,
-                    style = SlateTheme.typography.cardTitle,
-                    color = colors.inkPrimary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (card.year > 0) {
-                    Text(
-                        text = card.year.toString(),
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.inkMuted,
-                    )
-                }
-            }
-        }
-
-        if (card.posterUrl.isNotBlank() && !imageFailed) {
-            val posterRequest = remember(card.posterUrl) {
-                ImageRequest.Builder(context)
-                    .data(card.posterUrl)
-                    .size(342, 513)
-                    .crossfade(false)
-                    .build()
-            }
-            AsyncImage(
-                model = posterRequest,
-                contentDescription = card.title,
-                contentScale = ContentScale.Crop,
-                onError = { imageFailed = true },
-                modifier = Modifier.fillMaxSize(),
+                    .padding(SlateSpace.s10),
             )
-        }
-
-        // Subtle bottom legibility scrim only when bottom badge or resume progress bar is present
-        if (card.hasNewEpisode || card.progressFraction > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            1.0f to colors.canvas.copy(alpha = 0.82f),
-                        ),
-                    ),
-            )
-        }
-
-        // Top-left borderless translucent rating badge (gold reserved exclusively for star ratings)
-        if (card.rating > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(SlateSpace.s6)
-                    .clip(SlateShapes.sm)
-                    .background(colors.canvas.copy(alpha = 0.72f))
-                    .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
-            ) {
-                Text(
-                    text = String.format(Locale.US, "★ %.1f", card.rating),
-                    style = SlateTheme.typography.techReadout,
-                    color = colors.stateRating,
-                    maxLines = 1,
-                )
-            }
-        }
-
-        // Top-right archival quality badge — shown only for noteworthy badges (4K / UHD / HDR / NEW EP)
-        if (isNoteworthyQualityBadge(card.qualityBadge)) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(SlateSpace.s6)
-                    .clip(SlateShapes.sm)
-                    .background(colors.surfaceOverlay)
-                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
-                    .padding(horizontal = SlateSpace.s5, vertical = SlateSpace.s2),
-            ) {
-                Text(
-                    text = card.qualityBadge,
-                    style = SlateTheme.typography.techReadout,
-                    color = colors.inkPrimary,
-                    maxLines = 1,
-                )
-            }
-        }
-
-        // Crisp bone-white archival NEW EP stamp at bottom-left
-        if (card.hasNewEpisode) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(
-                        start = SlateSpace.s6,
-                        bottom = if (card.progressFraction > 0f) SlateSpace.s8 else SlateSpace.s6,
-                    )
-                    .clip(SlateShapes.sm)
-                    .background(colors.ctaPrimaryBg)
-                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-            ) {
-                Text(
-                    text = "NEW EP",
-                    style = SlateTheme.typography.techReadout.copy(fontWeight = FontWeight.Bold),
-                    color = colors.ctaPrimaryInk,
-                    maxLines = 1,
-                )
-            }
-        }
-
-        if (card.progressFraction > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(SlateSize.progressBarHeight)
-                    .background(colors.hairlineCard),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(card.progressFraction.coerceIn(0.02f, 1f))
-                        .fillMaxHeight()
-                        .background(colors.inkPrimary),
+            if (card.posterUrl.isNotBlank() && !imageFailed) {
+                SizedImage(
+                    url = card.posterUrl,
+                    widthPx = 232,
+                    heightPx = 348,
+                    contentDescription = card.title,
+                    onError = { imageFailed = true },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
@@ -287,9 +143,8 @@ fun PosterCard2x3(
 }
 
 /**
- * Honest 16:9 matte #111114 logo-forward Live TV broadcast card.
- * Features a subtle top-edge inner hairline, optional 32% dark-scrimmed TMDB backdrop ONLY when
- * matched backdropUrl is non-empty, crisp LIVE dot + tabular time readout, and 2dp flush live bar.
+ * The channel card, the same one as the player's channel row: logo top left, number top right,
+ * show title at the bottom, a thin red progress line inside the bottom edge.
  */
 @Composable
 fun LiveTvCard16x9(
@@ -299,13 +154,12 @@ fun LiveTvCard16x9(
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val context = LocalContext.current
     var logoFailed by remember(liveCard.logoUrl) { mutableStateOf(false) }
 
     SlateFocusableCard(
         onClick = onClick,
         onFocusChanged = onFocusChanged,
-        containerColor = colors.card,
+        containerColor = colors.cardElevated,
         modifier = modifier
             .width(SlateSize.liveCardWidth)
             .aspectRatio(16f / 9f),
@@ -313,169 +167,60 @@ fun LiveTvCard16x9(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(if (liveCard.isDead) 0.55f else 1f),
+                .alpha(if (liveCard.isDead) 0.5f else 1f)
+                .progressLine(
+                    if (liveCard.isDead) 0f else liveCard.progressFraction,
+                    colors.stateLive,
+                    colors.inkPrimary.copy(alpha = 0.22f),
+                    inset = 10.dp,
+                ),
         ) {
-            // Optional 32% opacity dark-scrimmed TMDB backdrop ONLY when matched backdropUrl is non-empty
-            if (liveCard.backdropUrl.isNotBlank()) {
-                val backdropRequest = remember(liveCard.backdropUrl) {
-                    ImageRequest.Builder(context)
-                        .data(liveCard.backdropUrl)
-                        .size(480, 270)
-                        .crossfade(false)
-                        .build()
-                }
-                AsyncImage(
-                    model = backdropRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+            ChannelLogoBadge(
+                channelName = liveCard.channelName,
+                channelNum = liveCard.channelNum,
+                logoUrl = liveCard.logoUrl,
+                logoFailed = logoFailed,
+                onLogoError = { logoFailed = true },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(SlateSpace.s10),
+            )
+            if (liveCard.channelNum > 0) {
+                Text(
+                    text = liveCard.channelNum.toString(),
+                    style = SlateTheme.typography.rowText,
+                    color = colors.inkPrimary,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(0.32f),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to colors.card.copy(alpha = 0.52f),
-                                1.0f to colors.card.copy(alpha = 0.94f),
-                            ),
-                        ),
+                        .align(Alignment.TopEnd)
+                        .padding(SlateSpace.s10),
                 )
             }
-
-            // Subtle top-edge inner hairline for architectural broadcast card craft
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(SlateSize.hairline)
-                    .background(colors.subtleHighlight),
-            )
-
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = SlateSpace.s12,
-                        end = SlateSpace.s12,
-                        top = SlateSpace.s10,
-                        bottom = SlateSpace.s10,
-                    ),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                // Top row: channel logo + channel name on left; optional quality text + minimal 6dp live dot on right
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                    ) {
-                        ChannelLogoBadge(
-                            channelName = liveCard.channelName,
-                            channelNum = liveCard.channelNum,
-                            logoUrl = liveCard.logoUrl,
-                            logoFailed = logoFailed,
-                            onLogoError = { logoFailed = true },
-                        )
-                        if (liveCard.logoUrl.isNotBlank() && !logoFailed) {
-                            Text(
-                                text = liveCard.channelName,
-                                style = SlateTheme.typography.metaTabular,
-                                color = colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s6),
-                    ) {
-                        if (liveCard.isDead) {
-                            Text(
-                                text = "OFFLINE",
-                                style = SlateTheme.typography.techReadout,
-                                color = colors.inkMuted,
-                                maxLines = 1,
-                            )
-                        } else {
-                            if (isNoteworthyLiveQuality(liveCard.qualityLabel)) {
-                                Text(
-                                    text = liveCard.qualityLabel,
-                                    style = SlateTheme.typography.techReadout,
-                                    color = colors.inkMuted,
-                                    maxLines = 1,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.stateLive),
-                            )
-                        }
-                    }
-                }
-
-                // Bottom content: Bold current show title + tabular time & Up Next readout
-                Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s3)) {
-                    Text(
-                        text = liveCard.nowTitle.ifBlank { liveCard.channelName },
-                        style = SlateTheme.typography.cardTitle,
-                        color = colors.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-
-                    val subParts = buildList {
-                        if (liveCard.remainingLabel.isNotBlank()) add(liveCard.remainingLabel)
-                        if (liveCard.nextTitle.isNotBlank()) add("Next: ${liveCard.nextTitle}")
-                    }.joinToString(" · ")
-
-                    Text(
-                        text = subParts.ifBlank {
-                            buildString {
-                                if (liveCard.channelNum > 0) append("${liveCard.channelNum} · ")
-                                append(liveCard.categoryName.ifBlank { liveCard.channelName })
-                            }
-                        },
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Flush 2dp flat #E5483B live progress bar at bottom edge (omitted when channel is dead)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .height(SlateSize.progressBarHeight)
-                    .background(colors.hairlineCard),
+                    .padding(start = SlateSpace.s10, end = SlateSpace.s10, bottom = SlateSpace.s18),
             ) {
-                val fill = if (liveCard.isDead) 0f else liveCard.progressFraction.coerceIn(0f, 1f)
-                if (fill > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fill)
-                            .fillMaxHeight()
-                            .background(colors.stateLive),
-                    )
-                }
+                Text(
+                    text = if (liveCard.hasGuide) liveCard.nowTitle else liveCard.channelName,
+                    style = SlateTheme.typography.rowText,
+                    color = colors.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (liveCard.isDead) "Offline" else liveCard.channelName,
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
+/** A channel logo on its own light tile, scaled to fit. Without one, a small dot stands in. */
 @Composable
 fun ChannelLogoBadge(
     channelName: String,
@@ -486,57 +231,36 @@ fun ChannelLogoBadge(
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val context = LocalContext.current
-
-    if (logoUrl.isNotBlank() && !logoFailed) {
-        Box(
-            modifier = modifier
-                .height(28.dp)
-                .widthIn(min = 36.dp, max = 92.dp)
-                .clip(SlateShapes.sm)
-                .background(colors.cardElevated.copy(alpha = 0.88f))
-                .border(SlateSize.hairline, colors.hairlineSubtle, SlateShapes.sm)
-                .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s3),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(logoUrl)
-                    .size(180, 72)
-                    .crossfade(false)
-                    .build(),
-                contentDescription = channelName,
+    Box(
+        modifier = modifier.size(36.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (logoUrl.isNotBlank() && !logoFailed) {
+            SizedImage(
+                url = logoUrl,
+                widthPx = 72,
+                heightPx = 72,
                 contentScale = ContentScale.Fit,
-                onError = { onLogoError() },
-                modifier = Modifier.fillMaxHeight(),
+                contentDescription = channelName,
+                onError = onLogoError,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(SlateShapes.md)
+                    .background(colors.inkPrimary)
+                    .padding(SlateSpace.s3),
             )
-        }
-    } else {
-        Box(
-            modifier = modifier
-                .height(26.dp)
-                .widthIn(max = 140.dp)
-                .clip(SlateShapes.sm)
-                .background(colors.cardElevated)
-                .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
-                .padding(horizontal = 7.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val label = if (channelNum > 0) "$channelNum $channelName" else channelName
+        } else {
             Text(
-                text = label,
-                style = SlateTheme.typography.techReadout,
-                color = colors.inkPrimary,
+                text = channelName.trim().take(2).uppercase(),
+                style = SlateTheme.typography.rowText,
+                color = colors.inkSecondary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-/**
- * 16:9 Continue Watching still card with episode label and 2dp bone-white resume progress bar.
- */
+/** A still from where you stopped, with its name and a resume line. */
 @Composable
 fun ContinueWatchingCard16x9(
     card: MediaCardModel,
@@ -546,139 +270,69 @@ fun ContinueWatchingCard16x9(
     onLongClick: (() -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
-    val context = LocalContext.current
     val imageUrl = card.backdropUrl.ifBlank { card.posterUrl }
     var imageFailed by remember(imageUrl) { mutableStateOf(false) }
+    val hasImage = imageUrl.isNotBlank() && !imageFailed
 
     SlateFocusableCard(
         onClick = onClick,
         onFocusChanged = onFocusChanged,
         onLongClick = onLongClick,
-        containerColor = colors.card,
+        containerColor = colors.cardElevated,
         modifier = modifier
             .width(SlateSize.liveCardWidth)
             .aspectRatio(16f / 9f),
     ) {
-        if (imageUrl.isNotBlank() && !imageFailed) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(imageUrl)
-                    .size(480, 270)
-                    .crossfade(false)
-                    .build(),
-                contentDescription = card.title,
-                contentScale = ContentScale.Crop,
-                onError = { imageFailed = true },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.42f to colors.canvas.copy(alpha = 0.36f),
-                        1.0f to colors.canvas.copy(alpha = 0.94f),
-                    ),
-                ),
-        )
-
-        // Subtle top-edge inner hairline
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(SlateSize.hairline)
-                .background(colors.subtleHighlight),
-        )
-
-        if (isNoteworthyQualityBadge(card.qualityBadge)) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(SlateSpace.s8)
-                    .clip(SlateShapes.sm)
-                    .background(colors.surfaceOverlay)
-                    .border(SlateSize.hairline, colors.hairlineCard, SlateShapes.sm)
-                    .padding(horizontal = SlateSpace.s6, vertical = SlateSpace.s2),
-            ) {
-                Text(
-                    text = card.qualityBadge,
-                    style = SlateTheme.typography.techReadout,
-                    color = colors.inkPrimary,
-                    maxLines = 1,
+                .progressLine(card.progressFraction, colors.inkPrimary, colors.inkPrimary.copy(alpha = 0.26f), inset = 8.dp),
+        ) {
+            if (hasImage) {
+                SizedImage(
+                    url = imageUrl,
+                    widthPx = 416,
+                    heightPx = 234,
+                    contentDescription = card.title,
+                    onError = { imageFailed = true },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val scrim = Brush.verticalGradient(
+                                0.35f to Color.Transparent,
+                                1f to colors.canvas.copy(alpha = 0.92f),
+                            )
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(scrim)
+                            }
+                        },
                 )
             }
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(horizontal = SlateSpace.s12, vertical = SlateSpace.s10),
-            verticalArrangement = Arrangement.spacedBy(SlateSpace.s2),
-        ) {
-            Text(
-                text = card.title,
-                style = SlateTheme.typography.cardTitle,
-                color = colors.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val cleanedEpisode = cleanEpisodeLabel(card.episodeLabel)
-            if (cleanedEpisode.isNotBlank()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(start = SlateSpace.s10, end = SlateSpace.s10, bottom = SlateSpace.s16),
+            ) {
                 Text(
-                    text = cleanedEpisode,
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkSecondary,
+                    text = card.title,
+                    style = SlateTheme.typography.rowText,
+                    color = colors.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val episode = cleanEpisodeLabel(card.episodeLabel)
+                if (episode.isNotBlank()) {
+                    Text(
+                        text = episode,
+                        style = SlateTheme.typography.metaTabular,
+                        color = colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
-
-        // Flush 2dp bone-white resume progress bar
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(SlateSize.progressBarHeight)
-                .background(colors.hairlineCard),
-        ) {
-            val fill = card.progressFraction.coerceIn(0.02f, 1f)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(fill)
-                    .fillMaxHeight()
-                    .background(colors.inkPrimary),
-            )
-        }
     }
-}
-
-private val DuplicateEpisodePrefixRegex =
-    Regex("""^(S\d+\s*E\d+)\s*[·\-:]\s*\1(?:\s*[·\-:]\s*|\s+|$)""", RegexOption.IGNORE_CASE)
-
-private fun cleanEpisodeLabel(raw: String): String {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return ""
-    val match = DuplicateEpisodePrefixRegex.find(trimmed) ?: return trimmed
-    val code = match.groupValues[1]
-    val rest = trimmed.substring(match.range.last + 1).trim()
-    return if (rest.isEmpty()) code else "$code · $rest"
-}
-
-private fun isNoteworthyQualityBadge(badge: String): Boolean {
-    if (badge.isBlank()) return false
-    val upper = badge.uppercase(Locale.US)
-    return upper.contains("4K") || upper.contains("UHD") || upper.contains("HDR") || upper.contains("NEW EP")
-}
-
-private fun isNoteworthyLiveQuality(qualityLabel: String): Boolean {
-    if (qualityLabel.isBlank()) return false
-    val upper = qualityLabel.uppercase(Locale.US)
-    return upper.contains("4K") || upper.contains("UHD") || upper.contains("HDR") ||
-        upper.contains("1080") || upper.contains("FHD")
 }

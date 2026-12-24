@@ -2,7 +2,6 @@ package com.slate.tv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,11 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
@@ -215,7 +212,7 @@ fun SlateRootApp(
             .background(colors.canvas),
     ) {
         if (uiState.isBootstrapping) {
-            SlateLoadingState(message = "Starting SLATE…")
+            SlateLoadingState(message = "Starting…")
         } else {
             // Main content anchored cleanly after the 72dp collapsed rail
             CompositionLocalProvider(
@@ -371,6 +368,7 @@ fun SlateRootApp(
                         refreshNonce = uiState.refreshNonce,
                         onBack = popDetail,
                         restoreRelatedKey = restoreRelatedKey,
+                        onStartOver = viewModel::playVodFromBeginning,
                         onPlayItem = { key, sourceIndex, episode ->
                             viewModel.playVod(key, sourceIndex, episode)
                         },
@@ -491,19 +489,15 @@ fun SlateRootApp(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = SlateSpace.s28)
             }
-            Box(
+            // Opaque enough to read over anything. Never white: white means focus.
+            Text(
+                text = banner,
+                style = SlateTheme.typography.bodySynopsis,
+                color = colors.inkPrimary,
                 modifier = bannerModifier
-                    .clip(SlateShapes.md)
-                    .background(colors.cardElevated)
-                    .border(1.dp, colors.hairlineCard, SlateShapes.md)
-                    .padding(horizontal = SlateSpace.s18, vertical = SlateSpace.s10),
-            ) {
-                Text(
-                    text = banner,
-                    style = SlateTheme.typography.metaTabular,
-                    color = colors.inkPrimary,
-                )
-            }
+                    .background(colors.rail, SlateShapes.md)
+                    .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
+            )
         }
     }
 }

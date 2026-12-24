@@ -2,11 +2,11 @@ package com.slate.tv.ui.components
 
 import android.graphics.Bitmap
 import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,11 +28,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -82,153 +80,90 @@ fun QrSetupOverlay(
         }
     }
 
-    Box(
+    Row(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.canvas.copy(alpha = 0.96f))
+            .background(colors.canvas)
             .onFocusChanged { overlayHasFocus = it.hasFocus }
-            .padding(horizontal = 56.dp, vertical = 40.dp),
-        contentAlignment = Alignment.Center,
+            .padding(start = SlateSize.railCollapsed + SlateSize.edgeStart, end = SlateSize.edgeEnd),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s48),
     ) {
-        Row(
+        // The one box on the screen: phones need the white around the code
+        Box(
             modifier = Modifier
-                .widthIn(max = 960.dp)
-                .fillMaxWidth()
-                .clip(SlateShapes.xl)
-                .background(colors.rail)
-                .border(1.dp, colors.hairlineRail, SlateShapes.xl)
-                .padding(SlateSpace.s36),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(40.dp),
+                .size(240.dp)
+                .background(colors.inkPrimary, SlateShapes.md)
+                .padding(SlateSpace.s14),
         ) {
-            // Left: Bone-white padded QR card for reliable phone scanning in dark living rooms
-            Box(
-                modifier = Modifier
-                    .size(240.dp)
-                    .clip(SlateShapes.lg)
-                    .background(colors.inkPrimary)
-                    .padding(SlateSpace.s16),
-                contentAlignment = Alignment.Center,
-            ) {
-                val bmp = qrBitmapState.value
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Scan QR to open SLATE setup",
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    CircularProgressIndicator(
-                        color = colors.canvas,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(32.dp),
-                    )
+            qrBitmapState.value?.let { bitmap ->
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "QR code for the setup page",
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (isBackupMode) "Back up or restore" else "Add your playlist",
+                style = SlateTheme.typography.displayHero,
+                color = colors.inkPrimary,
+            )
+            Spacer(Modifier.height(SlateSpace.s20))
+            val steps = listOf(
+                "Connect your phone to the same Wi-Fi as this TV.",
+                "Scan the code, or open the address below.",
+                if (isBackupMode) "Choose Backup, then save or restore." else "Enter your playlist details and send them.",
+            )
+            steps.forEachIndexed { index, step ->
+                Row(
+                    modifier = Modifier.padding(bottom = SlateSpace.s8),
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                ) {
+                    Text("${index + 1}", style = SlateTheme.typography.rowText, color = colors.inkMuted)
+                    Text(step, style = SlateTheme.typography.rowText, color = colors.inkSecondary)
                 }
             }
+            Spacer(Modifier.height(SlateSpace.s12))
+            Text(
+                text = setupUrl.removePrefix("http://").ifBlank { "Waiting for Wi-Fi…" },
+                style = SlateTheme.typography.screenTitle,
+                color = colors.inkPrimary,
+                maxLines = 1,
+            )
 
-            // Right: Editorial setup instructions, URL, live sync status, and optional Dev button
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(SlateSpace.s14),
-            ) {
-                // Brand mark only: no uppercase kicker above the hero heading
-                SlateRgbMark(modifier = Modifier.size(22.dp))
-
+            // Progress and problems in words; the space is always there
+            Box(modifier = Modifier.padding(top = SlateSpace.s16).height(44.dp)) {
+                val status = when {
+                    syncProgress.isRunning -> syncProgress.detail.ifBlank { syncProgress.stage }
+                    !syncProgress.error.isNullOrBlank() ->
+                        "That didn't work: ${syncProgress.error}\nCheck the address, username and password, then send them again."
+                    syncProgress.totalVodCount > 0 || syncProgress.liveCount > 0 ->
+                        "Found ${formatCount(syncProgress.totalVodCount)} movies and series and " +
+                            "${formatCount(syncProgress.liveCount)} channels"
+                    else -> ""
+                }
                 Text(
-                    text = if (isBackupMode) "Backup & Restore Over Wi-Fi" else "Connect Your Playlist",
-                    style = SlateTheme.typography.displayHero,
-                    color = colors.inkPrimary,
-                )
-
-                Text(
-                    text = if (isBackupMode) {
-                        "Scan with your phone camera on the same Wi-Fi network, or open the address below in a browser to export or restore an encrypted .slate backup of your playlists, profiles, and watch history."
-                    } else {
-                        "Scan with your phone camera on the same Wi-Fi network, or open the address below in a browser to paste your Xtream Codes or M3U credentials."
-                    },
+                    text = status,
                     style = SlateTheme.typography.bodySynopsis,
-                    color = colors.inkSecondary,
+                    color = colors.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+            }
 
-                Box(
-                    modifier = Modifier
-                        .clip(SlateShapes.md)
-                        .background(colors.card)
-                        .border(1.dp, colors.hairlineCard, SlateShapes.md)
-                        .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s10),
-                ) {
-                    Text(
-                        text = setupUrl.ifBlank { "http://<tv-ip>:8765/setup" },
-                        style = SlateTheme.typography.rowHeading,
-                        color = colors.inkPrimary,
-                    )
+            Spacer(Modifier.height(SlateSpace.s8))
+            SlateActionRow {
+                if (canDismiss) {
+                    SlateActionButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.focusRequester(closeButtonRequester),
+                    ) { ink -> ActionLabel("Close", ink) }
                 }
-
-                // Live sync / error status
-                if (syncProgress.isRunning) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-                    ) {
-                        CircularProgressIndicator(
-                            color = colors.inkPrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "${syncProgress.stage}: ${syncProgress.detail}".trimEnd(':', ' '),
-                            style = SlateTheme.typography.metaTabular,
-                            color = colors.inkPrimary,
-                        )
-                    }
-                } else if (!syncProgress.error.isNullOrBlank()) {
-                    Text(
-                        text = "Sync error: ${syncProgress.error}",
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.stateLive,
-                    )
-                } else if (syncProgress.totalVodCount > 0 || syncProgress.liveCount > 0) {
-                    Text(
-                        text = "Ready · ${syncProgress.matchedVodCount} matched VOD · ${syncProgress.liveCount} Live channels",
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.inkSecondary,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (!isBackupMode && BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
-                        SlateActionButton(
-                            onClick = onLoadDevPlaylist,
-                            primary = true,
-                            contentPadding = PaddingValues(horizontal = SlateSpace.s18, vertical = SlateSpace.s10),
-                        ) { ink ->
-                            Text(
-                                text = "Load Local .env Dev Playlist",
-                                style = SlateTheme.typography.cardTitle,
-                                color = ink,
-                            )
-                        }
-                    }
-
-                    if (canDismiss) {
-                        SlateActionButton(
-                            onClick = onDismiss,
-                            primary = isBackupMode,
-                            modifier = Modifier.focusRequester(closeButtonRequester),
-                            contentPadding = PaddingValues(horizontal = SlateSpace.s18, vertical = SlateSpace.s10),
-                        ) { ink ->
-                            Text(
-                                text = "Close",
-                                style = SlateTheme.typography.cardTitle,
-                                color = ink,
-                            )
-                        }
-                    }
+                if (!isBackupMode && BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
+                    SlateActionButton(onClick = onLoadDevPlaylist) { ink -> ActionLabel("Load the development playlist", ink) }
                 }
             }
         }

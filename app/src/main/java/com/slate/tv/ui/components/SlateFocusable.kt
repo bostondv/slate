@@ -1,9 +1,8 @@
 package com.slate.tv.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,9 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.slate.tv.ui.theme.SlateRadius
 import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
@@ -116,11 +116,9 @@ private fun Modifier.onHeldSelect(action: () -> Unit): Modifier {
 }
 
 /**
- * Shared 10-foot D-pad focusable archival card container:
- * - Zero neon glow
- * - Crisp 2dp bone-white #F4F2EC focus border (1dp HairlineCard at rest)
- * - 1.04x focus scale with 160ms ease-out (or instant when ANIMATOR_DURATION_SCALE == 0)
- * - Subtle dark elevation shadow on focus
+ * Artwork and channel cards. Focus is a 2dp bone-white ring outside the picture with a 2dp gap and a
+ * small scale; no border at rest. Cells that do not scale ([focusScale] 1f, such as guide programmes)
+ * draw the ring inside their bounds so neighbours are never covered.
  */
 @Composable
 fun SlateFocusableCard(
@@ -128,7 +126,7 @@ fun SlateFocusableCard(
     modifier: Modifier = Modifier,
     shape: Shape = SlateShapes.md,
     containerColor: Color = SlateTheme.colors.card,
-    unfocusedBorderColor: Color = SlateTheme.colors.hairlineCard,
+    unfocusedBorderColor: Color = Color.Transparent,
     focusScale: Float = 1.04f,
     onFocusChanged: ((Boolean) -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -146,20 +144,13 @@ fun SlateFocusableCard(
     val scaleState = animateFloatAsState(
         targetValue = if (isFocused) focusScale else 1f,
         animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else 140,
-            easing = FastOutSlowInEasing,
+            durationMillis = if (reducedMotion) 0 else 160,
+            easing = LinearOutSlowInEasing,
         ),
         label = "SlateCardScale",
     )
 
-    val borderStroke = remember(isFocused, colors.focusBorder, unfocusedBorderColor) {
-        if (isFocused) {
-            BorderStroke(2.dp, colors.focusBorder)
-        } else {
-            BorderStroke(1.dp, unfocusedBorderColor)
-        }
-    }
-
+    val outside = focusScale > 1f
     Box(
         modifier = modifier
             .zIndex(if (isFocused) 1f else 0f)
@@ -168,9 +159,31 @@ fun SlateFocusableCard(
                 scaleX = s
                 scaleY = s
             }
+            .drawWithContent {
+                drawContent()
+                if (isFocused && outside) {
+                    val stroke = SlateSize.focusBorder.toPx()
+                    val out = SlateSize.focusGap.toPx() + stroke / 2f
+                    val radius = SlateRadius.md.toPx() + out
+                    drawRoundRect(
+                        color = colors.focusBorder,
+                        topLeft = Offset(-out, -out),
+                        size = Size(size.width + out * 2f, size.height + out * 2f),
+                        cornerRadius = CornerRadius(radius),
+                        style = Stroke(width = stroke),
+                    )
+                }
+            }
             .clip(shape)
             .background(containerColor)
-            .border(borderStroke, shape)
+            .then(
+                when {
+                    isFocused && !outside -> Modifier.border(SlateSize.focusBorder, colors.focusBorder, shape)
+                    !isFocused && unfocusedBorderColor != Color.Transparent ->
+                        Modifier.border(SlateSize.hairline, unfocusedBorderColor, shape)
+                    else -> Modifier
+                },
+            )
             .rememberAsLastFocused()
             .then(if (onLongClick != null) Modifier.onHeldSelect(onLongClick) else Modifier)
             .clickable(
@@ -184,88 +197,27 @@ fun SlateFocusableCard(
 }
 
 /**
- * High-contrast 10-foot TV button supporting primary bone-white CTA or hairline secondary style.
- * On bone-white primary buttons, focus draws an unmistakable double-ring archival outline.
+ * Icon plus words with no fill or border at rest; a solid bone-white fill with dark ink on focus.
+ * The recommended action is the one that takes focus, so [primary] changes nothing on screen.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun SlateActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
     selected: Boolean = false,
-    contentPadding: PaddingValues = PaddingValues(horizontal = SlateSpace.s18, vertical = SlateSpace.s10),
+    contentPadding: PaddingValues = PaddingValues(horizontal = SlateSpace.s14, vertical = SlateSpace.s8),
     content: @Composable RowScope.(contentColor: Color) -> Unit,
 ) {
     val colors = SlateTheme.colors
-    val reducedMotion = SlateTheme.isReducedMotion
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
 
-    val scaleState = animateFloatAsState(
-        targetValue = if (isFocused) 1.04f else 1f,
-        animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else 150,
-            easing = FastOutSlowInEasing,
-        ),
-        label = "SlateButtonScale",
-    )
-
-    val shape = SlateShapes.md
-    val bgColor = when {
-        primary -> colors.ctaPrimaryBg
-        selected -> colors.cardElevated
-        else -> colors.card
-    }
-    val contentColor = if (primary) colors.ctaPrimaryInk else colors.inkPrimary
-    val focusBorderColor = colors.focusBorder
-    val canvasColor = colors.canvas
-    val hairlineCardColor = colors.hairlineCard
-
     Row(
         modifier = modifier
-            .zIndex(if (isFocused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(shape)
-            .background(bgColor)
-            .drawWithContent {
-                drawContent()
-                val radiusPx = SlateRadius.md.toPx()
-                if (primary && isFocused) {
-                    val strokePx = 2.dp.toPx()
-                    val halfStroke = strokePx / 2f
-                    // Outer bone-white focus ring aligned to bounds (0dp layout shift)
-                    drawRoundRect(
-                        color = focusBorderColor,
-                        topLeft = Offset(halfStroke, halfStroke),
-                        size = Size(size.width - strokePx, size.height - strokePx),
-                        cornerRadius = CornerRadius(maxOf(0f, radiusPx - halfStroke)),
-                        style = Stroke(width = strokePx),
-                    )
-                    // Inner canvas separator ring for unmistakable double-ring archival outline
-                    val innerInset = strokePx * 1.5f
-                    drawRoundRect(
-                        color = canvasColor,
-                        topLeft = Offset(innerInset, innerInset),
-                        size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
-                        cornerRadius = CornerRadius(maxOf(0f, radiusPx - innerInset)),
-                        style = Stroke(width = strokePx),
-                    )
-                } else {
-                    val strokePx = if (isFocused) 2.dp.toPx() else 1.dp.toPx()
-                    val halfStroke = strokePx / 2f
-                    drawRoundRect(
-                        color = if (isFocused) focusBorderColor else hairlineCardColor,
-                        topLeft = Offset(halfStroke, halfStroke),
-                        size = Size(size.width - strokePx, size.height - strokePx),
-                        cornerRadius = CornerRadius(maxOf(0f, radiusPx - halfStroke)),
-                        style = Stroke(width = strokePx),
-                    )
-                }
-            }
+            .heightIn(min = 38.dp)
+            .background(if (isFocused) colors.ctaPrimaryBg else Color.Transparent, SlateShapes.md)
             .rememberAsLastFocused()
             .clickable(
                 interactionSource = interactionSource,
@@ -276,13 +228,12 @@ fun SlateActionButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
     ) {
-        content(contentColor)
+        content(if (isFocused) colors.ctaPrimaryInk else colors.inkPrimary)
     }
 }
 
-/**
- * Filter / Genre / Provider chip with hairline resting state and bone-white focus ring.
- */
+/** A choice along a row. Looks and behaves as a text tab: underline when chosen, white when focused. */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun SlateFilterChip(
     label: String,
@@ -293,51 +244,12 @@ fun SlateFilterChip(
     accentHex: Long? = null,
     horizontalPadding: Dp = 14.dp,
 ) {
-    val colors = SlateTheme.colors
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val shape = SlateShapes.md
-
-    val bg = when {
-        selected -> colors.cardElevated
-        else -> colors.card
-    }
-    val borderColor = when {
-        isFocused && enabled -> colors.focusBorder
-        selected -> colors.inkSecondary
-        else -> colors.hairlineCard
-    }
-    val borderWidth = if (isFocused && enabled) 2.dp else 1.dp
-
-    Row(
-        modifier = modifier
-            .alpha(if (enabled) 1f else 0.45f)
-            .clip(shape)
-            .background(bg)
-            .border(borderWidth, borderColor, shape)
-            .then(if (enabled) Modifier.rememberAsLastFocused() else Modifier)
-            .clickable(
-                enabled = enabled,
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = horizontalPadding, vertical = SlateSpace.s8),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-    ) {
-        if (accentHex != null) {
-            Box(
-                modifier = Modifier
-                    .background(Color(accentHex), SlateShapes.xs)
-                    .padding(horizontal = SlateSpace.s4, vertical = SlateSpace.s4),
-            )
-        }
-        Text(
-            text = label,
-            style = SlateTheme.typography.metaTabular,
-            color = if (selected || isFocused) colors.inkPrimary else colors.inkSecondary,
-            maxLines = 1,
-        )
-    }
+    SlateTab(
+        label = label,
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.alpha(if (enabled) 1f else 0.45f),
+        accentHex = accentHex,
+        enabled = enabled,
+    )
 }

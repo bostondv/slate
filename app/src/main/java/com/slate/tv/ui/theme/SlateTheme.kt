@@ -51,9 +51,26 @@ data class SlateTypographyRamp(
     val displayHero: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 36.sp,
-        lineHeight = 40.sp,
+        fontSize = 40.sp,
+        lineHeight = 42.sp,
         letterSpacing = (-0.03).em,
+        fontFeatureSettings = "tnum",
+    ),
+    val screenTitle: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 28.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.03).em,
+        fontFeatureSettings = "tnum",
+    ),
+    /** Rows, buttons and text tabs. */
+    val rowText: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 20.sp,
+        letterSpacing = (-0.005).em,
         fontFeatureSettings = "tnum",
     ),
     val rowHeading: TextStyle = TextStyle(
@@ -89,9 +106,9 @@ data class SlateTypographyRamp(
     val techReadout: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.07.em,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.01.em,
         fontFeatureSettings = "tnum",
     ),
 )
