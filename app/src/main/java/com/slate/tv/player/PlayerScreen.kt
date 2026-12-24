@@ -42,6 +42,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -210,6 +213,28 @@ fun PlayerScreen(
             }
             playerManager.stopAndRelease()
         }
+    }
+
+    // Home or another app only stops the activity: let go of the only provider connection until it returns.
+    // Dialogs and the voice panel merely pause it, and leave playback alone.
+    DisposableEffect(view) {
+        val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    val state = latestState
+                    val req = latestRequest
+                    if (req.mediaType != MediaType.LIVE_TV && !req.isCatchUp && state.durationMs > 0L && state.positionMs > 0L) {
+                        latestOnSave(state.positionMs, state.durationMs)
+                    }
+                    playerManager.releaseForBackground()
+                }
+                Lifecycle.Event.ON_START -> playerManager.reopenAfterBackground()
+                else -> Unit
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
     }
 
     // Hide the line and controls after a moment of playback. Panels and rows stay until Back.

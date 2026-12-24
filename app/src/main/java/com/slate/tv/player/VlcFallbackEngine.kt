@@ -78,7 +78,7 @@ class VlcFallbackEngine(
         mediaPlayer?.let { runCatching { it.setSpuDelay(delayMs * 1_000L) } }
     }
 
-    fun play(streamUrl: String, startPositionMs: Long = 0L) {
+    fun play(streamUrl: String, startPositionMs: Long = 0L, playWhenReady: Boolean = true) {
         val (vlc, mp) = ensurePlayer()
         runCatching { mp.stop() }
 
@@ -96,6 +96,7 @@ class VlcFallbackEngine(
             addOption(":network-caching=1500")
             addOption(":live-caching=1500")
             addOption(":http-reconnect")
+            if (!playWhenReady) addOption(":start-paused")
             if (pendingStartPositionMs > 0L) {
                 addOption(":start-time=${pendingStartPositionMs / 1000L}")
             }
@@ -159,7 +160,8 @@ class VlcFallbackEngine(
         return added
     }
 
-    fun stopAndRelease() {
+    /** [keepLayout] keeps the video surface for a reopen into the same screen. */
+    fun stopAndRelease(keepLayout: Boolean = false) {
         val mp = mediaPlayer
         mediaPlayer = null
         if (mp != null) {
@@ -177,7 +179,7 @@ class VlcFallbackEngine(
         if (vlc != null) {
             runCatching { vlc.release() }
         }
-        attachedLayout = null
+        if (!keepLayout) attachedLayout = null
         pendingStartPositionMs = 0L
         appliedInitialSeek = false
     }
