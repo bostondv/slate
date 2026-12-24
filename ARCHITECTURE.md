@@ -154,7 +154,9 @@ Fix with `@Immutable` / `@Stable`, or for `domain` types (no Compose imports) an
 | `KidsLiveEditorModel` | Consumed only by the parent channel editor, outside this audit. |
 | `GuideSelection` (class and `GuideGrid` param) | Its lambdas read changing state, so marking it stable could leave the picker stale. |
 | `GuideRow.programmes` | The same list instance stays in the state map until the guide reloads. |
-| `SourcePickerSection.sources`, `GenresAndCastSection.genres` / `cast` | Lists owned by one `TitleDetailModel`; they change only when the detail reloads with new contents. |
+| `GuideRow.rowFocus`, `GuideCell.requesters` / `keys` | Remembered once per guide row, so the same instance comes back every time. |
+| `SourcesPanel.sources` | Owned by one `TitleDetailModel`; it changes only when the detail reloads with new contents. |
+| `History.entries`, `Results.groups` / `onNow` (Search) | Held in state or remembered for one set of results; they change only with new results. |
 | `rememberCarouselScrollStates.pageKey` | Returns a value, so it is never skipped; `remember` compares the key with `equals()`. |
 
 ---
