@@ -29,6 +29,8 @@ FORBIDDEN_HOSTS = ("192.0.2.45",)
 RECEIVER = APP + "/com.slate.tv.perf.PerfHookReceiver"
 RUNNER = TEST + "/androidx.test.runner.AndroidJUnitRunner"
 DEVICE_OUT = "/sdcard/Android/media/" + TEST
+# Must differ from DEVICE_OUT: the library stages traces there and "moving" a file onto itself deletes it
+DEVICE_RESULTS = DEVICE_OUT + "/results"
 APKS = {
     APP: "app/build/outputs/apk/benchmark/app-benchmark.apk",
     TEST: "benchmark/build/outputs/apk/benchmark/benchmark-benchmark.apk",
@@ -224,12 +226,12 @@ def instrument(device, raw_dir, label, method, extras):
     if not device.awake():
         device.shell("input keyevent KEYCODE_WAKEUP")
         time.sleep(3)
-    device.shell("rm -rf %s/* 2>/dev/null || true" % DEVICE_OUT)
+    device.shell("rm -rf %s/* 2>/dev/null || true; mkdir -p %s" % (DEVICE_OUT, DEVICE_RESULTS))
     arguments = " ".join("-e %s %s" % pair for pair in extras.items())
     started = time.time()
     print("-- %s" % label, flush=True)
     output = device.shell("am instrument -w -e class %s.%s %s -e additionalTestOutputDir %s %s" % (
-        TEST, method, arguments, DEVICE_OUT, RUNNER), timeout=3600)
+        TEST, method, arguments, DEVICE_RESULTS, RUNNER), timeout=3600)
     with open(os.path.join(raw_dir, label + ".log"), "w") as handle:
         handle.write(output)
     ok = "OK (" in output and "FAILURES" not in output
@@ -240,9 +242,11 @@ def instrument(device, raw_dir, label, method, extras):
         print("   FAILED: %s" % result["error"])
     folder = os.path.join(raw_dir, label)
     os.makedirs(folder, exist_ok=True)
-    for name in device.shell("ls %s 2>/dev/null || true" % DEVICE_OUT).split():
-        if name.endswith(".json") or (name.endswith(".perfetto-trace") and "iter000" in name) or name.endswith("-prof.txt"):
-            device.adb("pull", "%s/%s" % (DEVICE_OUT, name), os.path.join(folder, name))
+    for source in (DEVICE_OUT, DEVICE_RESULTS):
+        for name in device.shell("ls %s 2>/dev/null || true" % source).split():
+            trace = name.endswith(".perfetto-trace") and "iter000" in name
+            if name.endswith(".json") or name.endswith("-prof.txt") or trace:
+                device.adb("pull", "%s/%s" % (source, name), os.path.join(folder, name))
     return result
 
 
@@ -258,6 +262,8 @@ def main():
     parser.add_argument("--no-build", action="store_true", help="install the APKs already built")
     parser.add_argument("--fresh", action="store_true", help="clear the perf app and time a first sync")
     parser.add_argument("--port", type=int, default=8899)
+    parser.add_argument("--data", action="store_true", help="also time a re-sync and the data queries")
+    parser.add_argument("--report", help="also write the summary to this path")
     args = parser.parse_args()
 
     out = os.path.abspath(os.path.expanduser(
@@ -289,8 +295,9 @@ def main():
     def save():
         with open(results_path, "w") as handle:
             json.dump(results, handle, indent=1)
-        with open(os.path.join(out, "summary.md"), "w") as handle:
-            handle.write(report.markdown(results))
+        for path in filter(None, (os.path.join(out, "summary.md"), args.report)):
+            with open(os.path.expanduser(path), "w") as handle:
+                handle.write(report.markdown(results))
 
     mock = start_mock(args.port, out)
     try:
@@ -302,12 +309,16 @@ def main():
         if first:
             results["firstSync"] = first
         save()
-        if args.journeys == "all":
+        common = {"iterations": args.iterations, "compilation": args.compilation}
+
+        def data():
+            # A completed sync first: it also clears anything a killed launch-time sync left behind
             results["resync"] = measure_resync(device)
-            device.shell("am start -W -n %s/com.slate.tv.MainActivity" % APP)
             results["queries"] = measure_queries(device)
             save()
-        common = {"iterations": args.iterations, "compilation": args.compilation}
+
+        if (args.data or args.journeys == "all") and "startup" not in names:
+            data()
         for name in names:
             if name == "startup":
                 device.hook("--es cmd quiet --ez on false")
@@ -316,6 +327,8 @@ def main():
                 device.hook("--es cmd quiet --ez on true")
                 results["journeys"]["startup"].update(report.startup(os.path.join(raw, "startup")))
                 save()
+                if args.data or args.journeys == "all":
+                    data()
             elif name != "soak":
                 for syncing in ([False, True] if args.sync == "both" else [args.sync == "sync"]):
                     label = name + ("_sync" if syncing else "")
