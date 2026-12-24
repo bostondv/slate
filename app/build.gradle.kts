@@ -128,6 +128,22 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Release as shipped, under its own app id, for macrobenchmarks (tools/perf). Never published.
+        create("benchmark") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".perf"
+            matchingFallbacks += "release"
+            // Match against the bundled seed only, so runs are offline and repeatable
+            buildConfigField("String", "SNAPSHOT_URL", "\"\"")
+            buildConfigField("String", "TMDB_API_KEY", "\"\"")
+            buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"\"")
+        }
+    }
+
+    // Test-only hooks (mock playlist setup, probes). Release never compiles them.
+    sourceSets {
+        getByName("debug").java.srcDir("src/testhooks/java")
+        getByName("benchmark").java.srcDir("src/testhooks/java")
     }
 
     compileOptions {
@@ -230,6 +246,8 @@ dependencies {
     implementation(libs.nanohttpd)
     implementation(libs.zxing.core)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.profileinstaller)
+    "benchmarkImplementation"(libs.androidx.compose.runtime.tracing)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

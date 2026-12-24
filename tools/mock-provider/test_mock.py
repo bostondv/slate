@@ -1,0 +1,109 @@
+"""python3 -m unittest test_mock  (needs app/src/main/assets/catalog_seed.json.gz and media/ from gen_media.py)"""
+
+import gzip
+import http.client
+import json
+import os
+import threading
+import time
+import unittest
+
+import catalog
+import server
+import tsloop
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SEED = os.path.join(HERE, "..", "..", "app", "src", "main", "assets", "catalog_seed.json.gz")
+AUTH = "username=mock&password=mock"
+
+
+def start(*extra):
+    args = server.build_parser().parse_args(
+        ["--port", "0", "--host", "127.0.0.1", "--movies", "400", "--series", "80", "--live", "60", *extra])
+    srv = server.make_server(args)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def get(srv, path, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+    conn.request("GET", path, headers=headers or {})
+    return conn, conn.getresponse()
+
+
+class ProviderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = start("--max-connections", "1")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def api(self, action):
+        _, response = get(self.srv, "/player_api.php?%s&action=%s" % (AUTH, action))
+        return json.load(response)
+
+    def test_catalogue_sizes_and_shapes(self):
+        movies = self.api("get_vod_streams")
+        self.assertEqual(400, len(movies))
+        self.assertLess(len({m["tmdb"] for m in movies if "tmdb" in m}), len([m for m in movies if "tmdb" in m]))
+        self.assertEqual(80, len(self.api("get_series")))
+        live = self.api("get_live_streams")
+        self.assertEqual(60, len(live))
+        self.assertTrue(any(c["tv_archive"] for c in live))
+
+    def test_deterministic(self):
+        a, b = (catalog.Catalog(False, SEED, 200, 20, 20, now=1_800_000_000) for _ in range(2))
+        self.assertEqual(a.vod_streams("http://x"), b.vod_streams("http://x"))
+        self.assertEqual(a.xmltv("http://x"), b.xmltv("http://x"))
+
+    def test_bad_credentials(self):
+        _, response = get(self.srv, "/player_api.php?username=no&password=no")
+        self.assertEqual(401, response.status)
+
+    def test_second_simultaneous_stream_is_rejected_and_logged(self):
+        first, response = get(self.srv, "/live/mock/mock/500000.ts")
+        self.assertEqual(200, response.status)
+        response.read(188)
+        second, rejected = get(self.srv, "/live/mock/mock/500001.ts")
+        self.assertEqual(403, rejected.status)
+        stats = json.load(get(self.srv, "/_stats")[1])
+        self.assertEqual((1, 1), (stats["peak"], stats["rejected"]))
+        response.close()
+        first.close()
+        time.sleep(0.5)
+        third, ok = get(self.srv, "/live/mock/mock/500001.ts")
+        self.assertEqual(200, ok.status)
+        ok.close()
+        third.close()
+
+    def test_range_requests(self):
+        conn, response = get(self.srv, "/movie/mock/mock/100000.mp4", {"Range": "bytes=100-199"})
+        self.assertEqual(206, response.status)
+        self.assertEqual(100, len(response.read()))
+        conn.close()
+
+
+class DemoTest(unittest.TestCase):
+    def test_demo_is_invented_and_self_contained(self):
+        demo = catalog.Catalog(True, now=1_800_000_000)
+        snapshot = json.loads(gzip.decompress(demo.demo_snapshot()))["items"]
+        self.assertEqual(len(demo.movies) + len(demo.series), len(snapshot))
+        self.assertTrue(all(item["id"] >= 900000 and item["pp"].startswith("/demo/") for item in snapshot))
+
+
+class TsLoopTest(unittest.TestCase):
+    def test_timestamps_and_continuity_advance(self):
+        path = os.path.join(HERE, "media", "live", "ch0.ts")
+        with open(path, "rb") as handle:
+            loop = tsloop.TsLoop(handle.read(), 30)
+        offset = next(o for o, kind in loop.stamps if kind == "ts")
+        second = loop.pass_bytes(1)
+        self.assertEqual(tsloop._read_ts(loop.data, offset) + 30 * 90000, tsloop._read_ts(second, offset))
+        self.assertEqual(len(loop.data), len(second))
+
+
+if __name__ == "__main__":
+    unittest.main()

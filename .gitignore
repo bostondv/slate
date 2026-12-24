@@ -9,6 +9,7 @@ local.properties
 .gradle/
 build/
 app/build/
+benchmark/build/
 captures/
 *.apk
 dist/
