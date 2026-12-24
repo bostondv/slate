@@ -1,22 +1,26 @@
 # Video Player
 
 ## What exists
-- Fullscreen playback for VOD Movies, VOD Series, and Live TV powered by Media3 (with FFmpeg software audio decode) and seamless LibVLC fallback switching.
-- **On-screen display (OSD):** Title/metadata, progress scrubber (`VodSeekBar`), quick-seek (`-10s`/`+10s`), `Play Next` (series), `Ch-`/`Ch+` (live), `VLC`/`Media3` engine toggle, and `Sources` / `Audio` / `Subtitles` drawers.
-- **Side drawers:** Switch stream sources, audio tracks, and subtitles (embedded tracks plus live `Search OpenSubtitles` download and attach).
-- **Overlays, shortcuts & lifecycle:** `Up Next` episode countdown, `PlaybackErrorOverlay` (retry / switch engine / exit), hidden-OSD quick-seek (`DPAD_LEFT`/`RIGHT` clamping at `00:00`), `MEDIA_PLAY_PAUSE` & `DPAD_CENTER` pause/play, OSD auto-hide timeout, wake-lock kept active while playing, and Live `DPAD_UP`/`DOWN` channel zapping.
+- Fullscreen playback for Movies, Series and Live TV on Media3 (with FFmpeg audio decode), with LibVLC fallback and a `VLC` label while it is in use.
+- **Player line:** title and timeline (live: previous, current and next show). Under it a controls row: `Start over`, `-10s`, `Play`/`Pause`, `+10s`, previous/next episode and `Episodes` for movies and series; `Guide`, `Channels`, last channel, favorite and catch-up `Start over` for live; `Subtitles`, `Audio` and `Source` on the right. Buttons that would do nothing are left out.
+- **Settings panel:** columns for Subtitles (embedded, off, `Search OpenSubtitles`), Audio, Source (with engine switch), Speed, Picture size, Sleep timer and Subtitle timing. A column the current engine or stream cannot honour is hidden. Speed, picture size and sleep timer reset with each playback session.
+- **Rows and overlays:** episode row by season, channel row by group, the guide over live playback, `Up Next` countdown, error card, and a large pause icon while paused.
+- **Interruptions:** Home or an app switch saves progress and releases the stream; movies and episodes return paused at the same place, live and catch-up reopen once. Dialogs and the voice panel do not release. A live stream that ends cleanly reconnects a few times, then shows the error card.
 
 ## Entry points
-- VOD: Hero `Play`, `Continue Watching` (direct resume), Detail `Play`/`Resume`/Source pick, Episode card, or Live TV `Start from Beginning in VOD`.
-- Live TV: `On TV Right Now`, `Live TV` channel `Watch Fullscreen`, `Guide` cell, or `Library → Channels`.
+- VOD: Hero `Play`, `Continue Watching` (direct resume), Detail `Play`/`Resume`/Source pick, Episode card, or Live TV detail `Start from Beginning in VOD`.
+- Live TV: `On TV Right Now`, `Live TV` `Watch Fullscreen`, `Guide` cell (past cells replay where the channel has catch-up), Search, or `Library → Channels`.
 
 ## D-pad & runtime checks
-- **Real playback & single-connection teardown:** Confirm advancing video frames, audio/video continuity, and timecode progress on Movie, Series (`Play Next` advances to next episode), and Live TV (`DPAD_UP`/`DOWN` zapping tears down the previous stream before opening the next).
-- **Consistent `BACK` unwind (VOD & Live):** Drawer open → `BACK` closes drawer and restores focus to its OSD trigger; OSD visible → 1st `BACK` hides OSD; `Up Next` visible → `BACK` dismisses it; OSD hidden → `BACK` exits playback cleanly.
-- **Drawer trap & OpenSubtitles continuity:** With any drawer open, `DPAD_LEFT`/`RIGHT` stays strictly trapped inside the drawer (never triggers OSD controls behind it). Completing `Search OpenSubtitles` moves focus to the first result (or back to the search button on 0 results/error), never dropping focus.
-- **Remote controls & error recovery:** `MEDIA_PLAY_PAUSE` pauses/resumes; hidden quick-seek clamps cleanly at `00:00`; OSD auto-hides during uninterrupted playback; unreachable/failing streams surface `PlaybackErrorOverlay` with working Retry / VLC fallback / Exit and zero focus traps.
-- **OSD polish & progress:** Singular/plural track and result counts (`1 track`, `1 result`), scrubber remains at `0%` while duration is unknown, seek feedback never overlaps buffering status, and VOD exit persists resume timestamp.
+- **Real playback & one connection:** advancing frames, audio and timecode on Movie, Series (next episode) and Live TV; every channel change, source switch and engine switch closes the previous stream first.
+- **Movie/series keys:** from a clean screen `LEFT`/`RIGHT` skip 10 seconds (held goes further), `OK` pauses and shows the line, `DOWN` opens controls. On the line `LEFT`/`RIGHT` move by a minute.
+- **Live keys:** `LEFT` opens the channel row, `RIGHT` the guide, `UP`/`DOWN` and `Ch+`/`Ch-` change channel. On the line `LEFT`/`RIGHT` move between previous, current and next show.
+- **`BACK`:** closes one level and returns to the control that opened it; from a clean screen it dismisses `Up Next`, then exits.
+- **Background:** press Home mid-playback, confirm in logcat that the player released, then return and check position and paused state.
+- **Errors:** unreachable streams show the error card with working retry, engine switch and exit, and no focus trap.
+- **Kids:** channels and titles reachable from the channel row, guide and episode row follow the profile's limits.
 
 ## What usually lies
-- Async state changes inside drawers (such as OpenSubtitles search finishing) frequently unmount the focused control and leave D-pad focus dead — always verify with `android layout` + `DPAD_DOWN`.
-- Single-connection IPTV providers stall if the prior player instance isn't fully released before opening the next channel — verify clean release in logcat on zaps and engine switches.
+- Controls that appear or vanish as tracks and programme data load can leave focus dead; check the focused node after async changes and after closing an overlay.
+- Single-connection providers stall if the previous player is not fully released before the next opens; check logcat on zaps, engine switches and returns from Home.
+- Subtitle timing changed while paused shows on screen only once playback resumes.
