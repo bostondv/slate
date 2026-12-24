@@ -1,5 +1,6 @@
 package com.slate.tv.benchmark
 
+import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyCharacterMap
@@ -81,9 +82,22 @@ object Tv {
     private fun labels(node: UiObject2): List<String> =
         listOfNotNull(node.text, node.contentDescription) + node.children.flatMap { labels(it) }
 
-    private fun focused(): UiObject2? = device.findObject(By.focused(true).pkg(TARGET))
+    private fun focused(): UiObject2? {
+        // The accessibility cache can answer with where focus was one press ago
+        if (Build.VERSION.SDK_INT >= 34) InstrumentationRegistry.getInstrumentation().uiAutomation.clearCache()
+        return device.findObject(By.focused(true).pkg(TARGET))
+    }
 
     fun focusedLabels(): List<String> = runCatching { focused()?.let { labels(it) } }.getOrNull().orEmpty()
+
+    /** Presses one direction until [label] has focus. Waits for focus to be seen to move, since reports can lag. */
+    fun moveTo(label: String, code: Int, atMost: Int) = repeat(atMost) {
+        val before = focusedLabels()
+        if (label in before) return@repeat
+        press(code, 300)
+        val end = SystemClock.uptimeMillis() + 2000
+        while (focusedLabels().let { it == before || it.isEmpty() } && SystemClock.uptimeMillis() < end) SystemClock.sleep(100)
+    }
 
     private fun railIndex(): Int? {
         val node = focused() ?: return null

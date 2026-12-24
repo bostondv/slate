@@ -82,7 +82,7 @@ val JOURNEYS: Map<String, Journey> = mapOf(
         // Focus may land on a channel row, where Left leaves for the sidebar: climb to the tabs first
         repeat(30) { if (Tv.focusedLabels().none { it in LIVE_TABS }) Tv.press(KEYCODE_DPAD_UP, 500) }
         // Then walk the tab row left until Guide is focused, open it, and step into the grid
-        repeat(6) { if ("Guide" !in Tv.focusedLabels()) Tv.press(KEYCODE_DPAD_LEFT, 400) }
+        Tv.moveTo("Guide", KEYCODE_DPAD_LEFT, 6)
         check("Guide" in Tv.focusedLabels()) { "Guide tab not found: ${Tv.focusedLabels()}" }
         Tv.press(KEYCODE_DPAD_CENTER, 2500)
         Tv.press(KEYCODE_DPAD_DOWN, 800)

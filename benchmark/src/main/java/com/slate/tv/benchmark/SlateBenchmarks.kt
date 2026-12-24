@@ -128,7 +128,9 @@ class BaselineProfileGenerator {
         Tv.waitForSyncIdle()
         Tv.wake()
         startActivityAndWait()
-        for ((name, journey) in JOURNEYS) {
+        // `-e journeys guide,screens` records only those, to add to a profile
+        val only = InstrumentationRegistry.getArguments().getString("journeys")?.split(",")
+        for ((name, journey) in JOURNEYS.filterKeys { only == null || it in only }) {
             // A journey that loses its way costs its own coverage, not the whole profile
             runCatching {
                 journey.prepare()
