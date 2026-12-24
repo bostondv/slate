@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import com.slate.tv.ui.screens.LimitPromptPanel
 import com.slate.tv.ui.screens.LinkingScreen
 import com.slate.tv.ui.screens.tvName
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.cloud.AccountRepository
@@ -103,6 +104,8 @@ fun SlateRootApp(
     val detailFocus = remember { FocusMemory() }
     var contentFocused by remember { mutableStateOf(false) }
     var railFocused by remember { mutableStateOf(false) }
+    // Focus also falls into the rail by itself while a screen has nothing to focus yet
+    var railUsed by remember { mutableStateOf(false) }
     var qrSetupFromBackup by remember { mutableStateOf(false) }
     var restoreRelatedKey by remember { mutableStateOf<String?>(null) }
     // True while an overlay (Detail, QR setup, Profiles) covered the shell, so we know to put focus back
@@ -164,8 +167,9 @@ fun SlateRootApp(
             delay(100)
         }
         var attempt = 0
+        railUsed = false
         while (!contentFocused) {
-            if (attempt++ < FOCUS_RETRY_COUNT || !railFocused) {
+            if (attempt++ < FOCUS_RETRY_COUNT || !railFocused || !railUsed) {
                 if (!shellFocus.restore()) runCatching { contentFocusRequester.requestFocus() }
             }
             delay(FOCUS_RETRY_MS)
@@ -374,7 +378,12 @@ fun SlateRootApp(
                 activeProfile = activeProfile,
                 isProfilesActive = uiState.showProfiles,
                 onOpenProfiles = viewModel::openProfiles,
-                modifier = Modifier.onFocusChanged { railFocused = it.hasFocus },
+                modifier = Modifier
+                    .onFocusChanged { railFocused = it.hasFocus }
+                    .onPreviewKeyEvent {
+                        railUsed = true
+                        false
+                    },
             )
 
             // Full-bleed Title Detail view (sits cleanly over main shell when open)

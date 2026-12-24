@@ -120,6 +120,24 @@ class DataLayerFixesTest {
     }
 
     @Test
+    fun `corrected details replace only a playlist whose first load failed`() = runBlocking {
+        h.provider.account("typo").failing = true
+        h.addXtream("typo")
+        repo.syncAll()
+        val a = h.addXtream("a")
+        assertEquals("the failed one is replaced", listOf(a.id), db.playlistDao().getAll().map { it.id })
+        h.addXtream("b")
+        assertEquals("one still waiting for its first load stays", 2, db.playlistDao().getAll().size)
+        repo.syncAll()
+        assertEquals(all, titles())
+
+        h.provider.account("a").failing = true
+        repo.syncAll()
+        h.addXtream("c")
+        assertEquals("one that has worked stays", 3, db.playlistDao().getAll().size)
+    }
+
+    @Test
     fun `sync errors never show the address or password`() = runBlocking {
         h.provider.account("a").failing = true
         h.addXtream("a")
