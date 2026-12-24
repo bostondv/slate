@@ -103,7 +103,7 @@ fun DetailScreen(
     modifier: Modifier = Modifier,
     /** When unwinding from a "More like this" title, the related card (by item key) that launched it. */
     restoreRelatedKey: String? = null,
-    onStartOver: ((itemKey: String) -> Unit)? = null,
+    onStartOver: ((itemKey: String, sourceIndex: Int) -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
@@ -200,7 +200,7 @@ fun DetailScreen(
                                     }
                                 },
                             onPlay = { onPlayItem(card.itemKey, sourceIndex, resumeEpisode) },
-                            onStartOver = onStartOver?.let { startOver -> { startOver(card.itemKey) } },
+                            onStartOver = onStartOver?.let { startOver -> { startOver(card.itemKey, sourceIndex) } },
                             onToggleSave = {
                                 scope.launch {
                                     val saved = repository.toggleSaved(card.itemKey, card.mediaType)

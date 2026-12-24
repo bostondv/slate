@@ -402,7 +402,7 @@ fun SlateRootApp(
                         refreshNonce = uiState.refreshNonce,
                         onBack = popDetail,
                         restoreRelatedKey = restoreRelatedKey,
-                        onStartOver = viewModel::playVodFromBeginning,
+                        onStartOver = { key, sourceIndex -> viewModel.playVodFromBeginning(key, sourceIndex) },
                         onPlayItem = { key, sourceIndex, episode ->
                             viewModel.playVod(key, sourceIndex, episode)
                         },
@@ -438,6 +438,7 @@ fun SlateRootApp(
                     onCreateProfile = viewModel::createProfile,
                     onDeleteProfile = viewModel::deleteProfile,
                     onUpdateProfilePin = viewModel::updateProfilePin,
+                    onRenameProfile = viewModel::renameProfile,
                     onEditKidsLive = viewModel::requestEditKidsLive,
                     isTopMostModal = profilesTopMost,
                     onBack = viewModel::closeProfiles,

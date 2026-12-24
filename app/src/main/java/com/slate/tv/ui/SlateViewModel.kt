@@ -375,6 +375,10 @@ class SlateViewModel(
         }
     }
 
+    fun renameProfile(profile: ProfileModel, name: String) {
+        viewModelScope.launch { repository.renameProfile(profile.id, name) }
+    }
+
     fun updateProfilePin(profile: ProfileModel, pin: String?) {
         viewModelScope.launch {
             repository.setProfilePin(profile.id, pin)
@@ -468,13 +472,13 @@ class SlateViewModel(
         }
     }
 
-    /** Handoff from Live TV to VOD: plays the matched VOD title from 0ms. */
-    fun playVodFromBeginning(itemKey: String) {
+    /** Start over, or the handoff from Live TV to the matched title. */
+    fun playVodFromBeginning(itemKey: String, sourceIndex: Int = 0) {
         if (itemKey.isBlank()) return
         viewModelScope.launch {
             val request = repository.buildPlaybackRequestForItem(
                 itemKey = itemKey,
-                sourceIndex = 0,
+                sourceIndex = sourceIndex,
                 episode = null,
             )
             if (request != null) {

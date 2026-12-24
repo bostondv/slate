@@ -133,6 +133,7 @@ interface SlateRepositoryContract {
     /** Wait left after too many wrong PINs; while above 0 every PIN is refused. */
     fun pinLockRemainingMs(profileId: Long): Long = 0L
     suspend fun createProfile(name: String, isKids: Boolean, pin: String? = null, accentHex: Long = 0xFF3B82F6L): ProfileModel? = null
+    suspend fun renameProfile(profileId: Long, name: String) {}
     suspend fun deleteProfile(profileId: Long): Boolean = false
     suspend fun setProfilePin(profileId: Long, pin: String?) {}
     suspend fun setKidsChannelApproved(profileId: Long, channelKey: String, approved: Boolean) {}

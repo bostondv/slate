@@ -2,7 +2,7 @@
 
 ## What exists
 - Full-bleed picture with left/bottom scrims; title, facts, three-line synopsis, one line of cast. No poster and no Back button (remote `BACK`).
-- Actions: `Play` / `Resume S2 E4 · 23m left`, `Start over` (when resuming), `Save` / `Saved`, and `More sources` (only with 2+ sources), which opens a bottom panel; quality, language and camera labels appear only there.
+- Actions: `Play` / `Resume S2 E4 · 23m left`, `Start over` (when resuming; plays the source last picked on the page), `Save` / `Saved`, and `More sources` (only with 2+ sources), which opens a bottom panel; quality, language and camera labels appear only there.
 - **Series:** season tabs and a row of episode stills (number, title, length, watched, progress); moving down from the tabs lands on the next episode to watch.
 - **Related titles:** `More like this` shelf that pushes onto the Detail stack.
 - **Rating:** in the default build, a film rated by the catalogue shows `critics` after the star rating. Series, and films showing the playlist's rating, show the number alone.

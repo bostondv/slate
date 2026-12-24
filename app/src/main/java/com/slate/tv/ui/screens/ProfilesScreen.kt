@@ -27,9 +27,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -55,18 +52,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -82,7 +72,6 @@ import com.slate.tv.ui.components.SlateConfirmPanel
 import com.slate.tv.ui.components.SlateRow
 import com.slate.tv.ui.components.SlateTab
 import com.slate.tv.ui.components.kidsCharacterForAccent
-import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -97,6 +86,7 @@ private val ProfileAccentPresets = listOf(
     0xFFF4F2ECL to "Bone",
 )
 
+private const val PROFILE_NAME_MAX = 24
 private val QuickProfileNames = listOf("Family", "Kids", "Alex", "Guest")
 
 private const val DEFAULT_PROFILE_ID = 1L
@@ -121,6 +111,7 @@ fun ProfilesScreen(
     onCreateProfile: (name: String, isKids: Boolean, pin: String?, accentHex: Long) -> Unit,
     onDeleteProfile: (ProfileModel) -> Unit,
     onUpdateProfilePin: (ProfileModel, String?) -> Unit = { _, _ -> },
+    onRenameProfile: (ProfileModel, String) -> Unit = { _, _ -> },
     onEditKidsLive: (ProfileModel) -> Unit = {},
     isTopMostModal: Boolean = true,
     onBack: () -> Unit,
@@ -191,6 +182,7 @@ fun ProfilesScreen(
                     EditProfile(
                         profile = profile,
                         onUpdatePin = onUpdateProfilePin,
+                        onRename = onRenameProfile,
                         onEditKidsLive = onEditKidsLive,
                         onDelete = {
                             lastTile = DEFAULT_PROFILE_ID
@@ -444,6 +436,7 @@ private fun ProfileColumns(
 private fun EditProfile(
     profile: ProfileModel,
     onUpdatePin: (ProfileModel, String?) -> Unit,
+    onRename: (ProfileModel, String) -> Unit,
     onEditKidsLive: (ProfileModel) -> Unit,
     onDelete: (ProfileModel) -> Unit,
     onDone: () -> Unit,
@@ -451,9 +444,10 @@ private fun EditProfile(
 ) {
     var settingPin by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
-    LaunchedEffect(profile.id, profile.hasPin, settingPin, confirmingDelete, isTopMostModal) {
-        if (settingPin || confirmingDelete || !isTopMostModal) return@LaunchedEffect
+    LaunchedEffect(profile.id, profile.hasPin, settingPin, confirmingDelete, renaming, isTopMostModal) {
+        if (settingPin || confirmingDelete || renaming || !isTopMostModal) return@LaunchedEffect
         repeat(4) {
             withFrameNanos { }
             if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
@@ -474,6 +468,7 @@ private fun EditProfile(
                 )
                 if (profile.hasPin) SlateRow("Remove PIN", onClick = { onUpdatePin(profile, null) })
             }
+            SlateRow("Rename", onClick = { renaming = true })
             if (profile.id != DEFAULT_PROFILE_ID) {
                 SlateRow("Delete profile", onClick = { confirmingDelete = true })
             }
@@ -490,6 +485,15 @@ private fun EditProfile(
                 settingPin = false
             },
             onDismiss = { settingPin = false },
+        )
+    }
+    if (renaming) {
+        RenameScreen(
+            title = "Rename profile",
+            current = profile.name,
+            maxLength = PROFILE_NAME_MAX,
+            onSave = { onRename(profile, it) },
+            onClose = { renaming = false },
         )
     }
     if (confirmingDelete) {
@@ -516,7 +520,6 @@ private fun CreateProfile(
     var accent by remember { mutableLongStateOf(ProfileAccentPresets.first().first) }
     var pin by remember { mutableStateOf<String?>(null) }
     var settingPin by remember { mutableStateOf(false) }
-    var nameFocused by remember { mutableStateOf(false) }
     val presetRequester = remember { FocusRequester() }
     val pinRequester = remember { FocusRequester() }
     val createRequester = remember { FocusRequester() }
@@ -553,46 +556,11 @@ private fun CreateProfile(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
         ) {
-            BasicTextField(
+            SlateNameField(
                 value = name,
-                onValueChange = { name = it.take(24) },
-                singleLine = true,
-                textStyle = SlateTheme.typography.rowText.copy(
-                    color = if (nameFocused) colors.ctaPrimaryInk else colors.inkPrimary,
-                ),
-                cursorBrush = SolidColor(if (nameFocused) colors.ctaPrimaryInk else colors.inkPrimary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { leaveName() }),
-                modifier = Modifier
-                    .width(360.dp)
-                    .focusProperties { down = presetRequester }
-                    .onFocusChanged { nameFocused = it.isFocused }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionDown, Key.Enter, Key.NumPadEnter -> {
-                                leaveName()
-                                true
-                            }
-                            else -> false
-                        }
-                    },
-                decorationBox = { field ->
-                    Box(
-                        Modifier
-                            .background(if (nameFocused) colors.ctaPrimaryBg else colors.cardElevated, SlateShapes.md)
-                            .padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s12),
-                    ) {
-                        if (name.isEmpty()) {
-                            Text(
-                                text = "Name",
-                                style = SlateTheme.typography.rowText,
-                                color = if (nameFocused) colors.ctaPrimaryInk else colors.inkMuted,
-                            )
-                        }
-                        field()
-                    }
-                },
+                onValueChange = { name = it.take(PROFILE_NAME_MAX) },
+                onLeave = leaveName,
+                down = presetRequester,
             )
             Row(Modifier.offset(x = -SlateSpace.s12).focusGroup()) {
                 QuickProfileNames.forEachIndexed { index, preset ->

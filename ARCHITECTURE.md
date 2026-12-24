@@ -114,7 +114,7 @@ SLATE follows **Factory Records / Saville Archival Catalog Discipline** ([DESIGN
 - **Single-Connection IPTV Slot Safety:** Most IPTV providers enforce 1 active connection. Always perform **synchronous teardown** (`stopAndRelease()`) before opening a new stream or switching engines. Never bulk-probe streams in the background or scrape remote seek-bar thumbnails.
 - **Dual-Engine Resilience:**
   - **Primary:** Jetpack Media3 (ExoPlayer) + Jellyfin FFmpeg audio decoder (AC-3, E-AC-3, DTS, TrueHD, FLAC) + on-device `LoudnessEnhancer` (auto-bypassed on audio passthrough).
-  - **Fallback:** Lazy-initialized `VlcFallbackEngine` (LibVLC 3.6.0) triggered automatically on Media3 codec/container/parsing errors or manually from the player OSD.
+  - **Fallback:** Lazy-initialized `VlcFallbackEngine` (LibVLC 3.7.2) triggered automatically on Media3 codec/container/parsing errors or manually from the player OSD.
 - **Multi-Source Failover:** Collapsed duplicates are ranked by language preference, resolution, and error history (`lastErrorCode`); failed sources automatically roll over to the next working source.
 - **On-Demand Subtitles:** OpenSubtitles REST API v1 searches by `tmdb_id` (plus season/episode for series) or query, caches `.srt`/`.vtt` locally under `cacheDir/subtitles/`, and attaches cleanly to both Media3 and LibVLC without losing playback position.
 - **Live TV Resilience:** Passive dead-channel detection marks permanently unreachable channels without background probing; Live-to-VOD handoff surfaces `Watch from Beginning (VOD)` when an airing movie matches the local VOD library.

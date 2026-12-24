@@ -77,6 +77,7 @@ enum class SettingsSection(val label: String) {
 }
 
 private const val GROUPS_ROW = "groups"
+private const val TV_NAME_MAX = 60
 private val TvNames = listOf("Living room", "Bedroom", "Kitchen", "Office", "Den")
 private val ChannelChangeDelays = listOf(100L, 200L, 350L, 500L)
 private val SourceLanguages = listOf("EN" to "English", "ES" to "Spanish", "FR" to "French", "DE" to "German", "ALL" to "Any")
@@ -134,6 +135,7 @@ fun SettingsScreen(
     val showAccount = plan?.premiumAvailable == true || accountState is AccountState.Linked
     var addingTv by remember { mutableStateOf(false) }
     var unlinking by remember { mutableStateOf(false) }
+    var renamingTv by remember { mutableStateOf(false) }
     val update = updateChecker?.available?.collectAsState()?.value
     val context = LocalContext.current
     val deviceName = remember(context) { tvName(context) }
@@ -171,7 +173,7 @@ fun SettingsScreen(
         openRowKey = null
     }
     // Put focus back on the row that opened the list
-    val overlayOpen = removing != null || unlinking || addingTv || (linking != null && linking != LinkingState.Idle)
+    val overlayOpen = removing != null || unlinking || addingTv || renamingTv || (linking != null && linking != LinkingState.Idle)
     LaunchedEffect(returnKey, overlayOpen) {
         val key = returnKey ?: return@LaunchedEffect
         if (overlayOpen) return@LaunchedEffect
@@ -315,12 +317,11 @@ fun SettingsScreen(
                     returnKey = "add_tv"
                     addingTv = true
                 }
-                add(
-                    choice(
-                        "rename", "Rename this TV", "The name shown in your TV list.",
-                        TvNames.map { it to it }, devices.firstOrNull { it.thisTv }?.name.orEmpty(),
-                    ) { name -> scope.launch { account.rename(name) } },
-                )
+                val name = devices.firstOrNull { it.thisTv }?.name.orEmpty()
+                rows += SettingRow("rename", "Rename this TV", name, "The name shown in your TV list.") {
+                    returnKey = "rename"
+                    renamingTv = true
+                }
                 rows += SettingRow("unlink", "Unlink this TV", help = "Stops sync. Everything on this TV stays.") {
                     returnKey = "unlink"
                     unlinking = true
@@ -542,6 +543,16 @@ fun SettingsScreen(
 
         if (account != null) {
             if (addingTv) AddTvScreen(account) { addingTv = false }
+            if (renamingTv) {
+                RenameScreen(
+                    title = "Rename this TV",
+                    current = devices.firstOrNull { it.thisTv }?.name.orEmpty(),
+                    maxLength = TV_NAME_MAX,
+                    suggestions = TvNames,
+                    onSave = { name -> scope.launch { account.rename(name) } },
+                    onClose = { renamingTv = false },
+                )
+            }
             LinkingScreen(account, deviceName)
             if (unlinking) {
                 SlateConfirmPanel(

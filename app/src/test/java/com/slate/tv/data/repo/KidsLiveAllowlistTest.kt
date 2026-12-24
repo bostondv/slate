@@ -78,6 +78,18 @@ class KidsLiveAllowlistTest {
     }
 
     @Test
+    fun `renaming a profile keeps its PIN and what it may watch`() = runBlocking {
+        allowChannel("1")
+        repo.setProfilePin(fx.kid.id, "1234")
+        repo.renameProfile(fx.kid.id, "  Robin ")
+        repo.renameProfile(fx.kid.id, "   ")
+        assertEquals("Robin", fx.database.profileDao().get(fx.kid.id)?.name)
+        assertTrue(repo.verifyProfilePin(fx.kid.id, "1234"))
+        assertEquals("Robin", repo.activeProfile.value?.name)
+        assertVisible("1")
+    }
+
+    @Test
     fun `nothing is allowed by default`() = runBlocking {
         assertVisible()
         assertTrue(repo.getLiveCategories().isEmpty())

@@ -23,6 +23,8 @@ class FakeCloud {
     val revokedTokens = HashSet<String>()
     val freeChecks = ArrayList<JSONObject>()
     var activeElsewhere = false
+    /** The phone answers with a key the TV cannot open. */
+    var garbleKey = false
     var syncPosts = 0
 
     private class Stored(val c: String, val id: String, val t: Long, val d: Boolean, val b: String, val r: Long)
@@ -134,7 +136,7 @@ class FakeCloud {
                 val id = "dev-${++devices}"
                 return ok(
                     JSONObject().put("status", "approved").put("device_token", "token-$id").put("device_id", id)
-                        .put("wrapped", CloudCrypto.b64(wrap(tvKey, code)))
+                        .put("wrapped", CloudCrypto.b64(wrap(tvKey, if (garbleKey) "other" else code)))
                         .put("key_id", CloudCrypto.HouseholdKeys(household).keyId)
                         .put("entitlement", entitlement(id))
                         .put("account", JSONObject().put("email_hint", "b***@g***.com")),

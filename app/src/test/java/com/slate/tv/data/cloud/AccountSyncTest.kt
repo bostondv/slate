@@ -162,6 +162,23 @@ class AccountSyncTest {
     }
 
     @Test
+    fun `a link that cannot be finished gives its place on the account back`() = runBlocking<Unit> {
+        val a = tv("a")
+        cloud.garbleKey = true
+        a.account.startLinking("Den")
+        val waiting = withTimeout(5_000) { a.account.linking.first { it is LinkingState.Waiting } } as LinkingState.Waiting
+        cloud.approve(waiting.code)
+        withTimeout(5_000) { a.account.linking.first { it is LinkingState.Failed } }
+        assertEquals(setOf("token-dev-1"), cloud.revokedTokens)
+        assertTrue(a.account.account.value is AccountState.SignedOut)
+
+        cloud.garbleKey = false
+        seedProfile(a)
+        a.link()
+        assertEquals(setOf("token-dev-1"), cloud.revokedTokens)
+    }
+
+    @Test
     fun `two TVs converge through conflicts, deletions, an offline spell and a wrong clock`() = runBlocking<Unit> {
         cloud.pageSize = 3 // every exchange pages
         val a = tv("a")

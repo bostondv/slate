@@ -1681,6 +1681,14 @@ class SlateRepository(
         created
     }
 
+    override suspend fun renameProfile(profileId: Long, name: String) = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        val existing = profileDao.get(profileId)
+        if (cleanName.isEmpty() || existing == null) return@withContext
+        profileDao.upsert(existing.copy(name = cleanName))
+        refreshProfiles()
+    }
+
     override suspend fun deleteProfile(profileId: Long): Boolean =
         withContext(Dispatchers.IO) {
             if (profileId == ProfileEntity.DEFAULT_ID) return@withContext false

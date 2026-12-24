@@ -10,6 +10,7 @@ import com.slate.tv.data.sync.SyncOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -236,7 +238,15 @@ class DefaultAccountRepository(
                 transport.call("POST", "/v1/link/poll", null, JSONObject().put("poll_token", pollToken))
             } ?: continue
             when (poll.body.optString("status")) {
-                "approved" -> return finishLink(pair, code, poll.body)
+                "approved" -> return try {
+                    finishLink(pair, code, poll.body)
+                } catch (e: Exception) {
+                    // The account already counts this TV: give the place back, or a retry can hit the limit
+                    withContext(NonCancellable) {
+                        quietly { transport.call("POST", "/v1/device/unlink", poll.body.getString("device_token"), null) }
+                    }
+                    throw e
+                }
                 "expired" -> break
             }
         }

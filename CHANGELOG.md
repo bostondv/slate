@@ -1,5 +1,13 @@
 # Changelog
 
+## v2026.12.24.2 - 2026-12-24
+
+- Rename a profile, and give a TV any name you like
+- Start over plays the source you picked for that film
+- VLC 3.7.2, ready for newer TVs that need 16 KB memory pages
+- A TV that fails to link no longer uses up a place on the account
+- Search lines up with the other screens
+
 ## v2026.12.24.1 - 2026-12-24
 
 - Title details, artwork and shelves come from TheTVDB, with film ratings from critics and series ratings from TVmaze

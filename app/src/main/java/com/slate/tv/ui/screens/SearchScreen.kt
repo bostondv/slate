@@ -358,7 +358,7 @@ private fun Hint(text: String) {
         text = text,
         style = searchText(18),
         color = SlateTheme.colors.inkSecondary,
-        modifier = Modifier.padding(start = SlateSpace.s48, top = SlateSpace.s32),
+        modifier = Modifier.padding(start = SlateSize.edgeStart, top = SlateSpace.s32),
     )
 }
 
@@ -373,7 +373,7 @@ private fun Header(query: String, listening: Boolean, micActive: Boolean, onMicF
         letterSpacing = (-0.03).em,
     )
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = SlateSpace.s48, end = SlateSpace.s48, top = SlateSpace.s24),
+        modifier = Modifier.fillMaxWidth().padding(start = SlateSize.edgeStart, end = SlateSize.edgeEnd, top = SlateSpace.s24),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s18),
     ) {
@@ -419,7 +419,7 @@ private fun KeyRow(focus: SearchFocus, onFocused: (Int) -> Unit, onClick: (Int) 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 40.dp, end = 40.dp, top = SlateSpace.s12),
+            .padding(start = 28.dp, end = 40.dp, top = SlateSpace.s12),
     ) {
         searchKeys(focus.numbers).forEachIndexed { index, key ->
             var focused by remember { mutableStateOf(false) }
@@ -452,7 +452,7 @@ private fun KeyRow(focus: SearchFocus, onFocused: (Int) -> Unit, onClick: (Int) 
 
 @Composable
 private fun History(entries: List<String>, focused: Int?, onFocused: (Int) -> Unit, onClick: (Int) -> Unit) {
-    Column(modifier = Modifier.padding(start = SlateSpace.s32, end = SlateSpace.s32, top = SlateSpace.s24)) {
+    Column(modifier = Modifier.padding(start = 20.dp, end = SlateSpace.s32, top = SlateSpace.s24)) {
         Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s18)) {
             for (column in 0..1) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -553,7 +553,7 @@ private fun Results(
             // would drop focus back to the mic before the next group could take it
             Column(modifier = Modifier.movedOutOfView(groupIndex < current)) {
             Row(
-                modifier = Modifier.padding(start = SlateSpace.s48, top = SlateSpace.s12, bottom = SlateSpace.s10),
+                modifier = Modifier.padding(start = SlateSize.edgeStart, top = SlateSpace.s12, bottom = SlateSpace.s10),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                 verticalAlignment = Alignment.Bottom,
             ) {
@@ -562,7 +562,7 @@ private fun Results(
             }
             LazyRow(
                 state = rowState,
-                contentPadding = PaddingValues(horizontal = SlateSpace.s48),
+                contentPadding = PaddingValues(start = SlateSize.edgeStart, end = SlateSize.edgeEnd),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s16),
             ) {
                 when (group) {
@@ -634,7 +634,7 @@ private fun Poster(card: MediaCardModel, active: Boolean, onFocused: () -> Unit,
 private fun TitleDetail(card: MediaCardModel) {
     val colors = SlateTheme.colors
     Row(
-        modifier = Modifier.padding(start = SlateSpace.s48, end = SlateSpace.s48, top = SlateSpace.s10),
+        modifier = Modifier.padding(start = SlateSize.edgeStart, end = SlateSize.edgeEnd, top = SlateSpace.s10),
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
