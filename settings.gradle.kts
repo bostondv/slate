@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "slate"
 include(":app")
+include(":benchmark")

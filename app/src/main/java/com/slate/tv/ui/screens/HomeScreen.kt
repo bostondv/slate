@@ -1,5 +1,6 @@
 package com.slate.tv.ui.screens
 
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -182,6 +183,9 @@ fun HomeScreen(
             onConsumeLastPlayedKey()
         }
     }
+
+    // "Fully drawn" for startup timing: the shelves are on screen and can take focus
+    ReportDrawnWhen { rows.isNotEmpty() }
 
     Box(
         modifier = modifier
