@@ -151,7 +151,8 @@ object Tv {
 
     /** A freshly composed screen: leave it and come back, so scroll and focus start at the top. */
     fun freshScreen(destination: String) {
-        goTo(if (destination == "Library") "Home" else "Library", 800)
+        // Not through Library: with nothing saved it has nothing to focus
+        goTo(if (destination == "Series") "Movies" else "Series", 800)
         goTo(destination)
     }
 

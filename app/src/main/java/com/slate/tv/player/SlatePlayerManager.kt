@@ -1492,7 +1492,12 @@ class SlatePlayerManager(
     private fun formatPlaybackError(error: PlaybackException): String {
         val httpCode = extractHttpStatusCode(error.cause)
         return if (httpCode != null) {
-            "Stream unavailable (HTTP $httpCode)."
+            // Providers often mark channels as recorded that aren't
+            if (currentRequest?.isCatchUp == true && httpCode in 400..499) {
+                "Your provider has no recording of this show."
+            } else {
+                "Stream unavailable (HTTP $httpCode)."
+            }
         } else {
             when (error.errorCode) {
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
