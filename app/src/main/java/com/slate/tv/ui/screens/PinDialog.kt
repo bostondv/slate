@@ -41,6 +41,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
+import com.slate.tv.ui.components.ActionLabel
+import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.trapFocus
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
@@ -62,6 +64,8 @@ fun PinDialog(
     onSubmitPin: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Null hides "Forgot PIN?". */
+    onForgot: (() -> Unit)? = null,
     /** How long entry is locked after too many wrong PINs; 0 when open. */
     lockRemainingMs: () -> Long = { 0L },
 ) {
@@ -188,6 +192,10 @@ fun PinDialog(
                     modifier = Modifier.size(20.dp),
                 )
             }
+        }
+        if (onForgot != null) {
+            Spacer(Modifier.height(SlateSpace.s24))
+            SlateActionButton(onClick = onForgot) { ink -> ActionLabel("Forgot PIN?", ink) }
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.slate.tv.data.sync
 
 import com.slate.tv.data.remote.LocalQrSetupServer
+import com.slate.tv.data.remote.PinReset
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -89,6 +90,46 @@ class LocalQrSetupServerBackupTest {
 
             assertEquals(slatePayload, restoredPayload)
             assertEquals("family-secret", restoredPassphrase)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a PIN reset serves only its own page`() {
+        var backups = 0
+        var submissions = 0
+        val tried = mutableListOf<Pair<String, String>>()
+        val server = LocalQrSetupServer(
+            port = 0,
+            accessCode = "abc234",
+            onBackupRequested = { backups++; Result.success("x") },
+            onRestoreRequested = { _, _ -> backups++; Result.success(true) },
+            pinReset = PinReset("Mum & Dad") { secret, pin ->
+                tried += secret to pin
+                if (secret == "right") null else "No match"
+            },
+        ) { submissions++ }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.listeningPort}/abc234"
+            fun post(path: String, secret: String): Pair<Int, String> {
+                val form = FormBody.Builder().add("playlist_password", secret).add("new_pin", "5678")
+                    .add("passphrase", "x").add("payload", "x").add("host", "h").add("username", "u").add("password", "p").build()
+                return httpClient.newCall(Request.Builder().url(base + path).post(form).build())
+                    .execute().use { it.code to it.body!!.string() }
+            }
+            val page = httpClient.newCall(Request.Builder().url("$base/setup").build()).execute().use { it.body!!.string() }
+            assertTrue(page.contains("Mum &amp; Dad"))
+            assertTrue(!page.contains("Backup") && !page.contains("Xtream"))
+
+            for (path in listOf("/api/backup", "/api/restore", "/setup")) assertEquals(400, post(path, "wrong").first)
+            assertEquals(0, backups + submissions)
+            assertTrue(post("/pin", "wrong").second.contains("No match"))
+            val (code, done) = post("/pin", "right")
+            assertEquals(200, code)
+            assertTrue(done.contains("PIN changed"))
+            assertEquals("right" to "5678", tried.last())
         } finally {
             server.stop()
         }

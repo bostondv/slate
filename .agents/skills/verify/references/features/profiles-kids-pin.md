@@ -7,6 +7,7 @@
 - **Parental PIN modal:** full-screen four dots over one row of digits (remote number keys work) protecting PIN-locked profiles, exiting Kids mode to an Adult profile, and opening `Settings` from Kids mode.
 
 - **Start on a locked profile:** if Slate starts (after a restart or a full exit, not on return from the background) on a profile with a PIN, the PIN pad is the first thing shown and nothing behind it is drawn. `BACK` goes to `Who's watching?` with the profiles only (no `Add`, `Manage profiles` or `Close`), and `BACK` there leaves the app.
+- **Forgot PIN?** under the pad (when the TV has a playlist) shows a code for a phone page that asks for a playlist's password (or M3U address) and a new PIN. That server run serves nothing else: no setup, backup or restore. Success returns to the pad with `PIN changed. Enter the new one.`; `BACK` returns to it unchanged. Five wrong passwords start the same growing wait as wrong PINs.
 - After too many wrong PINs the pad says `Too many tries. Wait m:ss.` and ignores digits until it reaches zero.
 
 ## Entry points

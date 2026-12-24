@@ -1718,6 +1718,24 @@ class SlateRepository(
             refreshProfiles()
         }
 
+    override suspend fun resetProfilePin(profileId: Long, playlistSecret: String, newPin: String): String? =
+        withContext(Dispatchers.IO) {
+            if (!Regex("[0-9]{4}").matches(newPin)) return@withContext "The new PIN needs four digits."
+            val wait = pinAttempts.remainingMs(PIN_RESET_ATTEMPTS)
+            if (wait > 0) return@withContext "Too many tries. Wait ${(wait + 59_999) / 60_000} min, then try again."
+            val secret = playlistSecret.trim()
+            val known = secret.isNotEmpty() && playlistDao.getAll().any { it.password == secret || it.m3uUrl == secret }
+            if (!known) {
+                pinAttempts.failed(PIN_RESET_ATTEMPTS)
+                return@withContext "That doesn't match a playlist on this TV."
+            }
+            if (profileDao.get(profileId) == null) return@withContext "That profile is no longer on this TV."
+            setProfilePin(profileId, newPin)
+            pinAttempts.succeeded(profileId)
+            pinAttempts.succeeded(PIN_RESET_ATTEMPTS)
+            null
+        }
+
     override suspend fun setKidsChannelApproved(
         profileId: Long,
         channelKey: String,
@@ -2312,6 +2330,8 @@ class SlateRepository(
 
     companion object {
         private const val BACKUP_VERSION = 1
+        /** Wrong playlist passwords count together, apart from every profile's own PIN tries. */
+        private const val PIN_RESET_ATTEMPTS = -1L
         private const val KEY_ACTIVE_PROFILE = "active_profile_id"
         private const val TAG = "SlateRepository"
         private const val PREFS_NAME = "slate_tv_prefs"

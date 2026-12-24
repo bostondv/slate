@@ -29,26 +29,34 @@ sealed interface PinPromptState {
     val subtitle: String
     val verifyProfileId: Long
 
+    fun withSubtitle(subtitle: String): PinPromptState
+
     data class SwitchProfile(
         val target: ProfileModel,
         override val verifyProfileId: Long,
         val verifyViaSwitch: Boolean,
         override val title: String,
         override val subtitle: String,
-    ) : PinPromptState
+    ) : PinPromptState {
+        override fun withSubtitle(subtitle: String) = copy(subtitle = subtitle)
+    }
 
     data class OpenSettings(
         override val verifyProfileId: Long,
         override val title: String,
         override val subtitle: String,
-    ) : PinPromptState
+    ) : PinPromptState {
+        override fun withSubtitle(subtitle: String) = copy(subtitle = subtitle)
+    }
 
     data class EditKidsLive(
         val target: ProfileModel,
         override val verifyProfileId: Long,
         override val title: String,
         override val subtitle: String,
-    ) : PinPromptState
+    ) : PinPromptState {
+        override fun withSubtitle(subtitle: String) = copy(subtitle = subtitle)
+    }
 }
 
 data class SlateUiState(
@@ -61,6 +69,8 @@ data class SlateUiState(
     /** Kids profile whose Live TV allowlist a parent is editing; only set after the PIN gate. */
     val kidsLiveEditor: ProfileModel? = null,
     val pinPrompt: PinPromptState? = null,
+    /** Profile whose forgotten PIN is being replaced from a phone; shown over the PIN pad. */
+    val pinResetFor: ProfileModel? = null,
     val pinErrorMessage: String? = null,
     val pinErrorNonce: Int = 0,
     val isBootstrapping: Boolean = true,
@@ -314,6 +324,22 @@ class SlateViewModel(
                     }
                 }
             }
+        }
+    }
+
+    fun requestPinReset() {
+        val profile = allProfiles.value.firstOrNull { it.id == _uiState.value.pinPrompt?.verifyProfileId } ?: return
+        _uiState.update { it.copy(pinResetFor = profile, pinErrorMessage = null) }
+    }
+
+    fun closePinReset() {
+        _uiState.update { it.copy(pinResetFor = null) }
+    }
+
+    fun onPinReset(profileId: Long) {
+        _uiState.update {
+            if (it.pinResetFor?.id != profileId) return@update it
+            it.copy(pinResetFor = null, pinPrompt = it.pinPrompt?.withSubtitle("PIN changed. Enter the new one."))
         }
     }
 

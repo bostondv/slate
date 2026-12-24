@@ -4,13 +4,19 @@ import android.content.Context
 import android.graphics.Bitmap
 import com.slate.tv.data.remote.LocalQrSetupServer as RemoteQrSetupServer
 import com.slate.tv.data.remote.OpenSubtitlesAccount
+import com.slate.tv.data.remote.PinReset
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -29,6 +35,11 @@ class LocalQrSetupServer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var delegate: RemoteQrSetupServer? = null
     private var pinned = false
+    private var resettingId: Long? = null
+
+    private val _pinResets = MutableSharedFlow<Long>()
+    /** Ids of profiles whose PIN was just replaced from the phone. */
+    val pinResets: SharedFlow<Long> = _pinResets.asSharedFlow()
 
     private val _url = MutableStateFlow<String?>(null)
     /** The address to show and put in the QR code; null while the server is stopped. */
@@ -39,11 +50,12 @@ class LocalQrSetupServer(
 
     /**
      * Starts (or keeps) the server and returns its address, null when the port is unavailable.
+     * With [resetPinOf] it serves nothing but the page that replaces that profile's PIN.
      * [fixedCode] is for the debug-build test hook: the server then ignores [stop].
      */
     @Synchronized
-    fun start(fixedCode: String? = null): String? {
-        if (delegate != null && (fixedCode == null || delegate?.accessCode == fixedCode)) return _url.value
+    fun start(fixedCode: String? = null, resetPinOf: ProfileModel? = null): String? {
+        if (delegate != null && resettingId == resetPinOf?.id && (fixedCode == null || delegate?.accessCode == fixedCode)) return _url.value
         close()
         val server = RemoteQrSetupServer(
             port = port,
@@ -64,11 +76,25 @@ class LocalQrSetupServer(
             },
             onSubtitlesSignIn = subtitles?.takeIf { it.available }?.let { account -> account::signIn },
             refusePlaylist = refusePlaylist,
+            pinReset = resetPinOf?.let { profile ->
+                PinReset(profile.name) { secret, newPin ->
+                    repository.resetProfilePin(profile.id, secret, newPin).also { problem ->
+                        if (problem == null) {
+                            scope.launch {
+                                // The screen closes the server on this, so let the phone get its answer first
+                                delay(1_000)
+                                _pinResets.emit(profile.id)
+                            }
+                        }
+                    }
+                }
+            },
         ) { submission -> save(submission) }
         return runCatching {
             server.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             delegate = server
             pinned = fixedCode != null
+            resettingId = resetPinOf?.id
             server.setupUrl.also { _url.value = it }
         }.getOrNull()
     }
@@ -84,6 +110,7 @@ class LocalQrSetupServer(
         delegate?.stop()
         delegate = null
         pinned = false
+        resettingId = null
         _url.value = null
     }
 

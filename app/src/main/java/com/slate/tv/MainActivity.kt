@@ -52,10 +52,12 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsState()
             val setupUrl by app.qrSetupServer.url.collectAsState()
             // The setup server listens only while its screen is up and the app is in front
-            LaunchedEffect(uiState.showQrSetup) {
-                if (!uiState.showQrSetup) return@LaunchedEffect
+            val pinResetFor = uiState.pinResetFor
+            val showSetup = uiState.showQrSetup && !uiState.startLocked
+            LaunchedEffect(showSetup, pinResetFor?.id) {
+                if (!showSetup && pinResetFor == null) return@LaunchedEffect
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    app.qrSetupServer.start()
+                    app.qrSetupServer.start(resetPinOf = pinResetFor)
                     try {
                         awaitCancellation()
                     } finally {
@@ -63,6 +65,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            LaunchedEffect(Unit) { app.qrSetupServer.pinResets.collect(viewModel::onPinReset) }
             SlateTheme {
                 SlateRootApp(
                     viewModel = viewModel,

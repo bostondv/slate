@@ -34,6 +34,12 @@ sealed class PlaylistSetupSubmission {
     ) : PlaylistSetupSubmission()
 }
 
+/** Replaces a forgotten PIN; [submit] returns null when done, else why not. */
+class PinReset(
+    val profileName: String,
+    val submit: suspend (playlistSecret: String, newPin: String) -> String?,
+)
+
 /**
  * LAN-only companion pages. Everything except `/status` lives under `/<accessCode>/`; requests with a
  * foreign Host or Origin are refused, and repeated wrong codes lock the caller out.
@@ -50,6 +56,8 @@ class LocalQrSetupServer(
     /** Null hides the subtitle sign-in form. */
     private val onSubtitlesSignIn: (suspend (username: String, password: String) -> Result<Unit>)? = null,
     private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
+    /** When set, this is the only page served: a locked TV must not hand out backups or take a playlist. */
+    private val pinReset: PinReset? = null,
     private val onCredentialsSubmitted: (PlaylistSetupSubmission) -> Unit,
 ) : NanoHTTPD(port) {
 
@@ -102,6 +110,8 @@ class LocalQrSetupServer(
         newFixedLengthResponse(status, "text/plain", "").apply { closeConnection(true) }
 
     private fun route(session: IHTTPSession, uri: String): Response {
+        if (pinReset != null) return handlePinReset(session, pinReset)
+
         if (session.method == Method.POST && (uri == "/api/backup" || uri == "/backup")) {
             return handleBackupPost(session)
         }
@@ -179,6 +189,65 @@ class LocalQrSetupServer(
             "text/html; charset=utf-8",
             renderFormPage(initialTab),
         )
+    }
+
+    private fun handlePinReset(session: IHTTPSession, reset: PinReset): Response {
+        if (session.method != Method.POST) {
+            return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", renderPinPage(reset.profileName))
+        }
+        runCatching { session.parseBody(HashMap()) }
+        val problem = runBlocking {
+            reset.submit(
+                session.parameters["playlist_password"]?.firstOrNull().orEmpty(),
+                session.parameters["new_pin"]?.firstOrNull().orEmpty().trim(),
+            )
+        }
+        return newFixedLengthResponse(
+            if (problem == null) Response.Status.OK else Response.Status.BAD_REQUEST,
+            "text/html; charset=utf-8",
+            renderPinPage(reset.profileName, problem, done = problem == null),
+        )
+    }
+
+    private fun renderPinPage(profileName: String, problem: String? = null, done: Boolean = false): String {
+        val body = if (done) {
+            """
+            <h1>PIN changed</h1>
+            <p class="sub">Enter the new PIN on your TV.</p>
+            """
+        } else {
+            """
+            <h1>Reset the PIN for ${escapeHtml(profileName)}</h1>
+            <p class="sub">Enter your playlist's password to show this TV is yours. If you added an M3U playlist, paste its address instead.</p>
+            ${if (problem == null) "" else """<p role="alert" class="problem">${escapeHtml(problem)}</p>"""}
+            <form class="panel" method="POST" action="/$accessCode/pin">
+              <div class="field"><label for="playlist-password">Playlist password</label>
+                <input type="password" id="playlist-password" name="playlist_password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required /></div>
+              <div class="field"><label for="new-pin">New PIN, four digits</label>
+                <input type="text" id="new-pin" name="new_pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required /></div>
+              <button type="submit" class="btn btn-primary">Change PIN</button>
+            </form>
+            """
+        }
+        return """
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+              <meta name="theme-color" content="#0C0C0E" />
+              <title>Slate: reset a PIN</title>
+              ${sharedStyles()}
+              <style>.problem { color: var(--rgb-red); font-weight: 600; margin: 0 0 1rem; }</style>
+            </head>
+            <body>
+              <div class="shell">
+                ${brandHeaderHtml("Local Wi-Fi")}
+                <main>$body</main>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     private fun handleSubtitlesPost(

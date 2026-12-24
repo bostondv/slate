@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.slate.tv.data.db.EpgProgrammeEntity
 import com.slate.tv.data.db.SavedItemEntity
+import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MediaCardModel
@@ -383,6 +384,33 @@ class DataLayerFixesTest {
         assertFalse(repo.verifyProfilePin(1, "0000"))
         assertTrue(repo.pinLockRemainingMs(1) > 0)
         assertFalse("locked even with the right PIN", repo.verifyProfilePin(1, "1234"))
+    }
+
+    @Test
+    fun `a forgotten PIN is replaced only with a playlist secret`() = runBlocking {
+        repo.bootstrapInitialState()
+        db.playlistDao().insertOrReplace(
+            PlaylistConfigEntity(name = "X", protocol = "XTREAM", host = "http://127.0.0.1:1", username = "u", password = "pass word"),
+        )
+        db.playlistDao().insertOrReplace(
+            PlaylistConfigEntity(name = "M", protocol = "M3U", host = "", username = "", password = "", m3uUrl = "http://127.0.0.1:1/a.m3u"),
+        )
+        repo.setProfilePin(1, "1234")
+        repeat(5) { assertFalse(repo.verifyProfilePin(1, "0000")) }
+
+        assertNotNull(repo.resetProfilePin(1, "", "5678"))
+        assertNotNull(repo.resetProfilePin(1, "wrong", "5678"))
+        assertNotNull(repo.resetProfilePin(1, "pass word", "56"))
+        assertNull(repo.resetProfilePin(1, " pass word ", "5678"))
+        assertEquals("the wait is over too", 0L, repo.pinLockRemainingMs(1))
+        assertFalse(repo.verifyProfilePin(1, "1234"))
+        assertTrue(repo.verifyProfilePin(1, "5678"))
+        assertNull(repo.resetProfilePin(1, "http://127.0.0.1:1/a.m3u", "4321"))
+        assertTrue(repo.verifyProfilePin(1, "4321"))
+
+        repeat(5) { assertNotNull(repo.resetProfilePin(1, "wrong", "5678")) }
+        assertNotNull("locked even with the right password", repo.resetProfilePin(1, "pass word", "5678"))
+        assertTrue(repo.verifyProfilePin(1, "4321"))
     }
 
     @Test

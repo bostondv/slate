@@ -136,6 +136,8 @@ interface SlateRepositoryContract {
     suspend fun renameProfile(profileId: Long, name: String) {}
     suspend fun deleteProfile(profileId: Long): Boolean = false
     suspend fun setProfilePin(profileId: Long, pin: String?) {}
+    /** Replaces a forgotten PIN for someone who knows a playlist's password (or M3U address). Null when done, else why not. */
+    suspend fun resetProfilePin(profileId: Long, playlistSecret: String, newPin: String): String? = "Not available"
     suspend fun setKidsChannelApproved(profileId: Long, channelKey: String, approved: Boolean) {}
     suspend fun setKidsCategoryApproved(profileId: Long, playlistId: Long, categoryId: String, approved: Boolean) {}
     suspend fun getKidsLiveEditor(profileId: Long): KidsLiveEditorModel = KidsLiveEditorModel()

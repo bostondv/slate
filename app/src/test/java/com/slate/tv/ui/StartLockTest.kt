@@ -86,6 +86,21 @@ class StartLockTest {
     }
 
     @Test
+    fun `a PIN reset goes back to the pad, still locked`() = runBlocking {
+        val viewModel = start(adultPin = "1234")
+        viewModel.requestPinReset()
+        assertEquals(1L, viewModel.uiState.value.pinResetFor?.id)
+        viewModel.onPinReset(99L)
+        assertEquals(1L, viewModel.uiState.value.pinResetFor?.id)
+
+        viewModel.onPinReset(1L)
+        val state = viewModel.uiState.value
+        assertNull(state.pinResetFor)
+        assertTrue(state.startLocked)
+        assertEquals("PIN changed. Enter the new one.", state.pinPrompt?.subtitle)
+    }
+
+    @Test
     fun `another profile without a PIN can be picked instead`() = runBlocking {
         val viewModel = start(adultPin = "1234")
         viewModel.dismissPinPrompt()

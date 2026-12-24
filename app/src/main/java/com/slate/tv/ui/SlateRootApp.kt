@@ -503,7 +503,19 @@ fun SlateRootApp(
 
         // 10-foot D-pad PIN overlay for Kids-mode exit / locked profiles / Settings lock
         val pinPrompt = uiState.pinPrompt
-        if (pinPrompt != null) {
+        val pinResetFor = uiState.pinResetFor
+        if (pinResetFor != null) {
+            BackHandler { viewModel.closePinReset() }
+            QrSetupOverlay(
+                setupUrl = setupUrl,
+                syncProgress = syncProgress,
+                canDismiss = true,
+                onDismiss = viewModel::closePinReset,
+                onLoadDevPlaylist = {},
+                resetPinOf = pinResetFor.name,
+                modifier = Modifier.trapFocus(),
+            )
+        } else if (pinPrompt != null) {
             PinDialog(
                 title = pinPrompt.title,
                 subtitle = pinPrompt.subtitle,
@@ -512,6 +524,7 @@ fun SlateRootApp(
                 onSubmitPin = viewModel::submitPinPrompt,
                 lockRemainingMs = { repository.pinLockRemainingMs(pinPrompt.verifyProfileId) },
                 onDismiss = viewModel::dismissPinPrompt,
+                onForgot = if (allPlaylists.isEmpty()) null else viewModel::requestPinReset,
                 modifier = if (activePlayback == null) Modifier.trapFocus() else Modifier,
             )
         }

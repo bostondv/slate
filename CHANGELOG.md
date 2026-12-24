@@ -4,6 +4,7 @@
 
 - Rename a profile, and give a TV any name you like
 - Slate asks for the PIN when it starts on a locked profile
+- Forgot a PIN? Set a new one from your phone with your playlist's password
 - Start over plays the source you picked for that film
 - VLC 3.7.2, ready for newer TVs that need 16 KB memory pages
 - A TV that fails to link no longer uses up a place on the account

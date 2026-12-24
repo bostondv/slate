@@ -57,6 +57,8 @@ fun QrSetupOverlay(
     onDismiss: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     isBackupMode: Boolean = false,
+    /** Name of the profile whose forgotten PIN this code replaces. */
+    resetPinOf: String? = null,
     /** For a TV joining an account that already has playlists; null hides the choice. */
     onLinkAccount: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -65,8 +67,9 @@ fun QrSetupOverlay(
     val closeButtonRequester = remember { FocusRequester() }
     var overlayHasFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isBackupMode, canDismiss, onLinkAccount != null) {
-        if ((canDismiss || onLinkAccount != null) && (isBackupMode || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
+    val addsPlaylist = !isBackupMode && resetPinOf == null
+    LaunchedEffect(addsPlaylist, canDismiss, onLinkAccount != null) {
+        if ((canDismiss || onLinkAccount != null) && (!addsPlaylist || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
             repeat(8) {
                 if (overlayHasFocus) return@LaunchedEffect
                 runCatching { closeButtonRequester.requestFocus() }
@@ -109,7 +112,11 @@ fun QrSetupOverlay(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (isBackupMode) "Back up or restore" else "Add your playlist",
+                text = when {
+                    resetPinOf != null -> "Reset $resetPinOf's PIN"
+                    isBackupMode -> "Back up or restore"
+                    else -> "Add your playlist"
+                },
                 style = SlateTheme.typography.displayHero,
                 color = colors.inkPrimary,
             )
@@ -117,7 +124,11 @@ fun QrSetupOverlay(
             val steps = listOf(
                 "Connect your phone to the same Wi-Fi as this TV.",
                 "Scan the code, or open the address below.",
-                if (isBackupMode) "Choose Backup, then save or restore." else "Enter your playlist details and send them.",
+                when {
+                    resetPinOf != null -> "Enter your playlist's password and a new PIN."
+                    isBackupMode -> "Choose Backup, then save or restore."
+                    else -> "Enter your playlist details and send them."
+                },
             )
             steps.forEachIndexed { index, step ->
                 Row(
@@ -139,6 +150,7 @@ fun QrSetupOverlay(
             // Progress and problems in words; the space is always there
             Box(modifier = Modifier.padding(top = SlateSpace.s16).height(44.dp)) {
                 val status = when {
+                    resetPinOf != null -> ""
                     syncProgress.isRunning -> syncProgress.detail.ifBlank { syncProgress.stage }
                     !syncProgress.error.isNullOrBlank() ->
                         "That didn't work: ${syncProgress.error}\nCheck the address, username and password, then send them again."
@@ -170,7 +182,7 @@ fun QrSetupOverlay(
                         modifier = if (canDismiss) Modifier else Modifier.focusRequester(closeButtonRequester),
                     ) { ink -> ActionLabel("I have an account", ink) }
                 }
-                if (!isBackupMode && BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
+                if (addsPlaylist && BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
                     SlateActionButton(onClick = onLoadDevPlaylist) { ink -> ActionLabel("Load the development playlist", ink) }
                 }
             }
