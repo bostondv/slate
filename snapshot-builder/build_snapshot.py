@@ -68,6 +68,19 @@ class MicroGenreBits:
     CROWD_COMEDY = 1 << 13
     ACTION_BLOCKBUSTER = 1 << 14
     HORROR_NIGHT = 1 << 15
+    # From TMDB keywords (KEYWORD_BIT_MAP)
+    HEIST = 1 << 16
+    WHODUNIT = 1 << 17
+    TIME_TRAVEL = 1 << 18
+    TRUE_STORY = 1 << 19
+    SPY = 1 << 20
+    SUPERHERO = 1 << 21
+    POST_APOCALYPTIC = 1 << 22
+    COMING_OF_AGE = 1 << 23
+    MARTIAL_ARTS = 1 << 24
+    SPACE = 1 << 25
+    COURTROOM = 1 << 26
+    CHRISTMAS = 1 << 27
 
 
 # TMDB US watch provider IDs (subscription/ad-supported tiers only; excludes transactional rent/buy).
@@ -281,6 +294,58 @@ def compute_provider_mask(
         mask |= WATCH_PROVIDER_BIT_MAP.get(int(pid), 0)
     for nid in network_ids:
         mask |= TV_NETWORK_BIT_MAP.get(int(nid), 0)
+    return mask
+
+
+# TMDB keyword id to themed shelf bit.
+KEYWORD_BIT_MAP: Dict[int, int] = {
+    10051: MicroGenreBits.HEIST,
+    191845: MicroGenreBits.HEIST,
+    250043: MicroGenreBits.HEIST,
+    12570: MicroGenreBits.WHODUNIT,
+    207046: MicroGenreBits.WHODUNIT,
+    4379: MicroGenreBits.TIME_TRAVEL,
+    9672: MicroGenreBits.TRUE_STORY,
+    470: MicroGenreBits.SPY,
+    190654: MicroGenreBits.SPY,
+    160063: MicroGenreBits.SPY,
+    9715: MicroGenreBits.SUPERHERO,
+    155030: MicroGenreBits.SUPERHERO,
+    4458: MicroGenreBits.POST_APOCALYPTIC,
+    186565: MicroGenreBits.POST_APOCALYPTIC,
+    10683: MicroGenreBits.COMING_OF_AGE,
+    779: MicroGenreBits.MARTIAL_ARTS,
+    156159: MicroGenreBits.MARTIAL_ARTS,
+    156162: MicroGenreBits.MARTIAL_ARTS,
+    9882: MicroGenreBits.SPACE,
+    3801: MicroGenreBits.SPACE,
+    3386: MicroGenreBits.SPACE,
+    33519: MicroGenreBits.COURTROOM,
+    214780: MicroGenreBits.COURTROOM,
+    207317: MicroGenreBits.CHRISTMAS,
+    5570: MicroGenreBits.CHRISTMAS,
+    260365: MicroGenreBits.CHRISTMAS,
+}
+
+# Themed shelves are for browsing, so weak or barely rated titles stay out of them.
+KEYWORD_MIN_RATING = 6.3
+KEYWORD_MIN_VOTES = {"M": 200, "S": 100}
+
+
+def extract_keyword_ids(detail: Dict[str, Any]) -> List[int]:
+    """TMDB lists movie keywords under `keywords.keywords` and series keywords under `keywords.results`."""
+    block = detail.get("keywords") or {}
+    rows = block.get("keywords") or block.get("results") or []
+    return [row["id"] for row in rows if isinstance(row, dict) and isinstance(row.get("id"), int)]
+
+
+def compute_keyword_mask(media_type: str, keyword_ids: Sequence[int], vote_average: float, vote_count: int) -> int:
+    """Themed shelf bits for a title's TMDB keywords."""
+    if vote_average < KEYWORD_MIN_RATING or vote_count < KEYWORD_MIN_VOTES[media_type]:
+        return 0
+    mask = 0
+    for keyword_id in keyword_ids:
+        mask |= KEYWORD_BIT_MAP.get(keyword_id, 0)
     return mask
 
 
@@ -594,6 +659,7 @@ def build_catalog_item(
         series_type=series_type,
         series_status=series_status,
     )
+    micro_genre_mask |= compute_keyword_mask(media_type, extract_keyword_ids(detail), vote_average, vote_count)
 
     rec = extract_recommendations(detail, tmdb_id) if include_recommendations else []
 
@@ -1129,10 +1195,10 @@ def _enrich_candidate(client: TmdbClient, entry: Dict[str, Any], mode: str) -> O
     )
 
     if mt == "M":
-        append = "watch/providers,release_dates,recommendations" if is_top else "watch/providers,release_dates"
+        append = "watch/providers,release_dates,keywords" + (",recommendations" if is_top else "")
         detail = client.get_json(f"/movie/{tid}", {"append_to_response": append})
     else:
-        append = "watch/providers,content_ratings,recommendations" if is_top else "watch/providers,content_ratings"
+        append = "watch/providers,content_ratings,keywords" + (",recommendations" if is_top else "")
         detail = client.get_json(f"/tv/{tid}", {"append_to_response": append})
 
     if not detail:

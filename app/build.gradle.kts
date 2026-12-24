@@ -39,6 +39,17 @@ val catalogue = providers.gradleProperty("slate.catalogue").orNull ?: "bundled"
 require(catalogue == "bundled" || catalogue == "none") { "slate.catalogue must be bundled or none, not $catalogue" }
 val noCatalogue = catalogue == "none"
 
+// The newest "## vYYYY.MM.DD[.N]" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
+val releaseVersion: List<Int> = providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.get()
+    .let { Regex("""^## v(\d{4}(?:\.\d+){2,3})""", RegexOption.MULTILINE).find(it) ?: error("CHANGELOG.md has no version heading") }
+    .groupValues[1].split(".").map(String::toInt)
+
+// Release signing lives outside git: SLATE_SIGNING_DIR, or .slate-signing beside the repo.
+val signingDir = file(System.getenv("SLATE_SIGNING_DIR") ?: rootProject.file("../.slate-signing"))
+val releaseSigning = Properties().apply {
+    signingDir.resolve("release.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
+}
+
 android {
     namespace = "com.slate.tv"
     compileSdk = 35
@@ -47,8 +58,9 @@ android {
         applicationId = "com.slate.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-poc"
+        // 2026.12.23.1 becomes 202612231; Android allows up to 2100000000
+        versionCode = releaseVersion.let { v -> (v[0] * 10_000 + v[1] * 100 + v[2]) * 10 + (v.getOrNull(3) ?: 0) }
+        versionName = releaseVersion.joinToString(".")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "TMDB_API_KEY", if (noCatalogue) "\"\"" else envQuoted("TMDB_API_KEY"))
@@ -89,11 +101,25 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    signingConfigs {
+        if (!releaseSigning.isEmpty) {
+            create("release") {
+                storeFile = signingDir.resolve(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
-            // POC sideload: signed with the local debug key so it installs without a separate keystore
-            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // Without the release key (forks, CI) builds are signed with the local debug key
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // TVs are ARM; many run 32-bit apps only. Intel libraries stay in debug builds for emulators.
+            ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
             buildConfigField("String", "DEV_XTREAM_HOST", "\"\"")
             buildConfigField("String", "DEV_XTREAM_USER", "\"\"")
             buildConfigField("String", "DEV_XTREAM_PASS", "\"\"")
@@ -122,6 +148,8 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        // Compressed native libraries roughly halve the sideload download
+        jniLibs.useLegacyPackaging = true
     }
 }
 

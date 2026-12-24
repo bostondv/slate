@@ -44,6 +44,20 @@ object MicroGenreBits {
     const val CROWD_COMEDY: Long = 1L shl 13
     const val ACTION_BLOCKBUSTER: Long = 1L shl 14
     const val HORROR_NIGHT: Long = 1L shl 15
+
+    // From TMDB keywords
+    const val HEIST: Long = 1L shl 16
+    const val WHODUNIT: Long = 1L shl 17
+    const val TIME_TRAVEL: Long = 1L shl 18
+    const val TRUE_STORY: Long = 1L shl 19
+    const val SPY: Long = 1L shl 20
+    const val SUPERHERO: Long = 1L shl 21
+    const val POST_APOCALYPTIC: Long = 1L shl 22
+    const val COMING_OF_AGE: Long = 1L shl 23
+    const val MARTIAL_ARTS: Long = 1L shl 24
+    const val SPACE: Long = 1L shl 25
+    const val COURTROOM: Long = 1L shl 26
+    const val CHRISTMAS: Long = 1L shl 27
 }
 
 data class StreamingProvider(
