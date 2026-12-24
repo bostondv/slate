@@ -24,7 +24,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 ## 3. Target & safety rules
 
 - **Default device:** `ANDROID_SERIAL=emulator-5554` (`slate_google_tv` AVD).
-- **Physical TVs:** NEVER install on, wake, or send input to `192.0.2.32:5555` (Google TV Streamer) or `192.0.2.45:5555` (second TV) unless the user explicitly asks.
+- **Physical TVs:** NEVER install on, wake, or send input to a physical TV (any adb serial that isn't `emulator-…`) unless the user explicitly asks.
 - **Boot emulator if offline:**
   ```bash
   adb devices | grep -q emulator-5554 || \

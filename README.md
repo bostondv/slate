@@ -1,64 +1,64 @@
-# SLATE — Discovery-First Google TV Media Player
+# Slate
 
-Native Kotlin + Jetpack Compose for TV + Media3 (with Jellyfin FFmpeg audio decoding & LibVLC fallback) + Room SQLite WAL/FTS4 Bring-Your-Own-Playlist (BYOP) media player for Xtream Codes & M3U playlists.
+A fast, tidy player for your own IPTV playlist on Google TV and Android TV. Slate groups duplicate copies of a film into one card, sorts thousands of channels into a guide you can use, and stays out of the way while you watch.
 
-## Test Devices & ADB Targets
+Slate is a player. It comes with no channels, playlists or content.
 
-| Device | ADB Serial / IP | OS | Connection | Role |
-| :--- | :--- | :--- | :--- | :--- |
-| **Google TV Streamer** | `192.0.2.32:5555` | Android 14 | Wi-Fi (Wireless Debugging) | Physical dogfood TV |
-| **second TV Google TV** (`4K TV`) | `192.0.2.45:5555` | Android 12 | Ethernet (USB/Network ADB) | Physical dogfood TV |
-| **Google TV Emulator** (`slate_google_tv`) | `emulator-5554` | Android 14 (ARM64) | Local Mac AVD | Automated & agent testing |
+- **Playlists:** Xtream Codes and M3U, with XMLTV guides and catch-up
+- **Players:** Media3 with FFmpeg audio decoding, and LibVLC for streams Media3 can't play
+- **Private:** your library lives on the TV. Sync between TVs is optional and encrypted before it leaves the device
+- **One connection:** Slate opens one stream at a time and never tests streams in the background
 
-> **Safety rule:** Always target `ANDROID_SERIAL=emulator-5554` for automated tests and verification. Only install to the physical TVs (`192.0.2.32:5555` / `192.0.2.45:5555`) intentionally.
+Website: [getslate.fyi](https://www.getslate.fyi)
 
-### Sideload & Launch Commands
+## Build it
+
+You need JDK 17 and the Android SDK (platform 35). Point `local.properties` at the SDK, then:
 
 ```bash
-# Connect to physical TVs (if not already connected)
-adb connect 192.0.2.32:5555
-adb connect 192.0.2.45:5555
-
-# Install release APK on Google TV Streamer
-adb -s 192.0.2.32:5555 install -r app/build/outputs/apk/release/app-release.apk
-
-# Install release APK on second TV Google TV
-adb -s 192.0.2.45:5555 install -r app/build/outputs/apk/release/app-release.apk
-
-# Install & launch on local emulator
-export ANDROID_SERIAL=emulator-5554
-adb install -r app/build/outputs/apk/release/app-release.apk
-adb shell am start -W -f 0x10000000 -n com.slate.tv/.MainActivity
+export JAVA_HOME=/path/to/jdk-17
+./gradlew --no-watch-fs :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-On first launch, scan the local Wi-Fi QR code (`http://<tv-ip>:8765/setup`) from your phone to enter Xtream Codes or M3U credentials (no developer mode required on stock Google TV).
+Open Slate on the TV and scan the code with your phone to add a playlist. No playlist to hand? `tools/mock-provider` serves an invented one.
 
-## Local Build, Lint & Tests
+Titles, artwork and shelves come from TMDB. For those, put your own `TMDB_API_KEY` in a `.env` file at the repo root and build the catalogue once:
 
 ```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-
-# Architecture & design-system lint + Kotlin unit tests + release APK
-# (Always pass --no-watch-fs to avoid stale incremental builds)
-./gradlew slateLint testDebugUnitTest assembleRelease --no-watch-fs
-
-# Python TMDB snapshot builder tests & quick seed rebuild (reads TMDB_API_KEY from .env)
-python3 -m unittest discover -s snapshot-builder -p "test_*.py" -v
 python3 snapshot-builder/build_snapshot.py --mode quick --out snapshot-builder/out/catalog.json.gz --copy-android-seed
 ```
 
-### Local `.env` Keys (Gitignored)
+| `.env` key | Used for |
+| --- | --- |
+| `TMDB_API_KEY` | Artwork, details and the catalogue |
+| `OPENSUBTITLES_API_KEY` | Finding subtitles in the player |
+| `XTREME_HOST`, `XTREME_USER`, `XTREME_PASSWORD` | Optional playlist prefill, debug builds only |
 
-Gradle reads `../.env` and `.env` (local overrides parent) at build time:
+`.env` is ignored by git. Keep it that way.
 
-- `TMDB_API_KEY` — TMDB metadata & daily snapshot builder
-- `OPENSUBTITLES_API_KEY` — OpenSubtitles v1 subtitle search & download in the player
-- `XTREME_HOST`, `XTREME_USER`, `XTREME_PASSWORD` — optional dev-only prefill (blanked in release builds)
+## Check your change
 
-## Architecture & Docs
+```bash
+./gradlew --no-watch-fs slateLint :app:lintDebug :app:compileDebugKotlin :app:testDebugUnitTest
+cd snapshot-builder && python3 -m unittest test_snapshot
+```
 
-* Engineering north star & quality bars: [ARCHITECTURE.md](ARCHITECTURE.md)
-* Product truth: [PRODUCT.md](PRODUCT.md)
-* Visual design system: [DESIGN.md](DESIGN.md)
-* Agent & architecture rules: [AGENTS.md](AGENTS.md)
-* Daily TMDB snapshot workflow: [.github/workflows/build-tmdb-snapshot.yml](.github/workflows/build-tmdb-snapshot.yml)
+## Release
+
+`tools/release/build.sh` builds the signed APKs into `dist/`. The version is the newest heading in [CHANGELOG.md](CHANGELOG.md). The signing key lives outside the repo; without it, release builds are signed with your local debug key.
+
+## Find your way around
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): how it works, and the speed targets
+- [DESIGN.md](DESIGN.md): the visual system
+- [PRODUCT.md](PRODUCT.md): who it's for and what it won't do
+- [AGENTS.md](AGENTS.md): rules for anyone, or anything, changing the code
+
+## Licence
+
+Slate is free software under the [GNU General Public License](LICENSE), version 3 or later. You can use, study, change and share it, and anything you distribute that's built from it must be under the same terms.
+
+The Slate name, wordmark and symbol in `brand/` are not covered by that licence. Give your own version a different name and logo.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Subtitles are provided by [OpenSubtitles.com](https://www.opensubtitles.com).

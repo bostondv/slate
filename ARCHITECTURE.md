@@ -59,7 +59,7 @@ flowchart TD
 
 ## 2. Speed & Performance Quality Bars
 
-SLATE targets **2 GB RAM Google TV sticks** (Chromecast with Google TV, Onn 4K, second TV Google TV, Google TV Streamer) running at **60 FPS**.
+SLATE targets **2 GB RAM Google TV sticks** (Chromecast with Google TV, Onn 4K, Google TV Streamer) running at **60 FPS**.
 
 | Metric | Target Bar | How We Hold It |
 | :--- | :--- | :--- |
