@@ -1126,7 +1126,9 @@ object RowEngine {
             MicroSpec("docs_series", "Docuseries & True Crime", MediaType.SERIES, MicroGenreBits.DOCS_AND_TRUE_CRIME, setOf(99), 7.0f, null, null, 64f, "genre:99"),
             MicroSpec("epic_cinema", "Epic Cinema 2.5h+", MediaType.MOVIE, MicroGenreBits.EPIC_CINEMA, emptySet(), 7.3f, null, 150..400, 63f, "genre:12"),
             MicroSpec("horror_night", "Horror & Supernatural", MediaType.MOVIE, MicroGenreBits.HORROR_NIGHT, setOf(27), 6.2f, null, null, 62f, "genre:27"),
-        )
+        ) + ThemedShelves.on(nowEpochMs).map { theme ->
+            MicroSpec(theme.id, theme.title, theme.mediaType, theme.bit, emptySet(), priority = theme.priority, affinityTag = theme.affinityTag)
+        }
 
         for (spec in specs) {
             val sourcePool = if (spec.mediaType == MediaType.SERIES) gatedSeries else gatedMovies

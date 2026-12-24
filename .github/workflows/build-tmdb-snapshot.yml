@@ -15,7 +15,8 @@ on:
           - quick
 
 permissions:
-  contents: write
+  contents: read
+  id-token: write
 
 concurrency:
   group: tmdb-snapshot-build
@@ -51,20 +52,16 @@ jobs:
           test -s manifest.json
           cat manifest.json
 
-      - name: Upload snapshot to catalog-latest release
+      # The host accepts this workflow on main only, identified by GitHub's own short-lived token,
+      # so there is no upload secret to store or rotate.
+      - name: Publish to catalog.getslate.fyi
         env:
-          GH_TOKEN: ${{ github.token }}
+          CATALOG_ORIGIN: https://catalog.getslate.fyi
         run: |
-          NOTES=$(python3 -c '
-          import json
-          m = json.load(open("manifest.json"))
-          print(f"SLATE Daily TMDB Catalog Snapshot\n\n- **Generated:** {m[\"generated_at_iso\"]}\n- **Mode:** `{m[\"mode\"]}`\n- **Total Items:** {m[\"count\"]} ({m[\"movie_count\"]} movies, {m[\"series_count\"]} series)\n- **Gzipped Size:** {m[\"size_bytes\"]} bytes\n- **SHA-256:** `{m[\"sha256\"]}`")
-          ')
-          if gh release view catalog-latest >/dev/null 2>&1; then
-            gh release upload catalog-latest catalog.json.gz manifest.json --clobber
-            gh release edit catalog-latest --notes "$NOTES"
-          else
-            gh release create catalog-latest catalog.json.gz manifest.json \
-              --title "SLATE TMDB Catalog Snapshot (Latest)" \
-              --notes "$NOTES"
-          fi
+          TOKEN=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CATALOG_ORIGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          echo "::add-mask::$TOKEN"
+          curl -sS --fail-with-body --retry 3 --retry-delay 10 -X PUT "$CATALOG_ORIGIN/v1/catalog.json.gz" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "X-Sha256: $(sha256sum catalog.json.gz | cut -d' ' -f1)" \
+            --data-binary @catalog.json.gz
