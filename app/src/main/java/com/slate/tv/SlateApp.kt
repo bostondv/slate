@@ -6,7 +6,15 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.cloud.DefaultAccountRepository
+import com.slate.tv.data.cloud.KeystoreSecretStore
+import com.slate.tv.data.cloud.createAccountRepository
+import com.slate.tv.data.remote.PlaylistSetupSubmission
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import com.slate.tv.data.qr.LocalQrSetupServer
+import com.slate.tv.data.remote.OpenSubtitlesAccount
 import com.slate.tv.data.repo.SlateRepository
 import com.slate.tv.player.SlatePlayerManager
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +41,10 @@ class SlateApp : Application(), ImageLoaderFactory {
         private set
 
     lateinit var playerManager: SlatePlayerManager
+        private set
+
+    /** Account, plan and sync, for the UI. */
+    lateinit var accountRepository: DefaultAccountRepository
         private set
 
     private lateinit var coilImageLoader: ImageLoader
@@ -73,12 +85,23 @@ class SlateApp : Application(), ImageLoaderFactory {
             httpClient = okHttpClient,
         )
 
+        val secrets = KeystoreSecretStore(this)
+        val subtitles = OpenSubtitlesAccount(secrets, okHttpClient)
+        OpenSubtitlesAccount.current = subtitles
+
+        // Started by the setup screens only (see MainActivity), never for the life of the app
         qrSetupServer = LocalQrSetupServer(
             context = this,
             repository = repository,
-        ).also { server ->
-            runCatching { server.start() }
-        }
+            subtitles = subtitles,
+            refusePlaylist = { submission ->
+                when (submission) {
+                    is PlaylistSetupSubmission.Xtream ->
+                        accountRepository.refusalFor(submission.host, submission.username, "")
+                    is PlaylistSetupSubmission.M3u -> accountRepository.refusalFor("", "", submission.m3uUrl)
+                }
+            },
+        )
 
         playerManager = SlatePlayerManager(
             context = this,
@@ -88,12 +111,20 @@ class SlateApp : Application(), ImageLoaderFactory {
                 }
             },
         )
+
+        accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)
+        accountRepository.start()
+        appScope.launch {
+            playerManager.uiState.map { it.isPlaying }.distinctUntilChanged()
+                .collect(accountRepository::setPlaybackActive)
+        }
+        appScope.launch { repository.playbackSettings.drop(1).collect { accountRepository.noteLocalChange() } }
     }
 
     override fun newImageLoader(): ImageLoader = coilImageLoader
 
     override fun onTerminate() {
-        runCatching { qrSetupServer.stop() }
+        runCatching { qrSetupServer.close() }
         runCatching { playerManager.stopAndRelease() }
         super.onTerminate()
     }

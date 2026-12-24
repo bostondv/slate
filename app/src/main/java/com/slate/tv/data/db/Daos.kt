@@ -224,69 +224,6 @@ interface VodDao {
     @Query("DELETE FROM vod_categories WHERE playlistId = :playlistId AND mediaType = :mediaType")
     suspend fun deleteCategoriesForPlaylistAndType(playlistId: Long, mediaType: String)
 
-    @Query("DELETE FROM vod_items")
-    suspend fun deleteAllItems()
-
-    @Query("DELETE FROM vod_sources")
-    suspend fun deleteAllSources()
-
-    @Query("DELETE FROM vod_categories")
-    suspend fun deleteAllCategories()
-
-    @Query("DELETE FROM vod_items WHERE mediaType = :mediaType")
-    suspend fun deleteAllItemsByType(mediaType: String)
-
-    @Query("DELETE FROM vod_sources WHERE sourceId LIKE ('%:' || :mediaType || ':%')")
-    suspend fun deleteAllSourcesByType(mediaType: String)
-
-    @Query("DELETE FROM vod_categories WHERE mediaType = :mediaType")
-    suspend fun deleteAllCategoriesByType(mediaType: String)
-
-    @Transaction
-    suspend fun replaceAllVodDataForType(
-        mediaType: String,
-        categories: List<VodCategoryEntity>,
-        items: List<VodItemEntity>,
-        sources: List<VodSourceEntity>,
-    ) {
-        deleteAllSourcesByType(mediaType)
-        deleteAllItemsByType(mediaType)
-        deleteAllCategoriesByType(mediaType)
-        categories.chunked(500).forEach { insertCategories(it) }
-        items.chunked(500).forEach { insertItems(it) }
-        sources.chunked(500).forEach { insertSources(it) }
-    }
-
-    @Transaction
-    suspend fun replaceAllVodData(
-        categories: List<VodCategoryEntity>,
-        items: List<VodItemEntity>,
-        sources: List<VodSourceEntity>,
-    ) {
-        deleteAllSources()
-        deleteAllItems()
-        deleteAllCategories()
-        categories.chunked(500).forEach { insertCategories(it) }
-        items.chunked(500).forEach { insertItems(it) }
-        sources.chunked(500).forEach { insertSources(it) }
-    }
-
-    @Transaction
-    suspend fun replaceVodTypeData(
-        playlistId: Long,
-        mediaType: String,
-        categories: List<VodCategoryEntity>,
-        items: List<VodItemEntity>,
-        sources: List<VodSourceEntity>,
-    ) {
-        deleteSourcesForPlaylistAndType(playlistId, mediaType)
-        deleteItemsForPlaylistAndType(playlistId, mediaType)
-        deleteCategoriesForPlaylistAndType(playlistId, mediaType)
-        categories.chunked(500).forEach { insertCategories(it) }
-        items.chunked(500).forEach { insertItems(it) }
-        sources.chunked(500).forEach { insertSources(it) }
-    }
-
     @Query(
         """
         SELECT * FROM vod_categories
@@ -364,9 +301,10 @@ interface VodDao {
         INNER JOIN playlists p ON p.id = c.playlistId
         WHERE p.isActive = 1 AND c.mediaType = :mediaType
           AND EXISTS (
-              SELECT 1 FROM vod_items v
-              INNER JOIN playlists p2 ON p2.id = v.playlistId
-              WHERE p2.isActive = 1 AND v.mediaType = :mediaType AND v.categoryId = c.categoryId
+              SELECT 1 FROM vod_sources s
+              INNER JOIN vod_items v ON v.itemKey = s.itemKey
+              WHERE v.mediaType = :mediaType
+                AND s.playlistId = c.playlistId AND s.categoryId = c.categoryId
           )
         ORDER BY p.priority DESC, c.sortOrder ASC
         """,
@@ -379,11 +317,10 @@ interface VodDao {
         INNER JOIN playlists p ON p.id = c.playlistId
         WHERE p.isActive = 1 AND c.mediaType = :mediaType
           AND EXISTS (
-              SELECT 1 FROM vod_items v
-              INNER JOIN playlists p2 ON p2.id = v.playlistId
-              WHERE p2.isActive = 1
-                AND v.mediaType = :mediaType
-                AND v.categoryId = c.categoryId
+              SELECT 1 FROM vod_sources s
+              INNER JOIN vod_items v ON v.itemKey = s.itemKey
+              WHERE v.mediaType = :mediaType
+                AND s.playlistId = c.playlistId AND s.categoryId = c.categoryId
                 AND v.matchConfidence >= 2
                 AND UPPER(TRIM(v.certification)) IN ('G', 'PG', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG')
           )
@@ -396,11 +333,15 @@ interface VodDao {
         """
         SELECT v.* FROM vod_items v
         INNER JOIN playlists p ON p.id = v.playlistId
-        WHERE p.isActive = 1 AND v.mediaType = :mediaType AND v.categoryId = :categoryId
+        WHERE p.isActive = 1 AND v.mediaType = :mediaType AND (v.itemKey IN (
+                SELECT s.itemKey FROM vod_sources s
+                WHERE s.categoryId = :categoryId AND s.playlistId IN (SELECT id FROM playlists WHERE isActive = 1)
+                  AND (:playlistId = 0 OR s.playlistId = :playlistId)
+            ) OR (v.categoryId = :categoryId AND (:playlistId = 0 OR v.playlistId = :playlistId)))
         ORDER BY v.qualityScore DESC, v.addedEpochSec DESC
         """,
     )
-    suspend fun getActiveItemsByCategory(mediaType: String, categoryId: String): List<VodItemEntity>
+    suspend fun getActiveItemsByCategory(mediaType: String, categoryId: String, playlistId: Long = 0): List<VodItemEntity>
 
     @Query(
         """
@@ -408,13 +349,17 @@ interface VodDao {
         INNER JOIN playlists p ON p.id = v.playlistId
         WHERE p.isActive = 1
           AND v.mediaType = :mediaType
-          AND v.categoryId = :categoryId
+          AND (v.itemKey IN (
+                SELECT s.itemKey FROM vod_sources s
+                WHERE s.categoryId = :categoryId AND s.playlistId IN (SELECT id FROM playlists WHERE isActive = 1)
+                  AND (:playlistId = 0 OR s.playlistId = :playlistId)
+            ) OR (v.categoryId = :categoryId AND (:playlistId = 0 OR v.playlistId = :playlistId)))
           AND v.matchConfidence >= 2
           AND UPPER(TRIM(v.certification)) IN ('G', 'PG', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG')
         ORDER BY v.qualityScore DESC, v.addedEpochSec DESC
         """,
     )
-    suspend fun getActiveKidsItemsByCategory(mediaType: String, categoryId: String): List<VodItemEntity>
+    suspend fun getActiveKidsItemsByCategory(mediaType: String, categoryId: String, playlistId: Long = 0): List<VodItemEntity>
 
     @Query(
         """
@@ -533,6 +478,44 @@ interface VodDao {
 
     @Query("SELECT COUNT(*) FROM vod_items WHERE playlistId = :playlistId AND mediaType = :mediaType")
     suspend fun countByMediaType(playlistId: Long, mediaType: String): Int
+
+    @Query("SELECT * FROM vod_items WHERE mediaType = :mediaType")
+    suspend fun getAllByType(mediaType: String): List<VodItemEntity>
+
+    @Query("SELECT s.* FROM vod_sources s INNER JOIN vod_items v ON v.itemKey = s.itemKey WHERE v.mediaType = :mediaType")
+    suspend fun getAllSourcesByType(mediaType: String): List<VodSourceEntity>
+
+    @Query("SELECT * FROM vod_categories WHERE mediaType = :mediaType")
+    suspend fun getAllCategoriesByType(mediaType: String): List<VodCategoryEntity>
+
+    @Query("SELECT * FROM vod_sources WHERE playlistId = :playlistId")
+    suspend fun getSourcesForPlaylist(playlistId: Long): List<VodSourceEntity>
+
+    @Query("SELECT * FROM vod_sources WHERE sourceId = :sourceId LIMIT 1")
+    suspend fun getSource(sourceId: String): VodSourceEntity?
+
+    @Query("DELETE FROM vod_categories WHERE mediaType = :mediaType")
+    suspend fun deleteAllCategoriesByType(mediaType: String)
+
+    @Query("DELETE FROM vod_items WHERE itemKey IN (:keys)")
+    suspend fun deleteItems(keys: List<String>)
+
+    @Query("DELETE FROM vod_sources WHERE sourceId IN (:ids)")
+    suspend fun deleteSources(ids: List<String>)
+
+    /** Titles whose owning playlist is gone or disabled. */
+    @Query("SELECT * FROM vod_items WHERE playlistId NOT IN (SELECT id FROM playlists WHERE isActive = 1)")
+    suspend fun getOrphanedItems(): List<VodItemEntity>
+
+    @Query(
+        """
+        SELECT s.* FROM vod_sources s
+        INNER JOIN playlists p ON p.id = s.playlistId
+        WHERE p.isActive = 1 AND s.itemKey IN (:keys)
+        ORDER BY p.priority DESC, p.id ASC, s.sourceRank ASC
+        """,
+    )
+    suspend fun getActiveSources(keys: List<String>): List<VodSourceEntity>
 }
 
 @Dao
@@ -560,6 +543,12 @@ interface LiveDao {
         categories.chunked(500).forEach { insertCategories(it) }
         channels.chunked(500).forEach { insertChannels(it) }
     }
+
+    @Query("DELETE FROM live_channels WHERE channelKey IN (:keys)")
+    suspend fun deleteChannels(keys: List<String>)
+
+    @Query("SELECT channelKey FROM live_channels WHERE playlistId = :playlistId")
+    suspend fun getChannelKeys(playlistId: Long): List<String>
 
     @Query("SELECT * FROM live_categories WHERE playlistId = :playlistId ORDER BY sortOrder ASC")
     suspend fun getCategories(playlistId: Long): List<LiveCategoryEntity>
@@ -640,11 +629,11 @@ interface LiveDao {
         """
         SELECT $CHANNEL_SELECT
         INNER JOIN playlists pl ON pl.id = c.playlistId
-        WHERE pl.isActive = 1 AND c.categoryId = :categoryId
+        WHERE pl.isActive = 1 AND c.categoryId = :categoryId AND (:playlistId = 0 OR c.playlistId = :playlistId)
         ORDER BY pl.priority DESC, c.channelNum ASC
         """,
     )
-    suspend fun getActiveChannelsByCategory(profileId: Long, categoryId: String): List<LiveChannelEntity>
+    suspend fun getActiveChannelsByCategory(profileId: Long, categoryId: String, playlistId: Long = 0): List<LiveChannelEntity>
 
     @Query("SELECT $CHANNEL_SELECT WHERE c.channelKey = :channelKey LIMIT 1")
     suspend fun getChannel(channelKey: String, profileId: Long): LiveChannelEntity?
@@ -748,8 +737,9 @@ interface EpgDao {
     @Query("SELECT COALESCE(MAX(id), 0) FROM epg_programmes")
     suspend fun getMaxId(): Long
 
-    @Query("DELETE FROM epg_programmes WHERE id <= :maxId")
-    suspend fun deleteUpToId(maxId: Long)
+    /** Drops the previous guide for channels that were just refreshed; other playlists' rows stay. */
+    @Query("DELETE FROM epg_programmes WHERE id <= :maxId AND epgChannelId IN (:channelIds)")
+    suspend fun deleteUpToId(maxId: Long, channelIds: List<String>)
 
     @Query(
         """
@@ -796,9 +786,8 @@ interface WatchHistoryDao {
         """
         SELECT * FROM watch_history
         WHERE mediaType = :mediaType
-          AND completed = 0
-          AND progressFraction > 0.01
-          AND progressFraction < 0.92
+          AND ((completed = 0 AND progressFraction > 0.01 AND progressFraction < 0.92)
+              OR (completed = 1 AND nextEpisodeId != ''))
           AND profileId = :profileId
         ORDER BY lastWatchedAtMs DESC
         LIMIT :limit
@@ -870,6 +859,14 @@ interface UserAffinityDao {
     suspend fun deleteForProfile(profileId: Long)
 }
 
+data class SearchRow(
+    val rowid: Long,
+    val itemKey: String,
+    val mediaType: String,
+    val title: String,
+    val subtitle: String,
+)
+
 @Dao
 interface SearchDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -877,6 +874,12 @@ interface SearchDao {
 
     @Query("DELETE FROM search_index")
     suspend fun clearAll()
+
+    @Query("SELECT rowid, itemKey, mediaType, title, subtitle FROM search_index")
+    suspend fun getRows(): List<SearchRow>
+
+    @Query("DELETE FROM search_index WHERE rowid IN (:rowIds)")
+    suspend fun deleteRows(rowIds: List<Long>)
 
     @Query(
         """
@@ -887,4 +890,80 @@ interface SearchDao {
         """,
     )
     suspend fun search(ftsQuery: String, limit: Int = 80): List<SearchIndexFts>
+}
+
+@Dao
+interface SyncDao {
+    @Query("DELETE FROM watch_history WHERE profileId = :profileId AND itemKey = :itemKey")
+    suspend fun dropHistoryFor(profileId: Long, itemKey: String)
+
+    @Query("UPDATE OR IGNORE watch_history SET itemKey = :new WHERE itemKey = :old")
+    suspend fun moveHistory(old: String, new: String)
+
+    @Query("DELETE FROM watch_history WHERE itemKey = :old")
+    suspend fun dropHistory(old: String)
+
+    @Query("UPDATE OR IGNORE saved_items SET itemKey = :new WHERE itemKey = :old")
+    suspend fun moveSaved(old: String, new: String)
+
+    @Query("DELETE FROM saved_items WHERE itemKey = :old")
+    suspend fun dropSaved(old: String)
+
+    @Query("UPDATE OR IGNORE channel_prefs SET channelKey = :new WHERE channelKey = :old")
+    suspend fun moveChannelPrefs(old: String, new: String)
+
+    @Query("DELETE FROM channel_prefs WHERE channelKey = :old")
+    suspend fun dropChannelPrefs(old: String)
+
+    @Query("UPDATE OR IGNORE kids_live_allow SET targetKey = :new WHERE targetKey = :old AND kind = 'CHANNEL'")
+    suspend fun moveKidsChannel(old: String, new: String)
+
+    @Query("DELETE FROM kids_live_allow WHERE targetKey = :old AND kind = 'CHANNEL'")
+    suspend fun dropKidsChannel(old: String)
+
+    @Query("SELECT * FROM sync_state")
+    suspend fun states(): List<SyncStateEntity>
+
+    @Query("SELECT * FROM sync_state WHERE dirty = 1")
+    suspend fun dirty(): List<SyncStateEntity>
+
+    @Query("SELECT * FROM sync_state WHERE pending IS NOT NULL")
+    suspend fun pending(): List<SyncStateEntity>
+
+    @Query("SELECT * FROM sync_state WHERE collection = :collection AND plainKey = :plainKey")
+    suspend fun state(collection: String, plainKey: String): SyncStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(state: SyncStateEntity)
+
+    @Query("DELETE FROM sync_state WHERE collection = :collection AND plainKey = :plainKey")
+    suspend fun remove(collection: String, plainKey: String)
+
+    @Query("DELETE FROM sync_state")
+    suspend fun clearStates()
+
+    @Query("SELECT value FROM sync_meta WHERE name = :name")
+    suspend fun meta(name: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putMeta(meta: SyncMetaEntity)
+
+    @Query("DELETE FROM sync_meta")
+    suspend fun clearMeta()
+
+    @Query("SELECT * FROM sync_alias")
+    suspend fun aliases(): List<SyncAliasEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAlias(alias: SyncAliasEntity)
+
+    @Query("DELETE FROM sync_alias")
+    suspend fun clearAliases()
+
+    @Query("UPDATE playlists SET syncId = lower(hex(randomblob(16))) WHERE syncId = ''")
+    suspend fun assignPlaylistIds()
+
+    /** The first profile exists on every TV, so it shares one identity. */
+    @Query("UPDATE profiles SET syncId = CASE WHEN id = 1 THEN 'default' ELSE lower(hex(randomblob(16))) END WHERE syncId = ''")
+    suspend fun assignProfileIds()
 }

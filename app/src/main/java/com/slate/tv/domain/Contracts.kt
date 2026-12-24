@@ -105,6 +105,8 @@ interface SlateRepositoryContract {
     // Phase 3: Profiles & Kids Mode
     suspend fun switchProfile(profileId: Long, pin: String? = null): Boolean = false
     suspend fun verifyProfilePin(profileId: Long, pin: String): Boolean = true
+    /** Wait left after too many wrong PINs; while above 0 every PIN is refused. */
+    fun pinLockRemainingMs(profileId: Long): Long = 0L
     suspend fun createProfile(name: String, isKids: Boolean, pin: String? = null, accentHex: Long = 0xFF3B82F6L): ProfileModel? = null
     suspend fun deleteProfile(profileId: Long): Boolean = false
     suspend fun setProfilePin(profileId: Long, pin: String?) {}

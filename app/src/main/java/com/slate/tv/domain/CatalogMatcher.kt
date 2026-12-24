@@ -218,6 +218,7 @@ class CatalogMatcher(
                     qualityLabel = parsed.qualityLabel,
                     isCam = parsed.isCam,
                     sourceRank = rank,
+                    categoryId = item.entry.categoryId,
                 )
             }
             vodSources.addAll(rankedSources)

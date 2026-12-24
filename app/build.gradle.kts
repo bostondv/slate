@@ -31,6 +31,25 @@ fun envQuoted(key: String, default: String = ""): String {
     return "\"$value\""
 }
 
+// Store the APK is built for: "direct" (default) or "play" (no prices or purchase links)
+val store = providers.gradleProperty("slate.store").orNull ?: "direct"
+require(store == "direct" || store == "play") { "slate.store must be direct or play, not $store" }
+// "bundled" ships the seed catalogue; "none" ships no TMDB data, key or snapshot address
+val catalogue = providers.gradleProperty("slate.catalogue").orNull ?: "bundled"
+require(catalogue == "bundled" || catalogue == "none") { "slate.catalogue must be bundled or none, not $catalogue" }
+val noCatalogue = catalogue == "none"
+
+// The newest "## vYYYY.MM.DD[.N]" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
+val releaseVersion: List<Int> = providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.get()
+    .let { Regex("""^## v(\d{4}(?:\.\d+){2,3})""", RegexOption.MULTILINE).find(it) ?: error("CHANGELOG.md has no version heading") }
+    .groupValues[1].split(".").map(String::toInt)
+
+// Release signing lives outside git: SLATE_SIGNING_DIR, or .slate-signing beside the repo.
+val signingDir = file(System.getenv("SLATE_SIGNING_DIR") ?: rootProject.file("../.slate-signing"))
+val releaseSigning = Properties().apply {
+    signingDir.resolve("release.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
+}
+
 android {
     namespace = "com.slate.tv"
     compileSdk = 35
@@ -39,22 +58,42 @@ android {
         applicationId = "com.slate.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-poc"
+        // 2026.12.23.1 becomes 202612231; Android allows up to 2100000000
+        versionCode = releaseVersion.let { v -> (v[0] * 10_000 + v[1] * 100 + v[2]) * 10 + (v.getOrNull(3) ?: 0) }
+        versionName = releaseVersion.joinToString(".")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "TMDB_API_KEY", envQuoted("TMDB_API_KEY"))
+        buildConfigField("String", "TMDB_API_KEY", if (noCatalogue) "\"\"" else envQuoted("TMDB_API_KEY"))
+        buildConfigField("String", "STORE", "\"$store\"")
+        buildConfigField("String", "CATALOGUE", "\"$catalogue\"")
         buildConfigField("String", "OPENSUBTITLES_API_KEY", envQuoted("OPENSUBTITLES_API_KEY"))
-        buildConfigField("String", "SNAPSHOT_URL", envQuoted("SNAPSHOT_URL", "https://github.com/bostondv/slate/releases/download/catalog-latest/catalog.json.gz"))
+        buildConfigField(
+            "String",
+            "SNAPSHOT_URL",
+            if (noCatalogue) "\"\"" else envQuoted("SNAPSHOT_URL", "https://catalog.getslate.fyi/v1/catalog.json.gz"),
+        )
         // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
         buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))
         buildConfigField("String", "DEV_XTREAM_USER", envQuoted("XTREME_USER"))
         buildConfigField("String", "DEV_XTREAM_PASS", envQuoted("XTREME_PASSWORD"))
     }
 
+    if (noCatalogue) {
+        androidResources {
+            ignoreAssetsPattern = "!catalog_seed.json.gz:!catalog_seed.json:!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+        }
+    }
+
     // Exported Room schemas feed MigrationTestHelper in instrumented tests
     sourceSets {
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        // The ADB playlist-setup hook lives in src/debug only; a "benchmark" build type shares it
+        configureEach {
+            if (name == "benchmark") {
+                java.srcDir("src/debug/java")
+                manifest.srcFile("src/debug/AndroidManifest.xml")
+            }
+        }
     }
 
     // Robolectric runs the Room-backed repository tests on the JVM
@@ -62,11 +101,25 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    signingConfigs {
+        if (!releaseSigning.isEmpty) {
+            create("release") {
+                storeFile = signingDir.resolve(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
-            // POC sideload: signed with the local debug key so it installs without a separate keystore
-            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // Without the release key (forks, CI) builds are signed with the local debug key
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // TVs are ARM; many run 32-bit apps only. Intel libraries stay in debug builds for emulators.
+            ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
             buildConfigField("String", "DEV_XTREAM_HOST", "\"\"")
             buildConfigField("String", "DEV_XTREAM_USER", "\"\"")
             buildConfigField("String", "DEV_XTREAM_PASS", "\"\"")
@@ -94,6 +147,36 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        // Compressed native libraries roughly halve the sideload download
+        jniLibs.useLegacyPackaging = true
+    }
+}
+
+// The account server. Release builds always use production; -Pslate.cloud=staging moves the others.
+androidComponents {
+    onVariants { variant ->
+        val staging = providers.gradleProperty("slate.cloud").orNull == "staging" && variant.buildType != "release"
+        val host = if (staging) "https://account-staging.getslate.fyi" else "https://account.getslate.fyi"
+        variant.buildConfigFields?.put(
+            "CLOUD_HOST",
+            com.android.build.api.variant.BuildConfigField("String", "\"$host\"", null),
+        )
+    }
+}
+
+// A fresh checkout has no seed (it is gitignored); shipping without it means nothing matches.
+if (!noCatalogue) {
+    val seed = file("src/main/assets/catalog_seed.json.gz")
+    tasks.configureEach {
+        if (name.startsWith("pre") && name.endsWith("Build") && (name.contains("Release") || name.contains("Benchmark"))) {
+            doFirst {
+                if (!seed.isFile) {
+                    throw GradleException(
+                        "Missing ${seed.path}. Copy the catalogue seed there, or build with -Pslate.catalogue=none.",
+                    )
+                }
+            }
         }
     }
 }

@@ -1,0 +1,277 @@
+package com.slate.tv.data.repo
+
+import android.app.Application
+import com.slate.tv.data.db.SavedItemEntity
+import com.slate.tv.domain.CatalogSubTab
+import com.slate.tv.domain.LiveSubTab
+import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.Redactor
+import com.slate.tv.domain.TextCleaner
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34])
+class DataLayerFixesTest {
+    private val h = RepoHarness()
+    private val repo get() = h.repository
+    private val db get() = h.database
+
+    @Before
+    fun setUp() = runBlocking {
+        h.seedCatalogue()
+        h.provider.account("a").apply {
+            movies = listOf(Triple("10", "The Matrix (1999)", "1"), Triple("11", "Only In A", "1"))
+            channels = listOf(Triple("1", "A One", "1"))
+            guide = listOf("epg1")
+        }
+        h.provider.account("b").apply {
+            movies = listOf(Triple("20", "The Matrix (1999)", "1"), Triple("21", "Only In B", "1"))
+            channels = listOf(Triple("2", "B Two", "1"))
+            guide = listOf("epg2")
+        }
+        Unit
+    }
+
+    @After
+    fun tearDown() = h.close()
+
+    private suspend fun titles() = db.vodDao().getAllActiveItemsByMediaType("MOVIE").map { it.title }.toSet()
+    private val all = setOf("The Matrix", "Only In A", "Only In B")
+
+    @Test
+    fun `a failing or disabled playlist keeps its titles`() = runBlocking {
+        val a = h.addXtream("a")
+        val b = h.addXtream("b")
+        repo.syncAll()
+        assertEquals(all, titles())
+
+        h.provider.account("b").failing = true
+        repo.syncAll()
+        assertEquals(all, titles())
+
+        repo.setPlaylistEnabled(b.id, false)
+        repo.syncAll()
+        assertEquals(setOf("The Matrix", "Only In A"), titles())
+        repo.setPlaylistEnabled(b.id, true)
+        assertEquals(all, titles())
+        assertNotNull(a)
+    }
+
+    @Test
+    fun `disabling or deleting the owner keeps a title another playlist carries`() = runBlocking {
+        val a = h.addXtream("a")
+        h.addXtream("b")
+        repo.syncAll()
+
+        repo.setPlaylistEnabled(a.id, false)
+        assertEquals(setOf("The Matrix", "Only In B"), titles())
+        repo.setPlaylistEnabled(a.id, true)
+
+        repo.deletePlaylist(a.id)
+        assertEquals(setOf("The Matrix", "Only In B"), titles())
+        assertEquals(1, db.vodDao().getSourcesForItem("MOVIE:tmdb:603").size)
+    }
+
+    @Test
+    fun `categories with the same provider id stay separate`() = runBlocking {
+        val a = h.addXtream("a")
+        val b = h.addXtream("b")
+        repo.syncAll()
+
+        val categories = repo.getVodCategories(MediaType.MOVIE)
+        assertEquals(2, categories.map { it.key }.toSet().size)
+        for (category in categories) {
+            val rows = repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.FOLDERS, categoryId = category.key).second
+            val own = if (category.playlistId == a.id) "Only In A" else "Only In B"
+            assertEquals(setOf("The Matrix", own), rows.single().vodItems.map { it.title }.toSet())
+        }
+        val live = repo.getLiveCategories().first { it.playlistId == b.id }
+        assertEquals(listOf("B Two"), repo.getLiveChannels(LiveSubTab.CATEGORIES, live.key).map { it.channelName })
+    }
+
+    @Test
+    fun `refreshing one guide leaves the other playlist's guide`() = runBlocking {
+        h.addXtream("a")
+        val b = h.addXtream("b")
+        repo.syncAll()
+        repo.syncPlaylist(b.id)
+        val now = System.currentTimeMillis()
+        val ids = db.epgDao().getProgrammesInWindow(now, now + 1).map { it.epgChannelId }
+        assertEquals(listOf("epg1", "epg2"), ids.sorted())
+    }
+
+    @Test
+    fun `entering the same account again updates it`() = runBlocking {
+        val first = h.addXtream("a")
+        val again = repo.saveXtreamPlaylist("Renamed", h.provider.host + "/", "a", "newpass")
+        assertEquals(first.id, again.id)
+        assertEquals("newpass", db.playlistDao().getAll().single().password)
+    }
+
+    @Test
+    fun `sync errors never show the address or password`() = runBlocking {
+        h.provider.account("a").failing = true
+        h.addXtream("a")
+        repo.syncAll()
+        val error = repo.syncProgress.value.error.orEmpty()
+        assertTrue(error, error.isNotBlank())
+        assertFalse(error, "secretpass" in error || "http" in error)
+        assertEquals(
+            "see http://host.tv:80/… now password=…",
+            Redactor.redact("see http://u:p@host.tv:80/live/u/p/1.ts now password=hunter2"),
+        )
+    }
+
+    @Test
+    fun `finishing an episode offers the next one`() = runBlocking {
+        h.provider.account("a").apply {
+            series = listOf(Triple("30", "Some Show", "1"))
+            episodes = 3
+        }
+        h.addXtream("a")
+        repo.syncAll()
+        val key = db.vodDao().getAllActiveItemsByMediaType("SERIES").single().itemKey
+        val first = repo.buildPlaybackRequestForItem(key)!!
+        assertEquals("e1", first.episodeId)
+        repo.recordVodProgress(key, MediaType.SERIES, "Some Show", "", "", 990, 1000, 1, 1, "e1", "Part 1")
+
+        val row = repo.buildHomeFeed().second.first { it.id == "continue_series" }
+        assertEquals(0f, row.vodItems.single().progressFraction)
+        assertTrue(row.vodItems.single().episodeLabel.contains("S1 E2"))
+        val next = repo.buildPlaybackRequestForItem(key)!!
+        assertEquals("e2", next.episodeId)
+        assertEquals(0L, next.startPositionMs)
+        assertEquals("e2", repo.getTitleDetail(key)!!.resumeEpisodeId)
+    }
+
+    @Test
+    fun `repeated progress saves count once towards taste`() = runBlocking {
+        h.addXtream("a")
+        repo.syncAll()
+        repeat(100) {
+            repo.recordVodProgress("MOVIE:tmdb:603", MediaType.MOVIE, "The Matrix", "", "", 100L + it, 10_000)
+        }
+        assertEquals(1f, db.userAffinityDao().getAll(1).first { it.tagKey == "genre:28" }.score, 0.01f)
+    }
+
+    @Test
+    fun `M3U ids survive reordering and follow old positional ids`() = runBlocking {
+        fun entry(n: Int) = "#EXTINF:-1 group-title=\"News\",Ch $n\n${h.provider.host}/live/u/p/$n.ts\n"
+        h.provider.m3u = "#EXTM3U\n" + entry(1) + entry(2)
+        val list = repo.saveM3uPlaylist("List", h.provider.host + "/list.m3u", "")
+        repo.syncAll()
+        val key = "${list.id}:live:2"
+
+        // What an earlier version stored: the id with its list position
+        val old = db.liveDao().getRawChannels(list.id).first { it.channelKey == key }
+        db.liveDao().deleteChannels(listOf(key))
+        db.liveDao().insertChannels(listOf(old.copy(channelKey = "${list.id}:live:2_2", streamId = "2_2")))
+        repo.toggleFavoriteChannel("${list.id}:live:2_2")
+
+        h.provider.m3u = "#EXTM3U\n" + entry(2) + entry(1)
+        repo.syncAll()
+        assertEquals(listOf(key), db.liveDao().getActiveFavoriteChannels(1).map { it.channelKey })
+    }
+
+    @Test
+    fun `restoring a backup keeps favourite channels`() = runBlocking {
+        val a = h.addXtream("a")
+        repo.syncAll()
+        repo.toggleFavoriteChannel("${a.id}:live:1")
+        val backup = repo.exportEncryptedBackup("pass phrase")
+
+        val other = RepoHarness()
+        try {
+            other.database.playlistDao().insertOrReplace(a.copy(id = 0, name = "Filler", username = "z"))
+            assertTrue(other.repository.importEncryptedBackup(backup, "pass phrase"))
+            val restored = other.database.playlistDao().getAll().first { it.username == "a" }
+            assertNotEquals(a.id, restored.id)
+            assertEquals(
+                listOf("${restored.id}:live:1"),
+                other.database.channelPrefsDao().getAll(1).map { it.channelKey },
+            )
+        } finally {
+            other.close()
+        }
+    }
+
+    @Test
+    fun `old PIN hashes upgrade and wrong tries back off`() = runBlocking {
+        repo.bootstrapInitialState()
+        val dao = db.profileDao()
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest("1234".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        dao.upsert(dao.get(1)!!.copy(pinHash = sha))
+        assertTrue(repo.verifyProfilePin(1, "1234"))
+        assertTrue(dao.get(1)!!.pinHash.startsWith("pbkdf2$"))
+        assertTrue(repo.verifyProfilePin(1, "1234"))
+
+        repeat(4) { assertFalse(repo.verifyProfilePin(1, "0000")) }
+        assertEquals(0L, repo.pinLockRemainingMs(1))
+        assertFalse(repo.verifyProfilePin(1, "0000"))
+        assertTrue(repo.pinLockRemainingMs(1) > 0)
+        assertFalse("locked even with the right PIN", repo.verifyProfilePin(1, "1234"))
+    }
+
+    @Test
+    fun `more than 999 saved titles load`() = runBlocking {
+        repo.bootstrapInitialState()
+        h.addXtream("a")
+        repeat(1200) { db.savedItemDao().insert(SavedItemEntity(1, "MOVIE:raw:$it", "MOVIE", it.toLong())) }
+        repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.SAVED)
+        Unit
+    }
+
+    @Test
+    fun `without a catalogue Home is built from the playlist's categories`() = runBlocking {
+        db.tmdbCatalogDao().clearAll()
+        val a = h.addXtream("a")
+        db.vodDao().insertCategories(listOf(com.slate.tv.data.db.VodCategoryEntity(a.id, "MOVIE", "1", "Drama", 0)))
+        db.vodDao().insertItems(
+            listOf(
+                com.slate.tv.domain.CatalogMatcher(emptyList()).matchAndCollapse(
+                    a.id,
+                    listOf(
+                        com.slate.tv.domain.RawProviderVodEntry(
+                            streamId = "1", mediaType = "MOVIE", rawTitle = "Plain Film (2020)",
+                            containerExtension = "mp4", streamUrl = "u", streamIcon = "http://art/1.jpg",
+                            categoryId = "1", categoryName = "Drama", providerRating = 7f,
+                        ),
+                    ),
+                    "EN",
+                ).items.single(),
+            ),
+        )
+        db.vodDao().insertSources(
+            listOf(
+                com.slate.tv.data.db.VodSourceEntity(
+                    "${a.id}:MOVIE:1", "MOVIE:raw:1", a.id, "1", "mp4", "Plain Film", "u", "EN", "", false, 0,
+                    categoryId = "1",
+                ),
+            ),
+        )
+        val (hero, rows) = repo.buildHomeFeed()
+        val card = rows.single { it.title == "Drama" }.vodItems.single()
+        assertEquals("http://art/1.jpg", card.posterUrl)
+        assertEquals(2020, card.year)
+        assertEquals(7f, card.rating)
+        assertNotNull(hero)
+    }
+
+    @Test
+    fun `provider boilerplate is stripped`() {
+        assertEquals("A story. Indeed.", TextCleaner.clean("A story.. Indeed. ¤ Category: Drama"))
+        assertEquals("Wait... what?", TextCleaner.clean("Wait... what?"))
+    }
+}

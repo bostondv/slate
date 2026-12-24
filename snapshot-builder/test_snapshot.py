@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -13,9 +14,11 @@ from build_snapshot import (
     MicroGenreBits,
     ProviderBits,
     build_catalog_item,
+    compute_keyword_mask,
     compute_micro_genre_mask,
     compute_provider_mask,
     detect_auth_mode,
+    extract_keyword_ids,
     load_tmdb_api_key,
     normalize_title,
     passes_quality_floor,
@@ -80,22 +83,21 @@ class BitmaskAlignmentTests(unittest.TestCase):
         self.assertEqual(compute_provider_mask([], seed_mask=ProviderBits.HULU), ProviderBits.HULU)
 
     def test_micro_genre_bits_match_bitmasks_kt(self) -> None:
-        self.assertEqual(MicroGenreBits.TRENDING_WEEK, 1 << 0)
-        self.assertEqual(MicroGenreBits.NOW_PLAYING_OR_AIRING, 1 << 1)
-        self.assertEqual(MicroGenreBits.QUICK_MOVIE, 1 << 2)
-        self.assertEqual(MicroGenreBits.ACCLAIMED_DRAMA, 1 << 3)
-        self.assertEqual(MicroGenreBits.CLASSICS_90S_00S, 1 << 4)
-        self.assertEqual(MicroGenreBits.EPIC_CINEMA, 1 << 5)
-        self.assertEqual(MicroGenreBits.FAMILY_MOVIE_NIGHT, 1 << 6)
-        self.assertEqual(MicroGenreBits.LIMITED_SERIES, 1 << 7)
-        self.assertEqual(MicroGenreBits.BINGE_CRIME, 1 << 8)
-        self.assertEqual(MicroGenreBits.PRESTIGE_DRAMA_TV, 1 << 9)
-        self.assertEqual(MicroGenreBits.SCI_FI_WORLDS, 1 << 10)
-        self.assertEqual(MicroGenreBits.DOCS_AND_TRUE_CRIME, 1 << 11)
-        self.assertEqual(MicroGenreBits.THRILLER_NIGHT, 1 << 12)
-        self.assertEqual(MicroGenreBits.CROWD_COMEDY, 1 << 13)
-        self.assertEqual(MicroGenreBits.ACTION_BLOCKBUSTER, 1 << 14)
-        self.assertEqual(MicroGenreBits.HORROR_NIGHT, 1 << 15)
+        source = (Path(__file__).parent.parent / "app/src/main/java/com/slate/tv/domain/Bitmasks.kt").read_text()
+        body = source.split("object MicroGenreBits {", 1)[1].split("}", 1)[0]
+        kotlin = {name: 1 << int(bit) for name, bit in re.findall(r"const val (\w+): Long = 1L shl (\d+)", body)}
+        python = {name: value for name, value in vars(MicroGenreBits).items() if name.isupper()}
+        self.assertEqual(kotlin, python)
+        self.assertEqual(len(set(python.values())), len(python))
+
+    def test_keywords_set_themed_shelf_bits(self) -> None:
+        movie = {"keywords": {"keywords": [{"id": 10051, "name": "heist"}, {"id": 1, "name": "other"}]}}
+        series = {"keywords": {"results": [{"id": 4379, "name": "time travel"}]}}
+        self.assertEqual(compute_keyword_mask("M", extract_keyword_ids(movie), 7.0, 500), MicroGenreBits.HEIST)
+        self.assertEqual(compute_keyword_mask("S", extract_keyword_ids(series), 7.0, 150), MicroGenreBits.TIME_TRAVEL)
+        self.assertEqual(compute_keyword_mask("M", [10051], 5.0, 500), 0)
+        self.assertEqual(compute_keyword_mask("M", [10051], 7.0, 150), 0)
+        self.assertEqual(extract_keyword_ids({}), [])
 
     def test_micro_genre_mask_computation_movie_and_series(self) -> None:
         movie_mask = compute_micro_genre_mask(

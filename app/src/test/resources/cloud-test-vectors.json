@@ -1,0 +1,149 @@
+{
+  "note": "Binary values are unpadded base64url unless the name ends in _hex. Regenerate with npm run vectors.",
+  "hkdf": {
+    "household_secret_hex": "d6b6c7af18585a12d78f3ed81351d539",
+    "k_enc_hex": "3e5694320a57c5ea2d1030e2d33d5b9c64583e20b590de07692c656309490cd0",
+    "k_id_hex": "b68d03670852a9e2e178996153999834fdd778245393a029abee995a1d7f6e84",
+    "key_id": "xuKZdwPiwhw"
+  },
+  "record_id": {
+    "collection": "progress",
+    "plain_key": "profile-1\u001fm:603",
+    "record_id": "Q2MpS06LlP9knd89eN4_pw"
+  },
+  "record_body": [
+    {
+      "collection": "progress",
+      "record_id": "Q2MpS06LlP9knd89eN4_pw",
+      "updated_at": 1798000000000,
+      "deleted": false,
+      "aad": "progress|Q2MpS06LlP9knd89eN4_pw|1798000000000|0",
+      "json": "{\"k\":\"profile-1\\u001fm:603\",\"position\":1234,\"duration\":8160,\"watched\":false}",
+      "gzip": "H4sIAAAAAAAA_6tWylayUiooyk_LzEnVNYwpNTAwTMu1MjMwVtJRKsgvzizJzM9TsjI0MjbRUUopLUqE8C0MzQx0lMoTS5IzUlOUrNISc4pTawGr-xxATAAAAA",
+      "nonce": "jVbNqjQV5Yc8oHRI",
+      "body": "AY1Wzao0FeWHPKB0SDsV5xAEEheTIFMyQUXSdHUca_0jyiycqvVmTcCzZB6olLxHAqRQGHtRoJVmg-hU2kA2XwQm-cE_tosaznzg4XR7aAsHA7gn6dyboN5k55yIEw_-vj7RHArKlaaTQ0NPPSyN6NptnHrJXFhr"
+    },
+    {
+      "collection": "progress",
+      "record_id": "Q2MpS06LlP9knd89eN4_pw",
+      "updated_at": 1798000000000,
+      "deleted": true,
+      "aad": "progress|Q2MpS06LlP9knd89eN4_pw|1798000000000|1",
+      "json": "{\"k\":\"profile-1\\u001fm:603\"}",
+      "gzip": "H4sIAAAAAAAA_6tWylayUiooyk_LzEnVNYwpNTAwTMu1MjMwVqoFAMW7GgMcAAAA",
+      "nonce": "0Xy7oRG_EboJiS2K",
+      "body": "AdF8u6ERvxG6CYktilbXLIqMv9z3FiHBsgZ3k5aalK1DVtpB83aQHU0H5BBKm0yMHh8G_71q5fq72k_ZWR-_VKLxg5q3N6hKYyA0vPw"
+    }
+  ],
+  "recovery_key": {
+    "household_secret_hex": "d6b6c7af18585a12d78f3ed81351d539",
+    "recovery_key": "TTVC-FBRR-B1D1-5NWF-7VC1-6MEN-75YF-P",
+    "also_accepts": "ttvc fbrr b1d1 5nwf 7vc1 6men 75yf p",
+    "zeros": "0000-0000-0000-0000-0000-0000-02MB-R",
+    "ones": "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ0T-2"
+  },
+  "check_number": [
+    {
+      "public_key": "BC_F_sSqYLZ9w7vheFIe8JagH0FkSlV6gzm2Acf7mTgP10ce0CMEp2mdSWfA5qJ8SrMt6Iru0iOYjpghjN6Vwvk",
+      "check_number": "048635"
+    },
+    {
+      "public_key": "BIpR99sznKjJzLawFbr9WAV8orWTomZsNctFP7QcEHDjH-aDz2Lr0LWVr3k9070hpryoZLFNa8Ce23rDAn2zDGU",
+      "check_number": "717954"
+    }
+  ],
+  "link_wrap": {
+    "code": "ABCD2345",
+    "tv_private_key_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "d": "kpl02BpWJE_TbPuE1N1vOcclgc3KzUX_UyT45RSHYLY",
+      "x": "L8X-xKpgtn3Du-F4Uh7wlqAfQWRKVXqDObYBx_uZOA8",
+      "y": "10ce0CMEp2mdSWfA5qJ8SrMt6Iru0iOYjpghjN6Vwvk"
+    },
+    "tv_public_key": "BC_F_sSqYLZ9w7vheFIe8JagH0FkSlV6gzm2Acf7mTgP10ce0CMEp2mdSWfA5qJ8SrMt6Iru0iOYjpghjN6Vwvk",
+    "page_private_key_jwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "d": "jSSzNRver3p5WzQYmaqPQ47SqOEYjroMtgq5mtojURk",
+      "x": "ilH32zOcqMnMtrAVuv1YBXyitZOiZmw1y0U_tBwQcOM",
+      "y": "H-aDz2Lr0LWVr3k9070hpryoZLFNa8Ce23rDAn2zDGU"
+    },
+    "page_public_key": "BIpR99sznKjJzLawFbr9WAV8orWTomZsNctFP7QcEHDjH-aDz2Lr0LWVr3k9070hpryoZLFNa8Ce23rDAn2zDGU",
+    "salt_hex": "788157daf269f13300e3e80d52d4f3937cfa5b22bbeb9516ff469826dfe2edac",
+    "link_key_hex": "283af26265fe92f0a5445c19b05e679de7a3d792364ab992fdd9bdcc405427f3",
+    "nonce": "ghq_yrFB3r5lOH7I",
+    "household_secret_hex": "d6b6c7af18585a12d78f3ed81351d539",
+    "wrapped": "BIpR99sznKjJzLawFbr9WAV8orWTomZsNctFP7QcEHDjH-aDz2Lr0LWVr3k9070hpryoZLFNa8Ce23rDAn2zDGWCGr_KsUHevmU4fshDPTEF3up3hm01icRHOU7vaowEsCFZksqc3I7AJ87Jqw"
+  },
+  "host_normalisation": [
+    {
+      "input": "HTTP://Example.com:80/get.php",
+      "host": "example.com"
+    },
+    {
+      "input": "https://example.com:443/",
+      "host": "example.com"
+    },
+    {
+      "input": "example.com",
+      "host": "example.com"
+    },
+    {
+      "input": "http://user:pw@EXAMPLE.com:8080/x?y=1",
+      "host": "example.com:8080"
+    },
+    {
+      "input": "example.com.:8000",
+      "host": "example.com:8000"
+    }
+  ],
+  "playlist_tag": [
+    {
+      "host": "HTTP://Example.com:80/get.php",
+      "username": "user1",
+      "password": "pass word",
+      "input": "example.com\u001fuser1\u001fpass word",
+      "playlist_tag": "zAYzsRAuP1PqHDgyOjmATtGhz3DkvQVAKtgnQXUgE00"
+    },
+    {
+      "m3u_url": "http://example.com:8080/get.php?username=user1&password=secret&type=m3u_plus",
+      "input": "http://example.com:8080/get.php?username=user1&password=secret&type=m3u_plus",
+      "playlist_tag": "ZE8XCqJDfD_w2lrNto-TvM2IDZd94zppO_WD5U5Xe4w"
+    }
+  ],
+  "device_tag": {
+    "playlist_tag": "zAYzsRAuP1PqHDgyOjmATtGhz3DkvQVAKtgnQXUgE00",
+    "android_id": "9774d56d682e549c",
+    "device_tag": "QhNAhfeX73DgqJiujDORx08sbonhretYABfhVLPshyU"
+  },
+  "playlist_merge_id": {
+    "type": "xtream",
+    "host": "HTTP://Example.com:80/get.php",
+    "username": "user1",
+    "merge_id_hex": "51240abbafaec69733141503dab55a4cf972c61e711923bba9205289077a9ff0"
+  },
+  "entitlement": {
+    "note": "Signed with a key made for this file and thrown away. The signature is raw r||s (64 bytes); Java needs it as DER.",
+    "public_key": {
+      "kid": "slate-test-1",
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "GwHFqtLW1JGCYpoAJ2UHdsaEVIvJGO47McERHTknvwc",
+      "y": "Yauir0pI1-JBWKwvUdYuOzSEclQU_3k_rz3bMix_oE8",
+      "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGwHFqtLW1JGCYpoAJ2UHdsaEVIvJGO47McERHTknvwdhq6KvSkjX4kFYrC9R1i47NIRyVBT_eT-vPdsyLH-gTw"
+    },
+    "payload": {
+      "v": 1,
+      "sub": "acct_test",
+      "dev": "dev_test",
+      "plan": "premium",
+      "max_devices": 5,
+      "max_playlists": 0,
+      "premium_until": 1829536000000,
+      "iat": 1798000000000,
+      "exp": 1801888000000
+    },
+    "token": "eyJhbGciOiJFUzI1NiIsImtpZCI6InNsYXRlLXRlc3QtMSJ9.eyJ2IjoxLCJzdWIiOiJhY2N0X3Rlc3QiLCJkZXYiOiJkZXZfdGVzdCIsInBsYW4iOiJwcmVtaXVtIiwibWF4X2RldmljZXMiOjUsIm1heF9wbGF5bGlzdHMiOjAsInByZW1pdW1fdW50aWwiOjE4Mjk1MzYwMDAwMDAsImlhdCI6MTc5ODAwMDAwMDAwMCwiZXhwIjoxODAxODg4MDAwMDAwfQ.z4TF3agmWFzVSCYdzSiZLmE_WvUqjafJ7NBpBw89OdAnahTLX8y5jOWqwS6HQSUI08n0FjULqhkcYSgTTnie6w"
+  }
+}

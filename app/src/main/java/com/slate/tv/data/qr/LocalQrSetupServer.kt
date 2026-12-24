@@ -3,60 +3,104 @@ package com.slate.tv.data.qr
 import android.content.Context
 import android.graphics.Bitmap
 import com.slate.tv.data.remote.LocalQrSetupServer as RemoteQrSetupServer
+import com.slate.tv.data.remote.OpenSubtitlesAccount
 import com.slate.tv.data.remote.PlaylistSetupSubmission
 import com.slate.tv.domain.SlateRepositoryContract
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Application-wired QR setup and Wi-Fi backup/restore HTTP server adapter under `com.slate.tv.data.qr`.
- * Delegates HTTP serving and QR generation to `com.slate.tv.data.remote.LocalQrSetupServer`
- * and persists submitted credentials or encrypted backups directly via `SlateRepositoryContract`.
+ * The Wi-Fi setup server as the app uses it. Run it only while a setup, backup or restore screen is
+ * open: every [start] issues a new access code and [stop] closes the port.
  */
 class LocalQrSetupServer(
     @Suppress("UNUSED_PARAMETER") context: Context,
     private val repository: SlateRepositoryContract,
     private val port: Int = RemoteQrSetupServer.DEFAULT_PORT,
+    private val subtitles: OpenSubtitlesAccount? = null,
+    /** Returns why a new playlist may not be added (plan limit), or null. */
+    private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var delegate: RemoteQrSetupServer? = null
+    private var pinned = false
 
-    private val delegate = RemoteQrSetupServer(
-        port = port,
-        onBackupRequested = { passphrase ->
-            runCatching {
-                val payload = repository.exportEncryptedBackup(passphrase)
-                require(payload.isNotBlank()) { "Encrypted backup export produced an empty payload." }
-                payload
-            }
-        },
-        onRestoreRequested = { payload, passphrase ->
-            runCatching {
-                val restored = repository.importEncryptedBackup(payload, passphrase)
-                if (restored) {
-                    scope.launch {
-                        repository.syncAll(forceSnapshotRefresh = false)
-                    }
+    private val _url = MutableStateFlow<String?>(null)
+    /** The address to show and put in the QR code; null while the server is stopped. */
+    val url: StateFlow<String?> = _url.asStateFlow()
+
+    /** The address without the access code, safe to show before the server has started. */
+    val baseUrl: String get() = "http://${RemoteQrSetupServer.findLocalIpv4Address() ?: "127.0.0.1"}:$port/"
+
+    /**
+     * Starts (or keeps) the server and returns its address, null when the port is unavailable.
+     * [fixedCode] is for the debug-build test hook: the server then ignores [stop].
+     */
+    @Synchronized
+    fun start(fixedCode: String? = null): String? {
+        if (delegate != null && (fixedCode == null || delegate?.accessCode == fixedCode)) return _url.value
+        close()
+        val server = RemoteQrSetupServer(
+            port = port,
+            accessCode = fixedCode ?: RemoteQrSetupServer.newAccessCode(),
+            onBackupRequested = { passphrase ->
+                runCatching {
+                    val payload = repository.exportEncryptedBackup(passphrase)
+                    require(payload.isNotBlank()) { "Encrypted backup export produced an empty payload." }
+                    payload
                 }
-                restored
-            }
-        },
-    ) { submission ->
+            },
+            onRestoreRequested = { payload, passphrase ->
+                runCatching {
+                    val restored = repository.importEncryptedBackup(payload, passphrase)
+                    if (restored) scope.launch { repository.syncAll(forceSnapshotRefresh = false) }
+                    restored
+                }
+            },
+            onSubtitlesSignIn = subtitles?.takeIf { it.available }?.let { account -> account::signIn },
+            refusePlaylist = refusePlaylist,
+        ) { submission -> save(submission) }
+        return runCatching {
+            server.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            delegate = server
+            pinned = fixedCode != null
+            server.setupUrl.also { _url.value = it }
+        }.getOrNull()
+    }
+
+    @Synchronized
+    fun stop() {
+        if (!pinned) close()
+    }
+
+    /** Also closes a server pinned by the test hook. */
+    @Synchronized
+    fun close() {
+        delegate?.stop()
+        delegate = null
+        pinned = false
+        _url.value = null
+    }
+
+    fun createQrBitmap(sizePx: Int = 512): Bitmap = RemoteQrSetupServer.generateQrBitmap(url.value ?: baseUrl, sizePx)
+
+    private fun save(submission: PlaylistSetupSubmission) {
         scope.launch {
-            when (submission) {
-                is PlaylistSetupSubmission.Xtream -> {
-                    repository.saveXtreamPlaylist(
+            val saved = runCatching {
+                when (submission) {
+                    is PlaylistSetupSubmission.Xtream -> repository.saveXtreamPlaylist(
                         name = submission.name,
                         host = submission.host,
                         username = submission.username,
                         password = submission.password,
                         preferredLanguage = submission.preferredLanguage,
                     )
-                }
-                is PlaylistSetupSubmission.M3u -> {
-                    repository.saveM3uPlaylist(
+                    is PlaylistSetupSubmission.M3u -> repository.saveM3uPlaylist(
                         name = submission.name,
                         m3uUrl = submission.m3uUrl,
                         xmltvUrl = submission.xmltvUrl,
@@ -64,23 +108,7 @@ class LocalQrSetupServer(
                     )
                 }
             }
-            repository.syncAll(forceSnapshotRefresh = false)
+            if (saved.isSuccess) repository.syncAll(forceSnapshotRefresh = false)
         }
-    }
-
-    val setupUrl: String
-        get() = delegate.setupUrl
-
-    fun start() {
-        delegate.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false)
-    }
-
-    fun stop() {
-        delegate.stop()
-        scope.cancel()
-    }
-
-    fun createQrBitmap(sizePx: Int = 512): Bitmap {
-        return RemoteQrSetupServer.generateQrBitmap(setupUrl, sizePx)
     }
 }

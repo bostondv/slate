@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.room.withTransaction
 import com.slate.tv.BuildConfig
+import com.slate.tv.data.db.CategoryKey
 import com.slate.tv.data.db.ChannelPrefsEntity
 import com.slate.tv.data.db.EpgProgrammeEntity
 import com.slate.tv.data.db.KidsLiveAllowEntity
@@ -25,6 +26,7 @@ import com.slate.tv.data.remote.M3uEntry
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.remote.providerErrorMessage
 import com.slate.tv.data.sync.EncryptedBackupCodec
 import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSubTab
@@ -61,6 +63,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,7 +75,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.util.Calendar
 import java.util.Collections
 import java.util.Locale
@@ -118,7 +120,7 @@ class SlateRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
     @Volatile
-    private var lastStartupRefreshMs: Long = 0L
+    private var lastBusyMs: Long = 0L
 
     private val _activeProfileId = MutableStateFlow(
         prefs.getLong(KEY_ACTIVE_PROFILE, ProfileEntity.DEFAULT_ID),
@@ -132,6 +134,7 @@ class SlateRepository(
     override val syncProgress: StateFlow<SyncProgress> = _syncProgress.asStateFlow()
 
     private val activity = UserActivityStore(database) { profileId }
+    private val pinAttempts = PinAttempts(prefs)
 
     private val syncer = CatalogSyncer(
         database = database,
@@ -235,25 +238,42 @@ class SlateRepository(
         refreshPlaylists()
 
         // Never block first paint on the network: cached data renders while this runs.
-        if (activePlaylists.isNotEmpty()) {
-            val nowMs = System.currentTimeMillis()
-            val needsImmediateSync = activePlaylists.any { needsSync(it) }
-            val cooldownElapsed = nowMs - lastStartupRefreshMs >= STARTUP_REFRESH_COOLDOWN_MS
-            if (needsImmediateSync || cooldownElapsed) {
-                lastStartupRefreshMs = nowMs
-                scope.launch { syncAll(forceSnapshotRefresh = false) }
+        if (activePlaylists.any { isEmptyPlaylist(it) }) {
+            scope.launch { syncAll(forceSnapshotRefresh = false) }
+        } else if (activePlaylists.any { needsSync(it) }) {
+            scope.launch {
+                awaitIdle()
+                syncAll(forceSnapshotRefresh = false)
             }
         }
         Unit
     }
 
-    /** True on first run, once a day, or when an app update ships a newer bundled catalog. */
+    private suspend fun isEmptyPlaylist(playlist: PlaylistConfigEntity) =
+        playlist.lastSyncEpochMs == 0L ||
+            (liveDao.countChannels(playlist.id) == 0 && vodDao.countTotalVod(playlist.id) == 0)
+
+    /** Waits until nothing has been read or saved for a while, so a refresh never competes with browsing. */
+    private suspend fun awaitIdle() {
+        val started = System.currentTimeMillis()
+        delay(STARTUP_SYNC_DELAY_MS)
+        while (
+            System.currentTimeMillis() - lastBusyMs < IDLE_MS &&
+            System.currentTimeMillis() - started < MAX_SYNC_DEFER_MS
+        ) {
+            delay(IDLE_MS / 5)
+        }
+    }
+
+    private fun markBusy() {
+        lastBusyMs = System.currentTimeMillis()
+    }
+
+    /** True once a day, or when an app update ships a newer bundled catalog. */
     private suspend fun needsSync(playlist: PlaylistConfigEntity): Boolean {
         val age = System.currentTimeMillis() - playlist.lastSyncEpochMs
-        return playlist.lastSyncEpochMs == 0L ||
-            age > SNAPSHOT_TTL_MS ||
-            tmdbCatalogDao.getCount() == 0 ||
-            (liveDao.countChannels(playlist.id) == 0 && vodDao.countTotalVod(playlist.id) == 0) ||
+        return age > SNAPSHOT_TTL_MS ||
+            (BuildConfig.CATALOGUE != "none" && tmdbCatalogDao.getCount() == 0) ||
             appUpdatedMs() > playlist.lastSyncEpochMs
     }
 
@@ -271,8 +291,16 @@ class SlateRepository(
         val cleanHost = XtreamClient.normalizeHost(host)
         val cleanLang = preferredLanguage.trim().uppercase(Locale.US).ifEmpty { "EN" }
         val saved = database.withTransaction {
+            val existing = playlistDao.getAll().firstOrNull {
+                it.protocol == "XTREAM" && it.username == username.trim() &&
+                    XtreamClient.normalizeHost(it.host).equals(cleanHost, ignoreCase = true)
+            }
             val entity = PlaylistConfigEntity(
-                name = name.trim().ifEmpty { "My Playlist" },
+                id = existing?.id ?: 0,
+                syncId = existing?.syncId.orEmpty(),
+                priority = existing?.priority ?: 0,
+                lastSyncEpochMs = 0,
+                name = name.trim().ifEmpty { existing?.name ?: "My Playlist" },
                 protocol = "XTREAM",
                 host = cleanHost,
                 username = username.trim(),
@@ -297,8 +325,12 @@ class SlateRepository(
     ): PlaylistConfigEntity = withContext(Dispatchers.IO) {
         val cleanLang = preferredLanguage.trim().uppercase(Locale.US).ifEmpty { "EN" }
         val saved = database.withTransaction {
+            val existing = playlistDao.getAll().firstOrNull { it.protocol == "M3U" && it.m3uUrl == m3uUrl.trim() }
             val entity = PlaylistConfigEntity(
-                name = name.trim().ifEmpty { "M3U Playlist" },
+                id = existing?.id ?: 0,
+                syncId = existing?.syncId.orEmpty(),
+                priority = existing?.priority ?: 0,
+                name = name.trim().ifEmpty { existing?.name ?: "M3U Playlist" },
                 protocol = "M3U",
                 host = "",
                 username = "",
@@ -338,7 +370,7 @@ class SlateRepository(
                 val snapshotCount = syncer.ensureSnapshotLoaded(forceSnapshotRefresh)
 
                 val nowMs = System.currentTimeMillis()
-                val result = syncer.syncAllActivePlaylists(
+                val result = syncer.syncPlaylists(
                     playlists = activePlaylists,
                     defaultPreferredLanguage = _playbackSettings.value.preferredLanguage,
                     snapshotCount = snapshotCount,
@@ -353,7 +385,7 @@ class SlateRepository(
                     totalVodCount = result.totalVodCount,
                     liveCount = result.totalLiveCount,
                 )
-                syncer.syncAllXmltvEpg(activePlaylists, nowMs)
+                syncer.syncEpg(activePlaylists, nowMs)
 
                 // 3. FTS4 Search Index
                 _syncProgress.value = _syncProgress.value.copy(
@@ -385,7 +417,7 @@ class SlateRepository(
                 _syncProgress.value = _syncProgress.value.copy(
                     isRunning = false,
                     stage = "Error",
-                    error = e.message ?: "Sync failed",
+                    error = providerErrorMessage(e),
                 )
             }
         }
@@ -413,38 +445,19 @@ class SlateRepository(
                 val nowMs = System.currentTimeMillis()
                 val prefLang = playlist.preferredLanguage.ifBlank { _playbackSettings.value.preferredLanguage }
 
-                val (liveCount, movieCount, seriesCount) = if (playlist.protocol == "M3U") {
-                    syncer.syncM3uPlaylist(
-                        playlist = playlist,
-                        preferredLanguage = prefLang,
-                        snapshotCount = snapshotCount,
-                        nowMs = nowMs,
-                    )
-                } else {
-                    syncer.syncSingleXtreamPlaylist(
-                        playlist = playlist,
-                        preferredLanguage = prefLang,
-                        snapshotCount = snapshotCount,
-                        nowMs = nowMs,
-                    )
-                }
-
-                val syncedAtMs = System.currentTimeMillis()
-                playlistDao.updateSyncStats(
-                    playlistId = playlist.id,
-                    lastSyncEpochMs = syncedAtMs,
-                    vodCount = movieCount,
-                    seriesCount = seriesCount,
-                    liveCount = liveCount,
+                val result = syncer.syncPlaylists(
+                    playlists = listOf(playlist),
+                    defaultPreferredLanguage = prefLang,
+                    snapshotCount = snapshotCount,
+                    nowMs = nowMs,
                 )
 
                 _syncProgress.value = _syncProgress.value.copy(
                     stage = "TV Guide",
                     detail = "Updating EPG for ${playlist.name}...",
                     snapshotCount = snapshotCount,
-                    liveCount = liveCount,
                 )
-                syncer.syncXmltvEpg(playlist, nowMs)
+                syncer.syncEpg(listOf(playlist), nowMs)
 
                 _syncProgress.value = _syncProgress.value.copy(
                     stage = "Search Index",
@@ -456,20 +469,20 @@ class SlateRepository(
                 cachedHomeFeed = null
                 refreshPlaylists()
 
-                val totalMatchedVod = vodDao.countAllActiveMatchedVod()
-                val totalVod = vodDao.countAllActiveTotalVod()
-                val totalLive = liveDao.countAllActiveChannels()
+                val synced = playlistDao.getById(playlist.id) ?: playlist
 
                 _syncProgress.value = SyncProgress(
                     isRunning = false,
                     stage = "Ready",
-                    detail = "Synced ${playlist.name} ($movieCount movies, $seriesCount series, $liveCount live)",
+                    detail = "Synced ${synced.name} (${synced.vodCount} movies, " +
+                        "${synced.seriesCount} series, ${synced.liveCount} live)",
                     snapshotCount = snapshotCount,
-                    matchedVodCount = totalMatchedVod,
-                    totalVodCount = totalVod,
-                    liveCount = totalLive,
+                    matchedVodCount = result.matchedVodCount,
+                    totalVodCount = result.totalVodCount,
+                    liveCount = result.totalLiveCount,
                     lastSyncMs = finishedMs,
-                    error = null,
+                    error = result.partialErrors.takeIf { it.isNotEmpty() }
+                        ?.let { "Partial sync, kept previous data for: ${it.joinToString("; ")}" },
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -478,7 +491,7 @@ class SlateRepository(
                 _syncProgress.value = _syncProgress.value.copy(
                     isRunning = false,
                     stage = "Error",
-                    error = e.message ?: "Sync failed for ${playlist.name}",
+                    error = "${playlist.name}: ${providerErrorMessage(e)}",
                 )
             }
         }
@@ -494,12 +507,16 @@ class SlateRepository(
             val nowMs = System.currentTimeMillis()
             val localHour = Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
             val isKids = isKidsProfileActive()
+            markBusy()
+            val noCatalogue = tmdbCatalogDao.getCount() == 0
             val builtFor = profileId
             val generation = kidsAllowGeneration.get()
             // Independent reads run concurrently (WAL allows parallel readers)
             val moviesD = async {
                 if (isKids) {
                     vodDao.getAllActiveKidsMatchedItemsByMediaType("MOVIE")
+                } else if (noCatalogue) {
+                    vodDao.getAllActiveItemsByMediaType("MOVIE")
                 } else {
                     vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
                 }
@@ -507,6 +524,8 @@ class SlateRepository(
             val seriesD = async {
                 if (isKids) {
                     vodDao.getAllActiveKidsMatchedItemsByMediaType("SERIES")
+                } else if (noCatalogue) {
+                    vodDao.getAllActiveItemsByMediaType("SERIES")
                 } else {
                     vodDao.getAllActiveMatchedItemsByMediaType("SERIES")
                 }
@@ -545,6 +564,11 @@ class SlateRepository(
                 affinities = affinities,
                 nowEpochMs = nowMs,
                 localHourOfDay = localHour,
+                playlistCategories = if (noCatalogue && !isKids) {
+                    vodDao.getAllActiveNonEmptyCategories("MOVIE") + vodDao.getAllActiveNonEmptyCategories("SERIES")
+                } else {
+                    emptyList()
+                },
             ).also {
                 // A build that raced a profile switch or allowlist edit must not be replayed later
                 val current = builtFor == profileId && generation == kidsAllowGeneration.get()
@@ -563,8 +587,10 @@ class SlateRepository(
         val nowMs = System.currentTimeMillis()
         val typeStr = mediaType.name
         val isKids = isKidsProfileActive()
+        markBusy()
+        val noCatalogue = tmdbCatalogDao.getCount() == 0
         val categoriesD = async {
-            if (subTab == CatalogSubTab.FOLDERS) {
+            if (subTab == CatalogSubTab.FOLDERS || (noCatalogue && subTab == CatalogSubTab.DISCOVER)) {
                 if (isKids) {
                     vodDao.getAllActiveKidsCategories(typeStr)
                 } else {
@@ -578,19 +604,32 @@ class SlateRepository(
         val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
         val affinitiesD = async { userAffinityDao.getAll(profileId).associate { it.tagKey to it.score } }
         var categories = categoriesD.await()
-        val effectiveFolderCatId = if (subTab == CatalogSubTab.FOLDERS) {
-            categoryId?.takeIf { id -> categories.any { it.categoryId == id } }
-                ?: categories.firstOrNull()?.categoryId
+        // `categoryId` is a category key (one playlist) or a bare provider id (any playlist)
+        val (keyPlaylistId, keyCategoryId) = categoryId?.let(CategoryKey::parse) ?: (0L to null)
+        val folder = if (subTab == CatalogSubTab.FOLDERS) {
+            categories.firstOrNull {
+                it.categoryId == keyCategoryId && (keyPlaylistId == 0L || it.playlistId == keyPlaylistId)
+            }
         } else {
-            categoryId
+            null
+        }
+        val effectiveFolderCatId = if (subTab == CatalogSubTab.FOLDERS) {
+            (folder ?: categories.firstOrNull())?.categoryId
+        } else {
+            keyCategoryId
+        }
+        val folderPlaylistId = when {
+            subTab != CatalogSubTab.FOLDERS -> 0L
+            folder == null -> categories.firstOrNull()?.playlistId ?: 0L
+            else -> keyPlaylistId
         }
         var items = when (subTab) {
             CatalogSubTab.FOLDERS -> {
                 if (!effectiveFolderCatId.isNullOrBlank()) {
                     if (isKids) {
-                        vodDao.getActiveKidsItemsByCategory(typeStr, effectiveFolderCatId)
+                        vodDao.getActiveKidsItemsByCategory(typeStr, effectiveFolderCatId, folderPlaylistId)
                     } else {
-                        vodDao.getActiveItemsByCategory(typeStr, effectiveFolderCatId)
+                        vodDao.getActiveItemsByCategory(typeStr, effectiveFolderCatId, folderPlaylistId)
                     }
                 } else if (categories.isEmpty()) {
                     if (isKids) {
@@ -606,11 +645,13 @@ class SlateRepository(
                 val hist = historyD.await()
                 val sv = savedD.await()
                 val keys = (hist.map { it.itemKey } + sv.map { it.itemKey }).distinct()
-                if (keys.isEmpty()) emptyList() else vodDao.getItemsByKeys(keys)
+                itemsByKeys(keys)
             }
             else -> {
                 if (isKids) {
                     vodDao.getAllActiveKidsMatchedItemsByMediaType(typeStr)
+                } else if (noCatalogue) {
+                    vodDao.getAllActiveItemsByMediaType(typeStr)
                 } else {
                     vodDao.getAllActiveMatchedItemsByMediaType(typeStr)
                 }
@@ -619,6 +660,16 @@ class SlateRepository(
         var history = historyD.await()
         var saved = savedD.await()
         val affinities = affinitiesD.await()
+
+        val shownCategory = if (subTab == CatalogSubTab.FOLDERS) {
+            folder ?: categories.firstOrNull()
+        } else {
+            null
+        }
+        if (shownCategory != null) {
+            items = items.map { it.copy(categoryId = shownCategory.categoryId) }
+            categories = categories.sortedByDescending { it === shownCategory }
+        }
 
         if (isKids) {
             items = items.filter { KidsFilter.isSafeForKids(it) }
@@ -688,7 +739,7 @@ class SlateRepository(
                 LibrarySubTab.SAVED -> saved.map { it.itemKey }.distinct()
                 LibrarySubTab.FAV_CHANNELS -> emptyList()
             }
-            val neededItems = if (neededKeys.isEmpty()) emptyList() else vodDao.getItemsByKeys(neededKeys)
+            val neededItems = itemsByKeys(neededKeys)
             var movies = neededItems.filter { it.mediaType == "MOVIE" }
             var series = neededItems.filter { it.mediaType == "SERIES" }
             var channels = if (subTab == LibrarySubTab.FAV_CHANNELS) {
@@ -722,6 +773,10 @@ class SlateRepository(
                 nowEpochMs = nowMs,
             )
         }
+
+    /** Saved lists are unbounded; SQLite on older TVs caps one statement at 999 parameters. */
+    private suspend fun itemsByKeys(keys: List<String>): List<VodItemEntity> =
+        keys.chunked(900).flatMap { vodDao.getItemsByKeys(it) }
 
     override suspend fun getVodCategories(mediaType: MediaType): List<VodCategoryEntity> =
         withContext(Dispatchers.IO) {
@@ -761,7 +816,8 @@ class SlateRepository(
                 LiveSubTab.RECENT -> liveDao.getActiveRecentChannels(profileId, limit = 60)
                 LiveSubTab.CATEGORIES -> {
                     if (!categoryId.isNullOrBlank()) {
-                        liveDao.getActiveChannelsByCategory(profileId, categoryId)
+                        val (playlistId, id) = CategoryKey.parse(categoryId)
+                        liveDao.getActiveChannelsByCategory(profileId, id, playlistId)
                     } else {
                         liveDao.getAllActiveChannels(profileId)
                     }
@@ -899,7 +955,7 @@ class SlateRepository(
                 seasons = seasonsMap,
                 relatedPlayable = relatedPlayable,
                 resumePositionMs = if (history != null && !history.completed) history.positionMs else 0L,
-                resumeEpisodeId = history?.episodeId.orEmpty(),
+                resumeEpisodeId = history?.resumeEpisodeId().orEmpty(),
             )
         }
 
@@ -908,6 +964,7 @@ class SlateRepository(
         sourceIndex: Int,
         episode: EpisodeModel?,
     ): PlaybackRequest? = withContext(Dispatchers.IO) {
+        markBusy()
         val vod = vodDao.getItem(itemKey) ?: return@withContext null
         if (isKidsProfileActive() && !KidsFilter.isSafeForKids(vod)) return@withContext null
 
@@ -929,7 +986,7 @@ class SlateRepository(
                 .flatMap { it.value.sortedBy { ep -> ep.episodeNumber } }
 
             val targetEpisode = episode
-                ?: history?.episodeId?.takeIf { it.isNotBlank() }?.let { epId ->
+                ?: history?.resumeEpisodeId()?.takeIf { it.isNotBlank() }?.let { epId ->
                     orderedEpisodes.firstOrNull { it.episodeId == epId }
                 }
                 ?: orderedEpisodes.firstOrNull()
@@ -1272,13 +1329,29 @@ class SlateRepository(
         episodeNumber: Int,
         episodeId: String,
         episodeTitle: String,
-    ) = activity.recordVodProgress(
-        itemKey, mediaType, title, posterUrl, backdropUrl, positionMs, durationMs,
-        seasonNumber, episodeNumber, episodeId, episodeTitle,
-    )
+    ) {
+        markBusy()
+        activity.recordVodProgress(
+            itemKey, mediaType, title, posterUrl, backdropUrl, positionMs, durationMs,
+            seasonNumber, episodeNumber, episodeId, episodeTitle,
+            nextEpisode = episodeAfter(itemKey, episodeId),
+        )
+    }
 
-    override suspend fun recordLiveWatch(channelKey: String, observedQuality: String) =
+    private fun episodeAfter(itemKey: String, episodeId: String): EpisodeModel? {
+        val seasons = seriesSeasonsCache[itemKey] ?: return null
+        val ordered = seasons.entries.sortedBy { it.key }.flatMap { s -> s.value.sortedBy { it.episodeNumber } }
+        val index = ordered.indexOfFirst { it.episodeId == episodeId }
+        return if (index >= 0) ordered.getOrNull(index + 1) else null
+    }
+
+    private fun WatchHistoryEntity.resumeEpisodeId() =
+        if (completed && nextEpisodeId.isNotBlank()) nextEpisodeId else episodeId
+
+    override suspend fun recordLiveWatch(channelKey: String, observedQuality: String) {
+        markBusy()
         activity.recordLiveWatch(channelKey, observedQuality)
+    }
 
     override suspend fun markSourceFailed(sourceId: String, errorCode: Int) =
         withContext(Dispatchers.IO) {
@@ -1318,6 +1391,7 @@ class SlateRepository(
     override suspend fun setPlaylistEnabled(playlistId: Long, enabled: Boolean) =
         withContext(Dispatchers.IO) {
             playlistDao.setEnabled(playlistId, enabled)
+            reassignOrphanedTitles()
             cachedHomeFeed = null
             refreshPlaylists(allowEmptyMirror = true)
         }
@@ -1333,6 +1407,9 @@ class SlateRepository(
         withContext(Dispatchers.IO) {
             database.withTransaction {
                 vodDao.deleteSourcesForPlaylist(playlistId)
+                // Deactivate first so titles other playlists also carry move to one of them
+                playlistDao.setEnabled(playlistId, false)
+                reassignOrphanedTitles()
                 vodDao.deleteItemsForPlaylist(playlistId)
                 vodDao.deleteCategoriesForPlaylist(playlistId)
                 liveDao.deleteChannelsForPlaylist(playlistId)
@@ -1344,13 +1421,39 @@ class SlateRepository(
             refreshPlaylists(allowEmptyMirror = true)
         }
 
+    /** A title owned by a missing or disabled playlist moves to another playlist that carries it. */
+    private suspend fun reassignOrphanedTitles() {
+        val orphans = vodDao.getOrphanedItems()
+        val sources = orphans.map { it.itemKey }.chunked(900)
+            .flatMap { vodDao.getActiveSources(it) }
+            .groupBy { it.itemKey }
+        if (sources.isEmpty()) return
+        val names = (vodDao.getAllCategoriesByType("MOVIE") + vodDao.getAllCategoriesByType("SERIES"))
+            .associate { Triple(it.playlistId, it.mediaType, it.categoryId) to it.name }
+        val moved = orphans.mapNotNull { item ->
+            val available = sources[item.itemKey] ?: return@mapNotNull null
+            val best = available.first()
+            val categoryId = best.categoryId.ifBlank { item.categoryId }
+            item.copy(
+                playlistId = best.playlistId,
+                categoryId = categoryId,
+                categoryName = names[Triple(best.playlistId, item.mediaType, categoryId)] ?: item.categoryName,
+                bestSourceId = best.sourceId,
+                bestQualityLabel = best.qualityLabel,
+                sourceCount = available.size,
+                allSourcesAreCam = available.all { it.isCam },
+            )
+        }
+        moved.chunked(500).forEach { vodDao.insertItems(it) }
+    }
+
     // Phase 3: Profiles & Kids Mode
 
     override suspend fun switchProfile(profileId: Long, pin: String?): Boolean =
         withContext(Dispatchers.IO) {
             val target = profileDao.get(profileId) ?: return@withContext false
             if (target.pinHash.isNotEmpty()) {
-                if (pin == null || !verifyPinHash(pin, target.pinHash)) {
+                if (pin == null || !checkPin(target, pin)) {
                     return@withContext false
                 }
             }
@@ -1365,8 +1468,21 @@ class SlateRepository(
         withContext(Dispatchers.IO) {
             val target = profileDao.get(profileId) ?: return@withContext false
             if (target.pinHash.isEmpty()) return@withContext true
-            verifyPinHash(pin, target.pinHash)
+            checkPin(target, pin)
         }
+
+    override fun pinLockRemainingMs(profileId: Long): Long = pinAttempts.remainingMs(profileId)
+
+    private suspend fun checkPin(profile: ProfileEntity, pin: String): Boolean {
+        if (pinAttempts.remainingMs(profile.id) > 0) return false
+        if (!PinHash.matches(pin, profile.pinHash)) {
+            pinAttempts.failed(profile.id)
+            return false
+        }
+        pinAttempts.succeeded(profile.id)
+        if (PinHash.isLegacy(profile.pinHash)) profileDao.upsert(profile.copy(pinHash = PinHash.create(pin)))
+        return true
+    }
 
     override suspend fun createProfile(
         name: String,
@@ -1379,7 +1495,7 @@ class SlateRepository(
         val entity = ProfileEntity(
             name = cleanName,
             isKids = isKids,
-            pinHash = pin?.let(::hashPin).orEmpty(),
+            pinHash = pin?.let(PinHash::create).orEmpty(),
             accentHex = accentHex,
             createdAtMs = System.currentTimeMillis(),
         )
@@ -1413,7 +1529,7 @@ class SlateRepository(
     override suspend fun setProfilePin(profileId: Long, pin: String?) =
         withContext(Dispatchers.IO) {
             val existing = profileDao.get(profileId) ?: return@withContext
-            val nextHash = pin?.let(::hashPin).orEmpty()
+            val nextHash = pin?.let(PinHash::create).orEmpty()
             profileDao.upsert(existing.copy(pinHash = nextHash))
             refreshProfiles()
         }
@@ -1544,6 +1660,7 @@ class SlateRepository(
                                     put("preferredLanguage", p.preferredLanguage)
                                     put("isActive", p.isActive)
                                     put("priority", p.priority)
+                                    put("syncId", p.syncId)
                                 },
                             )
                         }
@@ -1561,6 +1678,7 @@ class SlateRepository(
                                     put("pinHash", pr.pinHash)
                                     put("accentHex", pr.accentHex)
                                     put("createdAtMs", pr.createdAtMs)
+                                    put("syncId", pr.syncId)
                                 },
                             )
                         }
@@ -1587,6 +1705,10 @@ class SlateRepository(
                                     put("episodeId", h.episodeId)
                                     put("episodeTitle", h.episodeTitle)
                                     put("lastWatchedAtMs", h.lastWatchedAtMs)
+                                    put("nextEpisodeId", h.nextEpisodeId)
+                                    put("nextSeasonNumber", h.nextSeasonNumber)
+                                    put("nextEpisodeNumber", h.nextEpisodeNumber)
+                                    put("nextEpisodeTitle", h.nextEpisodeTitle)
                                 },
                             )
                         }
@@ -1677,6 +1799,7 @@ class SlateRepository(
                                     pinHash = obj.optString("pinHash", ""),
                                     accentHex = obj.optLong("accentHex", 0xFF3B82F6L),
                                     createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
+                                    syncId = obj.optString("syncId", ""),
                                 ),
                             )
                         }
@@ -1722,6 +1845,7 @@ class SlateRepository(
                                         preferredLanguage = obj.optString("preferredLanguage", "EN"),
                                         isActive = obj.optBoolean("isActive", true),
                                         priority = obj.optInt("priority", 0),
+                                        syncId = obj.optString("syncId", ""),
                                     ),
                                 )
                             }
@@ -1736,7 +1860,7 @@ class SlateRepository(
                             watchHistoryDao.upsert(
                                 WatchHistoryEntity(
                                     profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
-                                    itemKey = obj.getString("itemKey"),
+                                    itemKey = remapItemKey(obj.getString("itemKey"), restoredPlaylistIds),
                                     mediaType = obj.getString("mediaType"),
                                     title = obj.optString("title", ""),
                                     posterUrl = obj.optString("posterUrl", ""),
@@ -1750,6 +1874,10 @@ class SlateRepository(
                                     episodeId = obj.optString("episodeId", ""),
                                     episodeTitle = obj.optString("episodeTitle", ""),
                                     lastWatchedAtMs = obj.optLong("lastWatchedAtMs", 0L),
+                                    nextEpisodeId = obj.optString("nextEpisodeId", ""),
+                                    nextSeasonNumber = obj.optInt("nextSeasonNumber", 0),
+                                    nextEpisodeNumber = obj.optInt("nextEpisodeNumber", 0),
+                                    nextEpisodeTitle = obj.optString("nextEpisodeTitle", ""),
                                 ),
                             )
                         }
@@ -1762,7 +1890,7 @@ class SlateRepository(
                             savedItemDao.insert(
                                 SavedItemEntity(
                                     profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
-                                    itemKey = obj.getString("itemKey"),
+                                    itemKey = remapItemKey(obj.getString("itemKey"), restoredPlaylistIds),
                                     mediaType = obj.getString("mediaType"),
                                     savedAtMs = obj.optLong("savedAtMs", 0L),
                                 ),
@@ -1777,7 +1905,9 @@ class SlateRepository(
                             channelPrefsDao.upsert(
                                 ChannelPrefsEntity(
                                     profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
-                                    channelKey = obj.getString("channelKey"),
+                                    channelKey = obj.getString("channelKey").let {
+                                        KidsLiveAllowlist.remapTarget(it, restoredPlaylistIds) ?: it
+                                    },
                                     isFavorite = obj.optBoolean("isFavorite", false),
                                     lastWatchedAtMs = obj.optLong("lastWatchedAtMs", 0L),
                                     watchCount = obj.optInt("watchCount", 0),
@@ -1847,6 +1977,14 @@ class SlateRepository(
             true
         }
 
+    /** Unmatched titles scoped to a playlist (`TYPE:raw:<playlist>:<stream>`) follow its new id. */
+    private fun remapItemKey(key: String, playlistIds: Map<Long, Long>): String {
+        val parts = key.split(':', limit = 4)
+        if (parts.size != 4 || parts[1] != "raw") return key
+        val newId = parts[2].toLongOrNull()?.let(playlistIds::get) ?: return key
+        return "${parts[0]}:raw:$newId:${parts[3]}"
+    }
+
     private suspend fun isKidsProfileActive(): Boolean {
         val cached = _activeProfile.value
         if (cached != null && cached.id == profileId) return cached.isKids
@@ -1889,22 +2027,6 @@ class SlateRepository(
         hasPin = pinHash.isNotEmpty(),
         accentHex = accentHex,
     )
-
-    private fun hashPin(pin: String): String {
-        val trimmed = pin.trim()
-        if (trimmed.isEmpty()) return ""
-        val digest = MessageDigest.getInstance("SHA-256").digest(trimmed.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
-    }
-
-    private fun verifyPinHash(pin: String, expectedHash: String): Boolean {
-        val actual = hashPin(pin)
-        if (actual.isEmpty()) return false
-        return MessageDigest.isEqual(
-            actual.toByteArray(Charsets.UTF_8),
-            expectedHash.toByteArray(Charsets.UTF_8),
-        )
-    }
 
     private suspend fun loadCurrentAndNextEpgMap(nowMs: Long): Map<String, List<EpgProgrammeEntity>> {
         val progs = epgDao.getProgrammesInWindow(
@@ -2003,7 +2125,9 @@ class SlateRepository(
         private const val KEY_SEARCH_HISTORY_PREFIX = "search_history_"
         internal const val MAX_SEARCH_HISTORY = 12
         private const val SNAPSHOT_TTL_MS = CatalogSyncer.SNAPSHOT_TTL_MS
-        private const val STARTUP_REFRESH_COOLDOWN_MS = 2L * 60L * 1000L
+        private const val STARTUP_SYNC_DELAY_MS = 8_000L
+        private const val IDLE_MS = 10_000L
+        private const val MAX_SYNC_DEFER_MS = 10L * 60L * 1000L
 
         internal fun encodeSearchHistory(queries: List<String>): String {
             val arr = JSONArray()
@@ -2053,6 +2177,7 @@ class SlateRepository(
                         put("preferredLanguage", p.preferredLanguage)
                         put("isActive", p.isActive)
                         put("priority", p.priority)
+                        put("syncId", p.syncId)
                     },
                 )
             }
@@ -2081,6 +2206,7 @@ class SlateRepository(
                         preferredLanguage = o.optString("preferredLanguage", "EN").ifBlank { "EN" },
                         isActive = o.optBoolean("isActive", true),
                         priority = o.optInt("priority", 0),
+                        syncId = o.optString("syncId", ""),
                     ),
                 )
             }

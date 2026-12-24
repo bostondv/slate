@@ -51,6 +51,8 @@ object RowEngine {
         affinities: Map<String, Float>,
         nowEpochMs: Long = System.currentTimeMillis(),
         localHourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        /** Non-empty only when there is no catalogue to match against. */
+        playlistCategories: List<VodCategoryEntity> = emptyList(),
     ): Pair<HeroStageModel?, List<ShelfRowModel>> {
         val vodByKey = HashMap<String, VodItemEntity>(movies.size + series.size).apply {
             movies.forEach { put(it.itemKey, it) }
@@ -382,9 +384,14 @@ object RowEngine {
             }
         }
 
+        if (playlistCategories.isNotEmpty()) {
+            emittedRows += ProviderShelves.rows(MediaType.MOVIE, movies, playlistCategories, lastWatchedByKey)
+            emittedRows += ProviderShelves.rows(MediaType.SERIES, series, playlistCategories, lastWatchedByKey)
+        }
+
         val hero = selectHeroStage(
-            movies = gatedMovies,
-            series = gatedSeries,
+            movies = if (playlistCategories.isNotEmpty()) movies else gatedMovies,
+            series = if (playlistCategories.isNotEmpty()) series else gatedSeries,
             liveCards = onAirCards.ifEmpty { liveCards },
             nowEpochMs = nowEpochMs,
         )
@@ -624,6 +631,11 @@ object RowEngine {
                     )
                 }
             }
+        }
+
+        // No catalogue: show the playlist's own categories instead of an empty page
+        if (subTab == CatalogSubTab.DISCOVER && rows.isEmpty() && filteredAll.none { it.matchConfidence > 0 }) {
+            rows.addAll(ProviderShelves.rows(mediaType, filteredAll, categories, lastWatchedByKey))
         }
 
         val hero = if (mediaType == MediaType.MOVIE) {
@@ -956,6 +968,21 @@ object RowEngine {
         )
     }
 
+    private fun WatchHistoryEntity.isResumable() =
+        if (completed) nextEpisodeId.isNotBlank() else progressFraction in 0.01f..0.92f
+
+    /** A finished episode with a successor is shown as that successor, not yet started. */
+    private fun WatchHistoryEntity.upNext() = if (completed && nextEpisodeId.isNotBlank()) {
+        copy(
+            seasonNumber = nextSeasonNumber,
+            episodeNumber = nextEpisodeNumber,
+            episodeTitle = nextEpisodeTitle,
+            progressFraction = 0f,
+        )
+    } else {
+        this
+    }
+
     private fun buildContinueWatchingRow(
         id: String,
         title: String,
@@ -965,13 +992,14 @@ object RowEngine {
     ): ShelfRowModel? {
         val typeStr = mediaType.name
         val cards = history
-            .filter { it.mediaType == typeStr && !it.completed && it.progressFraction in 0.01f..0.92f }
+            .filter { it.mediaType == typeStr && it.isResumable() }
             .sortedByDescendingOnce { it.lastWatchedAtMs }
             .take(MAX_ITEMS_PER_ROW)
-            .map { h ->
+            .map { entry ->
+                val h = entry.upNext()
                 val vod = vodByKey[h.itemKey]
                 val epLabel = if (mediaType == MediaType.SERIES && h.seasonNumber > 0) {
-                    "S${h.seasonNumber} E${h.episodeNumber}" +
+                    (if (entry.completed) "Next · " else "") + "S${h.seasonNumber} E${h.episodeNumber}" +
                         if (h.episodeTitle.isNotBlank()) " · ${h.episodeTitle}" else ""
                 } else {
                     ""
@@ -1126,7 +1154,9 @@ object RowEngine {
             MicroSpec("docs_series", "Docuseries & True Crime", MediaType.SERIES, MicroGenreBits.DOCS_AND_TRUE_CRIME, setOf(99), 7.0f, null, null, 64f, "genre:99"),
             MicroSpec("epic_cinema", "Epic Cinema 2.5h+", MediaType.MOVIE, MicroGenreBits.EPIC_CINEMA, emptySet(), 7.3f, null, 150..400, 63f, "genre:12"),
             MicroSpec("horror_night", "Horror & Supernatural", MediaType.MOVIE, MicroGenreBits.HORROR_NIGHT, setOf(27), 6.2f, null, null, 62f, "genre:27"),
-        )
+        ) + ThemedShelves.on(nowEpochMs).map { theme ->
+            MicroSpec(theme.id, theme.title, theme.mediaType, theme.bit, emptySet(), priority = theme.priority, affinityTag = theme.affinityTag)
+        }
 
         for (spec in specs) {
             val sourcePool = if (spec.mediaType == MediaType.SERIES) gatedSeries else gatedMovies

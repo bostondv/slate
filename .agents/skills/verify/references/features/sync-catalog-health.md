@@ -1,7 +1,8 @@
 # Sync & Catalog Health
 
 ## What exists
-- **Non-blocking startup refresh:** Cold start renders cached catalog data immediately while refreshing playlists, EPG, and cached metadata snapshots in the background.
+- **Non-blocking startup refresh:** Cold start renders cached catalog data immediately. Playlists, EPG and the snapshot refresh only when older than a day (or after an app update), once Home is idle; an empty library syncs at once.
+- **Account sync:** A linked TV sends changes shortly after they settle and pulls on return to the app.
 - **Manual sync controls:** Per-playlist `Sync Now` and global `Sync All Playlists` in `Settings → Playlists`.
 - **Resilient multi-format ingestion:** Supports Xtream Codes and M3U playlists plus XMLTV EPG feeds, handling varied server formats, clean UTF-8 text decoding, and multi-playlist title deduplication into selectable stream sources.
 - **Fault-isolated updates:** Movies, Series, Live TV, and EPG update independently on section success, and the search index updates atomically so partial network failures never wipe existing library data.

@@ -48,6 +48,8 @@ flowchart TD
 | Package | Responsibility | Must NOT Do |
 | :--- | :--- | :--- |
 | `data/remote` | Streaming HTTP/JSON/XMLTV/M3U/OpenSubtitles clients (`XtreamClient`, `TmdbSnapshotClient`, `XmltvParser`, `OpenSubtitlesClient`, `LocalQrSetupServer`) | Hold UI state, write directly to Room, or buffer multi-MB payloads in RAM |
+| `data/cloud` | Account server client, protocol cryptography, entitlement check, linking, free-tier check (`AccountRepository`; contract: the server's `PROTOCOL.md`) | Block the UI, fail anything because the server is down, or send playlist details unencrypted |
+| `data/sync` | `SyncEngine`/`SyncStore` (account sync over portable keys, state in `sync_state`), encrypted backup, Trakt | Delete local data on a first link |
 | `data/db` | Room `SlateDatabase` (WAL + FTS4), entities, DAOs, schema exports (`app/schemas/`) | Perform network I/O or UI formatting |
 | `data/repo` | `SlateRepository`, `CatalogSyncer`, `UserActivityStore` — single source of truth & sync orchestration | Expose raw DAOs to UI or block main thread |
 | `data/sync` | Encrypted `.slate` household backup/restore (`AES-256-GCM` + `PBKDF2WithHmacSHA256`) | Transmit credentials unencrypted or to third-party servers |
@@ -59,7 +61,7 @@ flowchart TD
 
 ## 2. Speed & Performance Quality Bars
 
-SLATE targets **2 GB RAM Google TV sticks** (Chromecast with Google TV, Onn 4K, second TV Google TV, Google TV Streamer) running at **60 FPS**.
+SLATE targets **2 GB RAM Google TV sticks** (Chromecast with Google TV, Onn 4K, Google TV Streamer) running at **60 FPS**.
 
 | Metric | Target Bar | How We Hold It |
 | :--- | :--- | :--- |
@@ -123,7 +125,10 @@ SLATE follows **Factory Records / Saville Archival Catalog Discipline** ([DESIGN
 
 - **Isolated Ingestion:** Live TV, Movies, and Series fetches run in isolated `runCatching` blocks so an empty or failing VOD/Series endpoint never drops Live TV channels (and vice versa).
 - **Provider Compatibility:** `XtreamClient` handles both JSON arrays and JSON object maps, `direct_source` URLs, `#EXTGRP:` directives, quoted/unquoted M3U attributes, and classifies `/live/`, `.m3u8`, and `.ts` URLs as `LIVE_TV` before episode regex matching.
-- **Startup Auto-Refresh & Manual Control:** Every startup refreshes active playlists and checks the TMDB snapshot (`If-None-Match` `ETag`) in the background; Settings also exposes per-playlist `Sync Now` and global `Sync All Playlists`.
+- **Startup Refresh & Manual Control:** An empty library syncs at once. A library older than a day (or from before an app update) refreshes after Home has been idle, never during playback or browsing. Settings also exposes per-playlist `Sync Now` and global `Sync All Playlists`.
+- **Catalogue is optional:** with `-Pslate.catalogue=none` the APK ships no TMDB data; Home and browse rows come from the provider's categories, artwork, year and rating. `-Pslate.store=play` shows no prices or purchase links.
+- **Setup server:** listens only while a setup, backup or restore screen is open. Every page lives under a per-session 6-character code, foreign `Host`/`Origin` is refused and wrong codes lock the caller out. Debug and benchmark builds add an adb-only hook (`app/src/debug`).
+- **Account sync (schema 5):** records are keyed the same on every TV (TMDB id, else playlist sync id + provider id), bodies are AES-GCM encrypted with a key the server never sees, last write wins, and a record this TV cannot place yet waits in `sync_state.pending`.
 - **Profile Isolation & Kids Allowlist:** Watch history, saved items, affinities, and favorite channels are scoped per `profileId`. Kids mode enforces a strict positive allowlist (`matchConfidence >= 2` and `G`/`PG`/`TV-Y`/`TV-Y7`/`TV-G`/`TV-PG` plus approved Live channels), gated behind a 4-digit PIN for exit or Settings access.
 - **Structured Concurrency & Secrets Hygiene:** Zero `GlobalScope`. Never print, log, or commit `.env` values, Xtream credentials, or API keys.
 

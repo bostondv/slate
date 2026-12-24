@@ -5,6 +5,7 @@ import android.graphics.Color
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.slate.tv.domain.Redactor
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -33,32 +34,84 @@ sealed class PlaylistSetupSubmission {
     ) : PlaylistSetupSubmission()
 }
 
+/**
+ * LAN-only companion pages. Everything except `/status` lives under `/<accessCode>/`; requests with a
+ * foreign Host or Origin are refused, and repeated wrong codes lock the caller out.
+ */
 class LocalQrSetupServer(
     private val port: Int = DEFAULT_PORT,
+    val accessCode: String = newAccessCode(),
     private val onBackupRequested: suspend (passphrase: String) -> Result<String> = {
         Result.failure(IllegalStateException("Backup is not configured."))
     },
     private val onRestoreRequested: suspend (payload: String, passphrase: String) -> Result<Boolean> = { _, _ ->
         Result.failure(IllegalStateException("Restore is not configured."))
     },
+    /** Null hides the subtitle sign-in form. */
+    private val onSubtitlesSignIn: (suspend (username: String, password: String) -> Result<Unit>)? = null,
+    private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
     private val onCredentialsSubmitted: (PlaylistSetupSubmission) -> Unit,
 ) : NanoHTTPD(port) {
 
-    val setupUrl: String
-        get() = buildSetupUrl(port) ?: "http://127.0.0.1:$port/setup"
+    private val wrongCodes = HashMap<String, Int>()
 
-    override fun serve(session: IHTTPSession): Response {
-        val uri = session.uri.orEmpty()
-        if (uri == "/status") {
-            return newFixedLengthResponse(Response.Status.OK, "application/json", """{"status":"ok"}""")
+    val setupUrl: String
+        get() {
+            val bound = listeningPort.takeIf { it > 0 } ?: port
+            return "http://${findLocalIpv4Address() ?: "127.0.0.1"}:$bound/$accessCode"
         }
 
+    override fun serve(session: IHTTPSession): Response {
+        val path = session.uri.orEmpty()
+        if (path == "/status") {
+            return newFixedLengthResponse(Response.Status.OK, "application/json", """{"status":"ok"}""")
+        }
+        if (!isOwnHost(session.headers["host"])) return refuse(Response.Status.FORBIDDEN)
+
+        val code = path.removePrefix("/").substringBefore('/')
+        synchronized(wrongCodes) {
+            val caller = session.remoteIpAddress.orEmpty()
+            if ((wrongCodes[caller] ?: 0) >= MAX_WRONG_PER_CALLER || wrongCodes.values.sum() >= MAX_WRONG_TOTAL) {
+                return refuse(Response.Status.FORBIDDEN)
+            }
+            if (!code.equals(accessCode, ignoreCase = true)) {
+                // Browsers ask for /favicon.ico on their own; only code-shaped guesses count
+                if (code.length == accessCode.length) wrongCodes[caller] = (wrongCodes[caller] ?: 0) + 1
+                return refuse(Response.Status.NOT_FOUND)
+            }
+        }
+        val origin = session.headers["origin"]
+        if (origin != null && origin != "http://${session.headers["host"]}") return refuse(Response.Status.FORBIDDEN)
+
+        val uri = path.removePrefix("/").substringAfter('/', "").let { if (it.isEmpty()) "/" else "/$it" }
+        return route(session, uri).apply {
+            addHeader("Cache-Control", "no-store")
+            addHeader("Referrer-Policy", "same-origin")
+            addHeader("X-Frame-Options", "DENY")
+        }
+    }
+
+    /** A literal address of this device, so a rebound DNS name is rejected. */
+    private fun isOwnHost(header: String?): Boolean {
+        val host = header?.substringBeforeLast(':')?.lowercase() ?: return false
+        return host == "127.0.0.1" || host == "localhost" || host == findLocalIpv4Address()
+    }
+
+    // Closing the connection discards an unread POST body instead of parsing it as the next request
+    private fun refuse(status: Response.Status): Response =
+        newFixedLengthResponse(status, "text/plain", "").apply { closeConnection(true) }
+
+    private fun route(session: IHTTPSession, uri: String): Response {
         if (session.method == Method.POST && (uri == "/api/backup" || uri == "/backup")) {
             return handleBackupPost(session)
         }
 
         if (session.method == Method.POST && (uri == "/api/restore" || uri == "/restore")) {
             return handleRestorePost(session)
+        }
+
+        if (session.method == Method.POST && uri == "/subtitles" && onSubtitlesSignIn != null) {
+            return handleSubtitlesPost(session, onSubtitlesSignIn)
         }
 
         if (session.method == Method.POST && (uri == "/setup" || uri == "/")) {
@@ -105,6 +158,13 @@ class LocalQrSetupServer(
                 )
             }
 
+            runBlocking { refusePlaylist(submission) }?.let { reason ->
+                return newFixedLengthResponse(
+                    Response.Status.CONFLICT,
+                    "text/html; charset=utf-8",
+                    renderErrorPage(reason),
+                )
+            }
             onCredentialsSubmitted(submission)
             return newFixedLengthResponse(
                 Response.Status.OK,
@@ -119,6 +179,51 @@ class LocalQrSetupServer(
             "text/html; charset=utf-8",
             renderFormPage(initialTab),
         )
+    }
+
+    private fun handleSubtitlesPost(
+        session: IHTTPSession,
+        signIn: suspend (String, String) -> Result<Unit>,
+    ): Response {
+        runCatching { session.parseBody(HashMap()) }
+        val username = session.parameters["os_username"]?.firstOrNull().orEmpty()
+        val password = session.parameters["os_password"]?.firstOrNull().orEmpty()
+        val result = if (username.isBlank() || password.isEmpty()) {
+            Result.failure(IllegalArgumentException("Enter your OpenSubtitles username and password."))
+        } else {
+            runBlocking { signIn(username, password) }
+        }
+        return result.fold(
+            onSuccess = {
+                newFixedLengthResponse(
+                    Response.Status.OK,
+                    "text/html; charset=utf-8",
+                    renderErrorPage("Signed in. Subtitle search on your TV now uses your account.", heading = "Subtitles ready"),
+                )
+            },
+            onFailure = {
+                errorResponse(Response.Status.BAD_REQUEST, Redactor.redact(it.message ?: "Sign-in failed."), asJson = false)
+            },
+        )
+    }
+
+    private fun subtitleSection(): String = if (onSubtitlesSignIn == null) {
+        ""
+    } else {
+        """
+        <section class="panel">
+          <h2>Subtitles</h2>
+          <p class="hint">Sign in with your own OpenSubtitles.com account. Your password is not kept.</p>
+          <form method="POST" action="/$accessCode/subtitles">
+            <div class="field"><label for="os-user">Username</label>
+              <input type="text" id="os-user" name="os_username" autocapitalize="none" autocorrect="off" required /></div>
+            <div class="field"><label for="os-pass">Password</label>
+              <input type="password" id="os-pass" name="os_password" required /></div>
+            <button type="submit" class="btn btn-secondary">Sign in</button>
+          </form>
+          <p class="hint">Subtitles provided by OpenSubtitles.com</p>
+        </section>
+        """
     }
 
     private fun handleBackupPost(session: IHTTPSession): Response {
@@ -262,7 +367,7 @@ class LocalQrSetupServer(
                 .toString()
             newFixedLengthResponse(status, "application/json", body)
         } else {
-            val backHref = if (returnTab == "backup") "/backup" else "/setup"
+            val backHref = if (returnTab == "backup") "/$accessCode/backup" else "/$accessCode/setup"
             newFixedLengthResponse(
                 status,
                 "text/html; charset=utf-8",
@@ -630,7 +735,7 @@ class LocalQrSetupServer(
                   </div>
 
                   <section class="panel" id="playlist-panel" role="tabpanel" aria-labelledby="${if (isXtreamInit) "tab-xtream" else "tab-m3u"}"${if (isBackupInit) " hidden" else ""}>
-                    <form method="POST" action="/setup" id="playlist-form" aria-label="Playlist credentials">
+                    <form method="POST" action="/$accessCode/setup" id="playlist-form" aria-label="Playlist credentials">
                       <input type="hidden" name="mode" id="mode-input" value="XTREAM" />
 
                       <div class="field">
@@ -692,7 +797,7 @@ class LocalQrSetupServer(
                     <p class="hint" style="margin:0 0 0.75rem;">Transfer playlists, profiles, watch history, watchlists, and favorite channels between Google TVs using AES-256-GCM encryption.</p>
 
                     <div class="section-box">
-                      <form method="POST" action="/api/backup" id="backup-form" aria-label="Export encrypted backup">
+                      <form method="POST" action="/$accessCode/api/backup" id="backup-form" aria-label="Export encrypted backup">
                         <div class="field">
                           <label for="export-pass">Export Encrypted Backup (.slate) <span class="req" aria-hidden="true">*</span></label>
                           <div class="pw-wrap">
@@ -705,7 +810,7 @@ class LocalQrSetupServer(
                     </div>
 
                     <div class="section-box">
-                      <form method="POST" action="/api/restore" enctype="multipart/form-data" id="restore-form" aria-label="Restore encrypted backup">
+                      <form method="POST" action="/$accessCode/api/restore" enctype="multipart/form-data" id="restore-form" aria-label="Restore encrypted backup">
                         <div class="field">
                           <label for="backup-file">Restore from .slate File</label>
                           <input type="file" id="backup-file" name="backup_file" accept=".slate,.txt,text/plain,application/octet-stream" />
@@ -725,6 +830,7 @@ class LocalQrSetupServer(
                       </form>
                     </div>
                   </section>
+                  ${subtitleSection()}
                 </main>
               </div>
               <script>
@@ -792,7 +898,7 @@ class LocalQrSetupServer(
                   <div class="status-badge ok"><span class="status-dot" aria-hidden="true"></span>Sent to TV</div>
                   <h1>Playlist Saved</h1>
                   <p class="sub" style="margin-block-end:0;"><strong>${escapeHtml(playlistName)}</strong> has been sent to your TV. Look at your screen as SLATE syncs your catalog.</p>
-                  <a href="/setup" class="btn btn-secondary">Add Another Playlist</a>
+                  <a href="/$accessCode/setup" class="btn btn-secondary">Add Another Playlist</a>
                 </main>
               </div>
             </body>
@@ -818,7 +924,7 @@ class LocalQrSetupServer(
                   <div class="status-badge ok"><span class="status-dot" aria-hidden="true"></span>Backup Imported</div>
                   <h1>Household Restored</h1>
                   <p class="sub" style="margin-block-end:0;">Your playlists, profiles, watchlists, and history have been imported. Look at your TV as SLATE syncs your catalog.</p>
-                  <a href="/setup" class="btn btn-secondary">Back to Setup</a>
+                  <a href="/$accessCode/setup" class="btn btn-secondary">Back to Setup</a>
                 </main>
               </div>
             </body>
@@ -826,7 +932,11 @@ class LocalQrSetupServer(
         """.trimIndent()
     }
 
-    private fun renderErrorPage(message: String, backHref: String = "/setup"): String {
+    private fun renderErrorPage(
+        message: String,
+        backHref: String = "/$accessCode/setup",
+        heading: String? = null,
+    ): String {
         return """
             <!doctype html>
             <html lang="en">
@@ -841,10 +951,10 @@ class LocalQrSetupServer(
               <div class="shell">
                 ${brandHeaderHtml("Error")}
                 <main class="status-card" role="alert">
-                  <div class="status-badge err"><span class="status-dot" aria-hidden="true"></span>Setup Error</div>
-                  <h1>Could Not Complete Request</h1>
+                  <div class="status-badge${if (heading == null) " err" else ""}"><span class="status-dot" aria-hidden="true"></span>${heading ?: "Setup Error"}</div>
+                  <h1>${heading ?: "Could Not Complete Request"}</h1>
                   <p class="sub" style="margin-block-end:0;">${escapeHtml(message)}</p>
-                  <a href="${escapeHtml(backHref)}" class="btn btn-primary">Try Again</a>
+                  <a href="${escapeHtml(backHref)}" class="btn btn-primary">${if (heading == null) "Try Again" else "Back to Setup"}</a>
                 </main>
               </div>
             </body>
@@ -862,12 +972,16 @@ class LocalQrSetupServer(
 
     companion object {
         const val DEFAULT_PORT = 8765
-        private const val BACKUP_FILENAME = "slate-household-backup.slate"
+        private const val MAX_WRONG_PER_CALLER = 10
+        private const val MAX_WRONG_TOTAL = 200
+        // No 0/o or 1/l/i: the code may be typed by hand
+        private const val CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
-        fun buildSetupUrl(port: Int = DEFAULT_PORT): String? {
-            val ip = findLocalIpv4Address() ?: return null
-            return "http://$ip:$port/setup"
+        fun newAccessCode(): String {
+            val random = java.security.SecureRandom()
+            return (1..6).map { CODE_ALPHABET[random.nextInt(CODE_ALPHABET.length)] }.joinToString("")
         }
+        private const val BACKUP_FILENAME = "slate-household-backup.slate"
 
         fun findLocalIpv4Address(): String? {
             return try {

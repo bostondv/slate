@@ -5,6 +5,8 @@ import android.util.JsonToken
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.slate.tv.domain.TextCleaner
+import java.security.MessageDigest
 import java.io.BufferedReader
 import java.io.Closeable
 import java.io.IOException
@@ -344,7 +346,7 @@ class XtreamClient internal constructor(
                                 while (reader.hasNext()) {
                                     when (reader.nextName()) {
                                         "tmdb_id", "tmdb" -> tmdbId = reader.nextPositiveIntOrNull()
-                                        "plot", "description" -> overview = reader.nextStringOrEmpty()
+                                        "plot", "description" -> overview = TextCleaner.clean(reader.nextStringOrEmpty())
                                         "cast" -> castCsv = reader.nextStringOrEmpty()
                                         "backdrop_path" -> backdropUrl = reader.nextFirstBackdropOrEmpty()
                                         "cover" -> if (backdropUrl.isEmpty()) backdropUrl = reader.nextStringOrEmpty() else reader.skipValue()
@@ -440,7 +442,7 @@ class XtreamClient internal constructor(
                                 while (reader.hasNext()) {
                                     when (reader.nextName()) {
                                         "tmdb_id", "tmdb" -> tmdbId = reader.nextPositiveIntOrNull()
-                                        "plot", "description" -> overview = reader.nextStringOrEmpty()
+                                        "plot", "description" -> overview = TextCleaner.clean(reader.nextStringOrEmpty())
                                         "cast", "actors" -> castCsv = reader.nextStringOrEmpty()
                                         "duration_secs" -> {
                                             val secs = reader.nextIntOrZero()
@@ -506,6 +508,7 @@ class XtreamClient internal constructor(
         var pendingExtInf: String? = null
         var pendingExtGrp: String? = null
         var indexCounter = 1
+        val seenIds = HashMap<String, Int>()
 
         BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use { reader ->
             var line: String? = reader.readLine()
@@ -529,7 +532,10 @@ class XtreamClient internal constructor(
                         trimmed.startsWith("http://", ignoreCase = true) ||
                             trimmed.startsWith("https://", ignoreCase = true) ||
                             trimmed.startsWith("rtmp://", ignoreCase = true) -> {
-                            val entry = parseM3uEntry(pendingExtInf.orEmpty(), trimmed, indexCounter++, pendingExtGrp)
+                            val parsed = parseM3uEntry(pendingExtInf.orEmpty(), trimmed, indexCounter++, pendingExtGrp)
+                            // A list may repeat a stream; only the repeats get a position suffix
+                            val copies = seenIds.merge(parsed.streamId, 1, Int::plus) ?: 1
+                            val entry = if (copies == 1) parsed else parsed.copy(streamId = "${parsed.streamId}-$copies")
                             pendingExtInf = null
                             pendingExtGrp = null
                             batch.add(entry)
@@ -671,9 +677,9 @@ class XtreamClient internal constructor(
             .build()
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("Xtream request failed (${response.code}) for $url")
+                throw ProviderHttpException(response.code)
             }
-            val body = response.body ?: throw IOException("Empty response body for $url")
+            val body = response.body ?: throw IOException("Empty provider response")
             block(body.byteStream())
         }
     }
@@ -901,7 +907,7 @@ class XtreamClient internal constructor(
                             reader.beginObject()
                             while (reader.hasNext()) {
                                 when (reader.nextName()) {
-                                    "plot", "overview" -> overview = reader.nextStringOrEmpty()
+                                    "plot", "overview" -> overview = TextCleaner.clean(reader.nextStringOrEmpty())
                                     "movie_image" -> stillUrl = reader.nextStringOrEmpty()
                                     "duration" -> durationLabel = reader.nextStringOrEmpty()
                                     "duration_secs" -> {
@@ -978,9 +984,8 @@ class XtreamClient internal constructor(
             else -> "LIVE_TV"
         }
 
-        val streamId = urlPath.substringAfterLast('/').substringBefore('.').ifBlank { "m3u_$index" }
         return M3uEntry(
-            streamId = "${streamId}_$index",
+            streamId = m3uStreamId(url),
             title = title,
             tvgId = tvgId,
             logoUrl = logo,
@@ -988,6 +993,19 @@ class XtreamClient internal constructor(
             streamUrl = url,
             mediaKind = kind,
         )
+    }
+
+    /**
+     * The same stream keeps its id when the list is reordered: the provider's numeric id for Xtream
+     * style paths (which also survives a password change), else a hash of the address.
+     */
+    private fun m3uStreamId(url: String): String {
+        val path = url.substringBefore('#').substringBefore('?').substringAfter("://").substringAfter('/', "")
+        val segments = path.split('/')
+        val last = segments.last().substringBefore('.')
+        if (segments.size >= 3 && last.isNotEmpty() && last.all(Char::isDigit) && '?' !in url) return last
+        return MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+            .take(8).joinToString("") { "%02x".format(it) }
     }
 
     private fun splitExtInfHeaderAndTitle(extInf: String): Pair<String, String> {
@@ -1039,7 +1057,7 @@ class XtreamClient internal constructor(
             ?.addQueryParameter("password", password)
             ?.addQueryParameter("action", action)
             ?.build()
-            ?: throw IllegalArgumentException("Invalid Xtream host URL: $baseHost")
+            ?: throw IllegalArgumentException("Invalid Xtream host URL")
 
         fun buildXmltvUrl(host: String, username: String, password: String): String {
             return (normalizeHost(host) + "/xmltv.php").toHttpUrlOrNull()
@@ -1048,7 +1066,7 @@ class XtreamClient internal constructor(
                 ?.addQueryParameter("password", password)
                 ?.build()
                 ?.toString()
-                ?: throw IllegalArgumentException("Invalid Xtream host URL: $host")
+                ?: throw IllegalArgumentException("Invalid Xtream host URL")
         }
 
         fun buildLiveStreamUrl(host: String, username: String, password: String, streamId: String): String {

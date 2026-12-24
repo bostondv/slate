@@ -36,7 +36,6 @@ A discovery-first Bring-Your-Own-Playlist (BYOP) Android TV / Google TV media pl
 - Strict BYOP architecture: zero stream proxying, zero bundled playlists, zero user data on developer servers.
 - Single-connection IPTV slot safety: no bulk stream probing, no remote seek-bar thumbnail scraping; strict teardown on channel switch.
 - Mass-market pleasable yet differentiated from generic dark-red Netflix/IPTV clones.
-- Brand name is currently undecided (exploring distinctive, mass-market-friendly candidates).
 
 ## Evidence on Hand
 
