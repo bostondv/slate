@@ -7,6 +7,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
@@ -52,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -77,13 +80,16 @@ import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 private const val SLOT_MS = 30L * 60_000L
 private const val HOUR_MS = 60L * 60_000L
@@ -94,6 +100,7 @@ private val DP_PER_HOUR = 360.dp
 private val ROW_HEIGHT = 64.dp
 private val OVERLAY_COLUMN_WIDTH = 134.dp
 private val OVERLAY_ROW_HEIGHT = 46.dp
+private val STICKY_STEP = 48.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 private val NoOpBringIntoViewSpec = object : BringIntoViewSpec {
@@ -144,7 +151,9 @@ fun GuideGrid(
     val focusManager = LocalFocusManager.current
     var channels by remember { mutableStateOf<List<GuideChannelModel>?>(null) }
     val programmes = remember { mutableStateMapOf<String, List<GuideProgrammeModel>>() }
-    var focused by remember { mutableStateOf<Pair<GuideChannelModel, GuideProgrammeModel>?>(null) }
+    // Read only by the header: a move must not recompose the grid
+    val focusedState = remember { mutableStateOf<Pair<GuideChannelModel, GuideProgrammeModel>?>(null) }
+    var focused by focusedState
     // Row that last held focus, so returning from the player lands there rather than on the first visible row
     var lastFocusedIndex by remember { mutableStateOf<Int?>(null) }
 
@@ -153,7 +162,9 @@ fun GuideGrid(
     val windowEndMs = nowMs + FUTURE_HOURS * HOUR_MS
     val list = selection?.channels ?: channels
     // The picker only chooses channels, so it has no past to show
-    val pastMs = if (selection != null) 0L else list?.let { rows -> guidePastMs(rows.map { it.catchUpDays }) } ?: 0L
+    val pastMs = remember(list, selection != null) {
+        if (selection != null) 0L else list?.let { rows -> guidePastMs(rows.map { it.catchUpDays }) } ?: 0L
+    }
     val windowStartMs = nowSlotMs - pastMs
     val totalWidth = widthFor(windowEndMs - windowStartMs)
 
@@ -162,7 +173,8 @@ fun GuideGrid(
     val hScroll = remember(windowStartMs) { ScrollState(with(density) { widthFor(pastMs).roundToPx() }) }
     val listState = rememberLazyListState()
     var viewportWidthPx by remember { mutableIntStateOf(0) }
-    var cursorTimeMs by remember(windowStartMs) { mutableLongStateOf(nowMs) }
+    val cursorTime = remember(windowStartMs) { mutableLongStateOf(nowMs) }
+    var cursorTimeMs by cursorTime
 
     LaunchedEffect(refreshNonce) {
         if (selection == null) channels = repository.getGuideChannels()
@@ -176,9 +188,11 @@ fun GuideGrid(
             if (viewport <= 0) {
                 (nowSlotMs - HOUR_MS) to (nowSlotMs + 4 * HOUR_MS)
             } else {
-                val page = hScroll.value / viewport
-                val pageMs = (with(density) { viewport.toDp() } / DP_PER_HOUR * HOUR_MS).toLong()
-                (windowStartMs + (page - 1) * pageMs) to (windowStartMs + (page + 3) * pageMs)
+                // The viewport plus up to half of one more, moving on half a viewport at a time
+                val half = (viewport / 2).coerceAtLeast(1)
+                val step = hScroll.value / half
+                val halfMs = (with(density) { half.toDp() } / DP_PER_HOUR * HOUR_MS).toLong()
+                (windowStartMs + step * halfMs) to (windowStartMs + (step + 3) * halfMs)
             }
         }
     }
@@ -193,21 +207,26 @@ fun GuideGrid(
     // Entering the grid (e.g. Down from the tabs or returning from player) lands on the
     // first visible row's current programme (or last focused cell via guideEnterRequester).
     val nowCellRequester = guideEnterRequester ?: remember { FocusRequester() }
-    val rowRequesters = remember { mutableMapOf<Int, FocusRequester>() }
+    val rowFocuses = remember { mutableMapOf<Int, RowFocus>() }
+    // A held Up or Down asks for rows faster than they appear: this brings them in, keeping the time
+    val rowCatchUp = remember(listState) { RowCatchUp(scope, listState, rowFocuses) }
 
     // Load guide rows a page at a time as the list scrolls
     LaunchedEffect(list, windowStartMs, refreshNonce) {
         if (list == null) return@LaunchedEffect
         // Reloaded rows are replaced in place: emptying them first would drop the focused cell
         val fresh = mutableSetOf<String>()
-        snapshotFlow { listState.firstVisibleItemIndex }
+        snapshotFlow { listState.firstVisibleItemIndex / PREFETCH_ROWS }
             .distinctUntilChanged()
-            .collect { first ->
-                val ids = list.drop(first).take(PREFETCH_ROWS).map { it.epgChannelId }
-                    .filter { it !in fresh }
-                if (ids.isNotEmpty()) {
+            .collect { page ->
+                // The page in view, then the ones either side of it
+                for (wanted in listOf(page, page + 1, page - 1)) {
+                    if (wanted < 0) continue
+                    val ids = list.asSequence().drop(wanted * PREFETCH_ROWS).take(PREFETCH_ROWS)
+                        .map { it.epgChannelId }.filter { it !in fresh }.toList()
+                    if (ids.isEmpty()) continue
                     val loaded = repository.getGuideProgrammes(ids, windowStartMs, windowEndMs)
-                    ids.forEach { programmes[it] = loaded[it].orEmpty() }
+                    programmes.putAll(ids.associateWith { loaded[it].orEmpty() })
                     fresh.addAll(ids)
                     if (focused == null) {
                         val firstChan = list.firstOrNull()
@@ -235,7 +254,7 @@ fun GuideGrid(
             if (opening) lastFocusedIndex = target
             repeat(3) {
                 withFrameNanos { }
-                runCatching { rowRequesters[target]?.requestFocus() }
+                rowFocuses[target]?.request?.invoke()
             }
         }
     }
@@ -253,7 +272,7 @@ fun GuideGrid(
             onAction = onManageKidsChannels.takeIf { isKidsProfile },
         )
         else -> Column(modifier = modifier.fillMaxSize().background(colors.canvas)) {
-            if (overlay == null) GuideFocusHeader(focused = focused, nowMs = nowMs)
+            if (overlay == null) GuideFocusHeader(focused = focusedState, nowMs = nowMs)
             TimeRuler(windowStartMs, windowEndMs, totalWidth, hScroll, nowMs.takeIf { overlay != null }, visibleTime)
             Box(modifier = Modifier.weight(1f)) {
             LazyColumn(
@@ -267,14 +286,16 @@ fun GuideGrid(
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s4),
             ) {
                 itemsIndexed(list, key = { _, it -> it.channelKey }) { index, channel ->
-                    val rowRequester = remember(channel.channelKey) { FocusRequester() }
-                    rowRequesters[index] = rowRequester
+                    val rowFocus = remember(channel.channelKey) { RowFocus() }
+                    rowFocuses[index] = rowFocus
+                    val isEntryRow = remember(index) {
+                        derivedStateOf { index == (lastFocusedIndex ?: listState.firstVisibleItemIndex) }
+                    }
                     GuideRow(
-                        nowCellRequester = nowCellRequester.takeIf {
-                            index == (lastFocusedIndex ?: listState.firstVisibleItemIndex)
-                        },
-                        rowTargetRequester = rowRequester,
-                        cursorTimeMs = cursorTimeMs,
+                        entryRequester = nowCellRequester,
+                        isEntryRow = isEntryRow,
+                        rowFocus = rowFocus,
+                        cursorTime = cursorTime,
                         visibleTime = visibleTime,
                         nowSlotMs = nowSlotMs,
                         channel = channel,
@@ -289,18 +310,8 @@ fun GuideGrid(
                             focusManager.moveFocus(FocusDirection.Left)
                         },
                         onMoveVertical = { delta ->
-                            val targetIdx = (index + delta).coerceIn(0, list.lastIndex)
-                            if (targetIdx == index) {
-                                // Nothing outside the overlay may take focus
-                                overlay != null
-                            } else {
-                                val targetReq = rowRequesters[targetIdx]
-                                if (targetReq != null && runCatching { targetReq.requestFocus() }.isSuccess) {
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
+                            // Nothing outside the overlay may take focus
+                            rowCatchUp.move(index, delta, list.lastIndex) || overlay != null
                         },
                         onFocus = { prog, isHorizontalMove, startPx, endPx ->
                             focused = channel to prog
@@ -362,10 +373,17 @@ fun GuideGrid(
             if (overlay != null) {
                 // The current time, drawn across the rows
                 val columnEnd = SlateSpace.s48 + OVERLAY_COLUMN_WIDTH + SlateSpace.s8
-                val x = columnEnd + widthFor(nowMs - windowStartMs) - with(density) { hScroll.value.toDp() }
-                if (x >= columnEnd) {
-                    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(colors.stateLive))
-                }
+                Box(
+                    Modifier
+                        .offset(x = columnEnd)
+                        .graphicsLayer {
+                            translationX = widthFor(nowMs - windowStartMs).toPx() - hScroll.value
+                            alpha = if (translationX >= 0f) 1f else 0f
+                        }
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(colors.stateLive),
+                )
             }
             }
         }
@@ -386,7 +404,7 @@ internal fun canReplay(channel: GuideChannelModel, prog: GuideProgrammeModel, no
     channel.catchUpDays > 0 && prog.startMs >= nowMs - channel.catchUpDays * 24L * HOUR_MS
 
 @Composable
-private fun GuideFocusHeader(focused: Pair<GuideChannelModel, GuideProgrammeModel>?, nowMs: Long) {
+private fun GuideFocusHeader(focused: State<Pair<GuideChannelModel, GuideProgrammeModel>?>, nowMs: Long) {
     val colors = SlateTheme.colors
     val type = SlateTheme.typography
     Column(
@@ -395,7 +413,7 @@ private fun GuideFocusHeader(focused: Pair<GuideChannelModel, GuideProgrammeMode
             .height(96.dp)
             .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s10),
     ) {
-        val (channel, prog) = focused ?: return@Column
+        val (channel, prog) = focused.value ?: return@Column
         Text(text = prog.title, style = type.rowHeading, color = colors.inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             text = "${channel.name} · ${dayPrefix(prog.startMs, nowMs)}${timeRange(prog)}" + when {
@@ -464,19 +482,83 @@ private fun TimeRuler(
     }
 }
 
+/** Moves focus to a row's programme at the current cursor time; false when that cell isn't there. */
+private class RowFocus {
+    var request: () -> Boolean = { false }
+}
+
+/**
+ * Up and Down. A row already on screen takes focus at once and the list glides to it. One that isn't there yet
+ * is scrolled in and focused as soon as it has its programmes; more presses meanwhile move the goal along.
+ * Leaving this to Compose's own search would land on whichever cell happens to be nearest, at another time.
+ */
+private class RowCatchUp(
+    private val scope: CoroutineScope,
+    private val listState: LazyListState,
+    private val rows: Map<Int, RowFocus>,
+) {
+    private var goal: Int? = null
+
+    /** False when there is no row that way. */
+    fun move(from: Int, delta: Int, lastIndex: Int): Boolean {
+        val pending = goal
+        val target = ((pending ?: from) + delta).coerceIn(0, lastIndex)
+        if (pending != null) {
+            goal = target
+            return true
+        }
+        if (target == from) return false
+        if (rows[target]?.request?.invoke() == true) return true
+        goal = target
+        scope.launch {
+            try {
+                withTimeoutOrNull(3_000) {
+                    while (true) {
+                        val wanted = goal ?: break
+                        reveal(wanted)
+                        withFrameNanos { }
+                        if (wanted == goal && rows[wanted]?.request?.invoke() == true) break
+                    }
+                }
+            } finally {
+                goal = null
+            }
+        }
+        return true
+    }
+
+    /** Scrolls just far enough to show the whole row. Every row is the same height. */
+    private suspend fun reveal(index: Int) {
+        val info = listState.layoutInfo
+        val row = info.visibleItemsInfo.firstOrNull() ?: return
+        val top = row.offset + (index - row.index) * (row.size + info.mainAxisItemSpacing)
+        val bottom = top + row.size
+        val end = info.viewportEndOffset - info.afterContentPadding
+        when {
+            top < 0 -> listState.scrollBy(top.toFloat())
+            bottom > end -> listState.scrollBy((bottom - end).toFloat())
+        }
+    }
+}
+
+/** Whether the last key in a row was Left or Right, which moves the cursor in time. */
+private class RowKeys {
+    var horizontal = false
+}
+
 private data class GuideSlot(
     val prog: GuideProgrammeModel,
     val startMs: Long,
     val endMs: Long,
-    val gapBeforeMs: Long,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GuideRow(
-    nowCellRequester: FocusRequester?,
-    rowTargetRequester: FocusRequester,
-    cursorTimeMs: Long,
+    entryRequester: FocusRequester,
+    isEntryRow: State<Boolean>,
+    rowFocus: RowFocus,
+    cursorTime: State<Long>,
     visibleTime: State<Pair<Long, Long>>,
     nowSlotMs: Long,
     channel: GuideChannelModel,
@@ -514,28 +596,12 @@ private fun GuideRow(
                     val start = maxOf(prog.startMs, windowStartMs, cursor)
                     val end = minOf(prog.endMs, windowEndMs)
                     if (end <= start) continue
-                    add(GuideSlot(prog = prog, startMs = start, endMs = end, gapBeforeMs = start - cursor))
+                    add(GuideSlot(prog = prog, startMs = start, endMs = end))
                     cursor = end
                 }
             }
         }
     }
-    val targetSlotIndex = remember(slots, cursorTimeMs) {
-        if (slots.isEmpty()) {
-            -1
-        } else {
-            val containing = slots.indexOfFirst { it.startMs <= cursorTimeMs && it.endMs > cursorTimeMs }
-            if (containing >= 0) {
-                containing
-            } else {
-                slots.indices.minByOrNull { idx ->
-                    val s = slots[idx]
-                    minOf(kotlin.math.abs(s.startMs - cursorTimeMs), kotlin.math.abs(s.endMs - cursorTimeMs))
-                } ?: 0
-            }
-        }
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -551,10 +617,12 @@ private fun GuideRow(
                     .align(Alignment.CenterStart)
                     .size(1.dp)
                     .focusRequester(channelBridgeRequester)
+                    // Only a stepping stone: a focus search must never stop on it, since it can't be seen
+                    .focusProperties { canFocus = exitingLeftToRail }
                     .onFocusChanged { state ->
                         if (state.isFocused && exitingLeftToRail) {
-                            exitingLeftToRail = false
                             onExitLeftToRail()
+                            exitingLeftToRail = false
                         }
                     }
                     .focusable(),
@@ -614,8 +682,10 @@ private fun GuideRow(
                         programmes == null -> return@Row
                         slots.isEmpty() -> {
                             Spacer(Modifier.width(widthFor(nowSlotMs - windowStartMs)))
+                            val fallbackRequester = remember { FocusRequester() }
+                            rowFocus.request = { runCatching { fallbackRequester.requestFocus() }.isSuccess }
                             var fallbackModifier = Modifier
-                                .focusRequester(rowTargetRequester)
+                                .focusRequester(fallbackRequester)
                                 .onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown) {
                                         when (event.key) {
@@ -635,9 +705,7 @@ private fun GuideRow(
                                         false
                                     }
                                 }
-                            if (nowCellRequester != null) {
-                                fallbackModifier = fallbackModifier.focusRequester(nowCellRequester)
-                            }
+                            if (isEntryRow.value) fallbackModifier = fallbackModifier.focusRequester(entryRequester)
                             SlateFocusableCard(
                                 onClick = onPlayChannelFallback,
                                 modifier = fallbackModifier
@@ -667,102 +735,58 @@ private fun GuideRow(
                             }
                         }
                         else -> {
-                            val cellRequesters = remember(slots.size) { List(slots.size) { FocusRequester() } }
-                            var pendingHorizontalMove by remember { mutableStateOf(false) }
-
-                            val (fromMs, toMs) = visibleTime.value
-                            val nowIndex = slots.indexOfFirst { it.prog.startMs <= nowMs && it.prog.endMs > nowMs }
-                            val composed = cellsToCompose(
-                                starts = slots.map { it.startMs },
-                                ends = slots.map { it.endMs },
-                                fromMs = fromMs,
-                                toMs = toMs,
-                                keep = listOf(targetSlotIndex, nowIndex, 0.takeIf { nowIndex < 0 } ?: -1),
-                            )
-                            // Time covered by cells left out since the last one drawn
-                            var skippedMs = 0L
-                            slots.forEachIndexed { idx, slot ->
-                                if (idx !in composed) {
-                                    skippedMs += slot.gapBeforeMs + (slot.endMs - slot.startMs)
-                                    return@forEachIndexed
+                            val requesters = remember(slots.size) { List(slots.size) { FocusRequester() } }
+                            val keys = remember { RowKeys() }
+                            val nowIndex = remember(slots, nowMs) {
+                                slots.indexOfFirst { it.prog.startMs <= nowMs && it.prog.endMs > nowMs }
+                            }
+                            rowFocus.request = {
+                                runCatching { requesters[slotAt(slots, cursorTime.value)].requestFocus() }.isSuccess
+                            }
+                            // Derived, so scrolling or moving recomposes the row only when its cells change
+                            val composed by remember(slots, nowIndex) {
+                                val starts = slots.map { it.startMs }
+                                val ends = slots.map { it.endMs }
+                                derivedStateOf {
+                                    val (fromMs, toMs) = visibleTime.value
+                                    cellsToCompose(
+                                        starts = starts,
+                                        ends = ends,
+                                        fromMs = fromMs,
+                                        toMs = toMs,
+                                        keep = listOf(slotAt(slots, cursorTime.value), nowIndex.coerceAtLeast(0)),
+                                    ).sorted()
                                 }
-                                val spaceMs = skippedMs + slot.gapBeforeMs
-                                skippedMs = 0L
-                                // Keyed, so a focused cell survives its neighbours coming and going
+                            }
+                            // Keyed and with nothing conditional between them, so a focused cell survives
+                            // its neighbours coming and going
+                            var drawnToMs = windowStartMs
+                            for (idx in composed) {
+                                val slot = slots[idx]
+                                val gapMs = slot.startMs - drawnToMs
+                                drawnToMs = slot.endMs
                                 key(slot.startMs) {
-                                if (spaceMs > 0L) {
-                                    Spacer(Modifier.width(widthFor(spaceMs)))
-                                }
-                                val prog = slot.prog
-                                val isNow = prog.startMs <= nowMs && prog.endMs > nowMs
-                                val cellStartPx = with(density) { widthFor(slot.startMs - windowStartMs).roundToPx() }
-                                val cellEndPx = with(density) { widthFor(slot.endMs - windowStartMs).roundToPx() }
-
-                                var cellModifier = Modifier
-                                    .focusRequester(cellRequesters[idx])
-                                    .onPreviewKeyEvent { event ->
-                                        if (event.type == KeyEventType.KeyDown) {
-                                            when (event.key) {
-                                                Key.DirectionLeft -> {
-                                                    if (idx == 0 && compact) {
-                                                        true
-                                                    } else if (idx == 0) {
-                                                        exitingLeftToRail = true
-                                                        runCatching { channelBridgeRequester.requestFocus() }
-                                                        true
-                                                    } else {
-                                                        pendingHorizontalMove = true
-                                                        runCatching { cellRequesters[idx - 1].requestFocus() }.isSuccess
-                                                    }
-                                                }
-                                                Key.DirectionRight -> {
-                                                    if (idx < slots.lastIndex) {
-                                                        pendingHorizontalMove = true
-                                                        runCatching { cellRequesters[idx + 1].requestFocus() }.isSuccess
-                                                    } else {
-                                                        true
-                                                    }
-                                                }
-                                                Key.DirectionDown -> {
-                                                    pendingHorizontalMove = false
-                                                    onMoveVertical(1)
-                                                }
-                                                Key.DirectionUp -> {
-                                                    pendingHorizontalMove = false
-                                                    onMoveVertical(-1)
-                                                }
-                                                else -> false
-                                            }
-                                        } else {
-                                            false
-                                        }
-                                    }
-                                if (idx == targetSlotIndex) {
-                                    cellModifier = cellModifier.focusRequester(rowTargetRequester)
-                                }
-                                if (isNow && nowCellRequester != null) {
-                                    cellModifier = cellModifier.focusRequester(nowCellRequester)
-                                } else if (idx == 0 && nowCellRequester != null && slots.none { it.prog.startMs <= nowMs && it.prog.endMs > nowMs }) {
-                                    cellModifier = cellModifier.focusRequester(nowCellRequester)
-                                }
-
-                                ProgrammeCell(
-                                    modifier = cellModifier,
-                                    prog = prog,
-                                    width = widthFor(slot.endMs - slot.startMs),
-                                    cellStartPx = cellStartPx,
-                                    hScroll = hScroll,
-                                    isNow = isNow,
-                                    isPast = prog.endMs <= nowMs,
-                                    replayable = prog.endMs <= nowMs && canReplay(channel, prog, nowMs),
-                                    compact = compact,
-                                    onFocus = {
-                                        val isHoriz = pendingHorizontalMove
-                                        pendingHorizontalMove = false
-                                        onFocus(prog, isHoriz, cellStartPx, cellEndPx)
-                                    },
-                                    onClick = { onSelect(prog) },
-                                )
+                                    GuideCell(
+                                        idx = idx,
+                                        slot = slot,
+                                        gapMs = gapMs,
+                                        requesters = requesters,
+                                        keys = keys,
+                                        entryRequester = entryRequester.takeIf { idx == nowIndex.coerceAtLeast(0) },
+                                        isEntryRow = isEntryRow,
+                                        windowStartMs = windowStartMs,
+                                        nowMs = nowMs,
+                                        hScroll = hScroll,
+                                        replayable = slot.prog.endMs <= nowMs && canReplay(channel, slot.prog, nowMs),
+                                        compact = compact,
+                                        onExitLeft = {
+                                            exitingLeftToRail = true
+                                            runCatching { channelBridgeRequester.requestFocus() }
+                                        },
+                                        onMoveVertical = onMoveVertical,
+                                        onFocus = onFocus,
+                                        onSelect = onSelect,
+                                    )
                                 }
                             }
                         }
@@ -771,6 +795,84 @@ private fun GuideRow(
             }
         }
     }
+}
+
+/** The slot covering [timeMs], or the nearest one, later rather than earlier; -1 when there are none. */
+private fun slotAt(slots: List<GuideSlot>, timeMs: Long): Int {
+    val containing = slots.indexOfFirst { it.startMs <= timeMs && it.endMs > timeMs }
+    if (containing >= 0) return containing
+    return slots.indices.reversed().minByOrNull { minOf(abs(slots[it].startMs - timeMs), abs(slots[it].endMs - timeMs)) } ?: -1
+}
+
+/** One programme with its keys and focus, separate from the row so that a move touches two cells rather than two rows. */
+@Composable
+private fun GuideCell(
+    idx: Int,
+    slot: GuideSlot,
+    gapMs: Long,
+    requesters: List<FocusRequester>,
+    keys: RowKeys,
+    entryRequester: FocusRequester?,
+    isEntryRow: State<Boolean>,
+    windowStartMs: Long,
+    nowMs: Long,
+    hScroll: ScrollState,
+    replayable: Boolean,
+    compact: Boolean,
+    onExitLeft: () -> Unit,
+    onMoveVertical: (Int) -> Boolean,
+    onFocus: (prog: GuideProgrammeModel, isHorizontalMove: Boolean, startPx: Int, endPx: Int) -> Unit,
+    onSelect: (GuideProgrammeModel) -> Unit,
+) {
+    val density = LocalDensity.current
+    val prog = slot.prog
+    val startPx = with(density) { widthFor(slot.startMs - windowStartMs).roundToPx() }
+    val endPx = with(density) { widthFor(slot.endMs - windowStartMs).roundToPx() }
+    fun moveTo(target: Int): Boolean {
+        keys.horizontal = true
+        runCatching { requesters[target].requestFocus() }
+        return true
+    }
+
+    var modifier = Modifier
+        .focusRequester(requesters[idx])
+        .onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when (event.key) {
+                Key.DirectionLeft -> when {
+                    idx > 0 -> moveTo(idx - 1)
+                    else -> {
+                        if (!compact) onExitLeft()
+                        true
+                    }
+                }
+                Key.DirectionRight -> if (idx < requesters.lastIndex) moveTo(idx + 1) else true
+                Key.DirectionDown, Key.DirectionUp -> {
+                    keys.horizontal = false
+                    onMoveVertical(if (event.key == Key.DirectionDown) 1 else -1)
+                }
+                else -> false
+            }
+        }
+    if (entryRequester != null && isEntryRow.value) modifier = modifier.focusRequester(entryRequester)
+
+    ProgrammeCell(
+        modifier = modifier.padding(start = widthFor(gapMs)),
+        prog = prog,
+        width = widthFor(slot.endMs - slot.startMs),
+        cellStartPx = startPx,
+        hScroll = hScroll,
+        isNow = prog.startMs <= nowMs && prog.endMs > nowMs,
+        isPast = prog.endMs <= nowMs,
+        replayable = replayable,
+        compact = compact,
+        onFocus = {
+            val isHorizontal = keys.horizontal
+            keys.horizontal = false
+            onFocus(prog, isHorizontal, startPx, endPx)
+        },
+        onClick = { onSelect(prog) },
+    )
 }
 
 @Composable
@@ -795,7 +897,7 @@ private fun ProgrammeCell(
             .width(width)
             .height(if (compact) OVERLAY_ROW_HEIGHT else ROW_HEIGHT)
             .padding(end = if (compact) SlateSpace.s4 else SlateSpace.s2)
-            .alpha(if (isPast && !replayable) 0.45f else 1f),
+            .then(if (isPast && !replayable) Modifier.alpha(0.45f) else Modifier),
         shape = if (compact) SlateShapes.sm else SlateShapes.md,
         containerColor = when {
             isNow -> colors.cardElevated
@@ -808,21 +910,31 @@ private fun ProgrammeCell(
     ) { isFocused ->
         val inverted = compact && isFocused
         if (inverted) Box(Modifier.matchParentSize().background(colors.ctaPrimaryBg))
-        // Sticky-pin title & metadata to the visible left edge when the cell starts before hScroll.value
+        // The title and time stay at the visible left edge when the cell starts before it. Derived, so that a
+        // scroll touches only the cells crossing that edge. While it moves, their text is laid out again only
+        // every so often.
+        val widthPx = with(LocalDensity.current) { width.roundToPx() }
+        val stepPx = with(LocalDensity.current) { STICKY_STEP.roundToPx() }
+        val inset = remember(hScroll, cellStartPx, widthPx) {
+            derivedStateOf { (hScroll.value - cellStartPx).coerceIn(0, widthPx) }
+        }
+        val measureInset = remember(inset, stepPx) {
+            derivedStateOf {
+                if (hScroll.isScrollInProgress) (inset.value + stepPx - 1) / stepPx * stepPx else inset.value
+            }
+        }
         Column(
             modifier = Modifier
                 .layout { measurable, constraints ->
-                    val minVisiblePx = minOf(constraints.maxWidth, 32.dp.roundToPx())
-                    val leftInsetPx = (hScroll.value - cellStartPx)
-                        .coerceIn(0, (constraints.maxWidth - minVisiblePx).coerceAtLeast(0))
+                    val maxInset = (constraints.maxWidth - 32.dp.roundToPx()).coerceAtLeast(0)
                     val placeable = measurable.measure(
                         constraints.copy(
                             minWidth = 0,
-                            maxWidth = (constraints.maxWidth - leftInsetPx).coerceAtLeast(0),
+                            maxWidth = constraints.maxWidth - measureInset.value.coerceAtMost(maxInset),
                         ),
                     )
                     layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.placeRelative(leftInsetPx, 0)
+                        placeable.placeRelative(inset.value.coerceAtMost(maxInset), 0)
                     }
                 }
                 .padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s6),
@@ -845,19 +957,19 @@ private fun ProgrammeCell(
     }
 }
 
-private fun clock(ms: Long): String = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(ms))
+// One formatter each: every cell shows two times, and making a formatter costs more than drawing the cell
+private val CLOCK = DateTimeFormatter.ofPattern("h:mm a")
+private val WEEKDAY = DateTimeFormatter.ofPattern("EEE")
 
-private fun weekday(ms: Long): String = SimpleDateFormat("EEE", Locale.getDefault()).format(Date(ms))
+private fun local(ms: Long): ZonedDateTime = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
 
-private fun isMidnight(ms: Long): Boolean =
-    Calendar.getInstance().run {
-        timeInMillis = ms
-        get(Calendar.HOUR_OF_DAY) == 0 && get(Calendar.MINUTE) == 0
-    }
+private fun clock(ms: Long): String = CLOCK.format(local(ms))
 
-private fun dayPrefix(ms: Long, nowMs: Long): String {
-    val day = SimpleDateFormat("yyyyMMdd", Locale.US)
-    return if (day.format(Date(ms)) == day.format(Date(nowMs))) "" else "${weekday(ms)} "
-}
+private fun weekday(ms: Long): String = WEEKDAY.format(local(ms))
+
+private fun isMidnight(ms: Long): Boolean = local(ms).run { hour == 0 && minute == 0 }
+
+private fun dayPrefix(ms: Long, nowMs: Long): String =
+    if (local(ms).toLocalDate() == local(nowMs).toLocalDate()) "" else "${weekday(ms)} "
 
 private fun timeRange(prog: GuideProgrammeModel): String = "${clock(prog.startMs)} – ${clock(prog.endMs)}"

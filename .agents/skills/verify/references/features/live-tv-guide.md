@@ -14,6 +14,7 @@
 
 ## D-pad & runtime checks
 - **Guide rail exit & layout:** `DPAD_LEFT` walks back through past shows; at the oldest one it exits to the left sidebar rail (never trapping or bouncing upward to tabs). Over playback it stays in the grid. Time header sits directly above row 0 with no dead gap or clipped top row; in-progress program titles stay legible pinned to the visible left edge; vertical moves keep the timeline window steady across channels.
+- **Held keys in the guide:** Holding Up or Down moves one row per repeat and stays at the same time, even past rows that are still loading; a row with nothing at that time takes the nearest show. One Left moves one show, also when it scrolls far. Focus is always visible: never on the channel column.
 - **Start over from live:** appears with catch-up or an on-demand match for the current show.
 - **Catch-up:** `OK` on a replayable past cell starts it; moving `UP`/`DOWN` while in the past keeps the focused cell on screen, including on rows without data that far back.
 - **Category filtering:** On `Channels`, switching category chips updates the channel list, resets scroll to top, and keeps focus valid.

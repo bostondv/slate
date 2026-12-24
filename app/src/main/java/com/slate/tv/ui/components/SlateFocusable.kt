@@ -141,18 +141,18 @@ fun SlateFocusableCard(
         onFocusChanged?.invoke(isFocused)
     }
 
-    val scaleState = animateFloatAsState(
-        targetValue = if (isFocused) focusScale else 1f,
-        animationSpec = tween(
-            durationMillis = if (reducedMotion) 0 else 160,
-            easing = LinearOutSlowInEasing,
-        ),
-        label = "SlateCardScale",
-    )
-
     val outside = focusScale > 1f
-    Box(
-        modifier = modifier
+    // Cells that don't grow (the guide has dozens) skip the animation and the extra layer
+    val growing = if (!outside) Modifier else {
+        val scaleState = animateFloatAsState(
+            targetValue = if (isFocused) focusScale else 1f,
+            animationSpec = tween(
+                durationMillis = if (reducedMotion) 0 else 160,
+                easing = LinearOutSlowInEasing,
+            ),
+            label = "SlateCardScale",
+        )
+        Modifier
             .zIndex(if (isFocused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
@@ -161,7 +161,7 @@ fun SlateFocusableCard(
             }
             .drawWithContent {
                 drawContent()
-                if (isFocused && outside) {
+                if (isFocused) {
                     val stroke = SlateSize.focusBorder.toPx()
                     val out = SlateSize.focusGap.toPx() + stroke / 2f
                     val radius = SlateRadius.md.toPx() + out
@@ -174,6 +174,10 @@ fun SlateFocusableCard(
                     )
                 }
             }
+    }
+    Box(
+        modifier = modifier
+            .then(growing)
             .clip(shape)
             .background(containerColor)
             .then(
