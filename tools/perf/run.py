@@ -187,14 +187,15 @@ def set_up(device, mock_url, fresh):
     """Loads the mock playlist if needed. Returns the first-sync measurement when one ran."""
     if fresh:
         device.shell("pm clear %s" % APP)
-    device.hook("--es cmd quiet --ez on true")
     status = device.hook("--es cmd status")
     if status["movies"] > 0 and status["lastSyncMs"] > 0:
-        # A fresh install makes the next launch re-sync even in quiet mode; let that finish now
-        device.shell("am start -W -n %s/com.slate.tv.MainActivity" % APP)
-        time.sleep(5)
-        if device.hook("--es cmd status")["syncing"]:
-            print("waiting for the post-install sync...")
+        # Slate refreshes once after an update, as soon as nobody is using it. Do that now, not mid-run
+        updated = re.search(r"lastUpdateTime=(.+)", device.shell("dumpsys package %s" % APP))
+        installed = device.shell("date -d '%s' +%%s" % updated.group(1).strip()).strip() if updated else "0"
+        if int(installed or 0) * 1000 > status["lastSyncMs"]:
+            print("refreshing once after the install...")
+            device.hook("--es cmd sync")
+            time.sleep(2)
             wait_for_sync(device)
         return None
     print("first sync of the mock playlist...")
@@ -369,9 +370,7 @@ def main():
             data()
         for name in names:
             if name == "startup":
-                device.hook("--es cmd quiet --ez on false")
                 results["journeys"]["startup"] = measure_startup(device, args.iterations, args.compilation)
-                device.hook("--es cmd quiet --ez on true")
                 save()
                 if args.data or args.journeys == "all":
                     data()

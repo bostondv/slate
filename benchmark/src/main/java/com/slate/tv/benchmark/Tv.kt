@@ -135,7 +135,8 @@ object Tv {
         }
         check(at == want) { "could not reach $destination: rail index $at, focus ${focusedLabels()}" }
         press(KeyEvent.KEYCODE_DPAD_CENTER, 400)
-        awaitContentFocus()
+        // An empty Library has nothing to focus, so focus stays on the sidebar there
+        if (destination != "Library") awaitContentFocus()
         SystemClock.sleep(settleMs)
     }
 

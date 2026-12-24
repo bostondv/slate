@@ -54,23 +54,6 @@ private object Hooks {
     @Volatile private var bench = JSONObject()
     @Volatile private var setupError: String? = null
 
-    /**
-     * Every launch re-syncs the playlist. Idle journeys need that off, so in quiet mode the repository
-     * is told it just refreshed; journeys that want a sync ask for one.
-     */
-    fun applyQuiet(app: SlateApp): Boolean {
-        if (!app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("quiet", false)) return false
-        return runCatching {
-            app.repository.javaClass.getDeclaredField("lastStartupRefreshMs").apply { isAccessible = true }
-                .setLong(app.repository, System.currentTimeMillis())
-        }.onFailure { Log.e("SlatePerf", "quiet mode unavailable: ${it.javaClass.simpleName}") }.isSuccess
-    }
-
-    fun setQuiet(app: SlateApp, quiet: Boolean) {
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("quiet", quiet).commit()
-        applyQuiet(app)
-    }
-
     /** Main thread, after Application.onCreate. */
     fun install(app: SlateApp) {
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("mock", null)?.let { rewriteImages(app, it) }
@@ -206,7 +189,6 @@ class PerfHookReceiver : BroadcastReceiver() {
         when (intent.getStringExtra("cmd")) {
             "setup" -> Hooks.setup(app, requireNotNull(intent.getStringExtra("mock")), intent.getBooleanExtra("demo", false))
             "sync" -> Hooks.sync(app)
-            "quiet" -> Hooks.setQuiet(app, intent.getBooleanExtra("on", true))
             "bench" -> Hooks.bench(app)
         }
         resultData = Hooks.status(app)
@@ -221,7 +203,6 @@ class PerfInitProvider : ContentProvider() {
         (app as Application).registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) {
                 Hooks.install(app)
-                Hooks.applyQuiet(app)
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
