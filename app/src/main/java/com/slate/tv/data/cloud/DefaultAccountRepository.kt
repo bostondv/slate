@@ -338,8 +338,9 @@ class DefaultAccountRepository(
     }
 
     private suspend fun freeCheck(playlist: PlaylistConfigEntity, move: Boolean): CloudResponse? {
-        val tag = tagFor(playlist)
+        // Inside quietly: broken secure storage must never cost anyone their TV
         return quietly {
+            val tag = tagFor(playlist)
             transport.call(
                 "POST",
                 "/v1/free/check",

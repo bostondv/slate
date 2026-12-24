@@ -40,7 +40,12 @@ class AccountSyncTest {
     private val tvs = ArrayList<Tv>()
 
     /** One TV: its own database, secrets and clock, which may be wrong. */
-    private inner class Tv(val name: String, var clockError: Long = 0, playStore: Boolean = false) {
+    private inner class Tv(
+        val name: String,
+        var clockError: Long = 0,
+        playStore: Boolean = false,
+        secrets: SecretStore = MemorySecretStore(),
+    ) {
         val db = Room.inMemoryDatabaseBuilder(context, SlateDatabase::class.java).allowMainThreadQueries().build()
         val settings = HashMap<String, String>()
         private val actions = object : SyncActions {
@@ -55,7 +60,7 @@ class AccountSyncTest {
         val account = DefaultAccountRepository(
             config = CloudConfig("https://account.example", cloud.publicKeys, playStore, "1", "TV", "android-$name"),
             transport = cloud.transport(),
-            secrets = MemorySecretStore(),
+            secrets = secrets,
             prefs = context.getSharedPreferences("account_$name", Context.MODE_PRIVATE).also { it.edit().clear().commit() },
             database = db,
             actions = actions,
@@ -294,6 +299,29 @@ class AccountSyncTest {
         a.link()
         a.save("MOVIE:tmdb:9")
         withTimeout(10_000) { while (cloud.recordsIn("saved") == 0) delay(50) }
+    }
+
+    @Test
+    fun `broken secure storage skips the free check instead of crashing`() = runBlocking<Unit> {
+        val crashes = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> crashes += e }
+        try {
+            val broken = object : SecretStore {
+                override fun get(name: String): String? = null
+                override fun put(name: String, value: String?) = throw java.security.KeyStoreException("no key")
+            }
+            val a = Tv("broken", secrets = broken).also { tvs += it }
+            a.addPlaylist("one")
+            cloud.limitsEnforced = true
+            a.account.onForeground()
+            delay(1_000)
+            assertEquals(emptyList<Throwable>(), crashes.toList())
+            assertNull(a.account.limitPrompt.value)
+            assertEquals(1, a.db.playlistDao().getActivePlaylists().size)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
     }
 
     @Test
