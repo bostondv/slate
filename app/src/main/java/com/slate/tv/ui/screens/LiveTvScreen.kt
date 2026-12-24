@@ -71,7 +71,7 @@ import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.ChannelLogoBadge
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateEmptyState
-import com.slate.tv.ui.components.SlateFilterChip
+import com.slate.tv.ui.components.SlateTab
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
@@ -195,11 +195,12 @@ fun LiveTvScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusGroup(),
-                contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s12),
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                // Same left edge and spacing as the tabs above
+                contentPadding = PaddingValues(start = SlateSpace.s24, end = SlateSize.edgeEnd, bottom = SlateSpace.s12),
+                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
             ) {
                 items(categories, key = { it.key }) { category ->
-                    SlateFilterChip(
+                    SlateTab(
                         label = LiveCuration.cleanCategoryName(category.name),
                         selected = selectedCategoryKey == category.key,
                         onClick = { selectedCategoryKey = category.key },

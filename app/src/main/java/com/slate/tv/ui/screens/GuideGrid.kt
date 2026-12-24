@@ -396,6 +396,7 @@ private fun GuideFocusHeader(focused: Pair<GuideChannelModel, GuideProgrammeMode
             .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s10),
     ) {
         val (channel, prog) = focused ?: return@Column
+        Text(text = prog.title, style = type.rowHeading, color = colors.inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             text = "${channel.name} · ${dayPrefix(prog.startMs, nowMs)}${timeRange(prog)}" + when {
                 prog.endMs <= nowMs && canReplay(channel, prog, nowMs) -> " · Replay available"
@@ -405,7 +406,6 @@ private fun GuideFocusHeader(focused: Pair<GuideChannelModel, GuideProgrammeMode
             style = type.metaTabular,
             color = colors.inkSecondary,
         )
-        Text(text = prog.title, style = type.rowHeading, color = colors.inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (prog.description.isNotBlank()) {
             Text(text = prog.description, style = type.bodySynopsis, color = colors.inkSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

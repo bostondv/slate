@@ -231,25 +231,3 @@ fun SlateActionButton(
         content(if (isFocused) colors.ctaPrimaryInk else colors.inkPrimary)
     }
 }
-
-/** A choice along a row. Looks and behaves as a text tab: underline when chosen, white when focused. */
-@Suppress("UNUSED_PARAMETER")
-@Composable
-fun SlateFilterChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    accentHex: Long? = null,
-    horizontalPadding: Dp = 14.dp,
-) {
-    SlateTab(
-        label = label,
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.alpha(if (enabled) 1f else 0.45f),
-        accentHex = accentHex,
-        enabled = enabled,
-    )
-}
