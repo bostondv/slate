@@ -228,7 +228,7 @@ class SlateViewModel(
                         target = target,
                         verifyProfileId = gate.guardian.id,
                         title = "Enter ${gate.guardian.name}'s PIN",
-                        subtitle = "To choose ${target.name}'s channels",
+                        subtitle = "To choose channels for ${target.name}",
                     ),
                     pinErrorMessage = null,
                 )

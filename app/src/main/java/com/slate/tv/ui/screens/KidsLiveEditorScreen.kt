@@ -112,7 +112,7 @@ fun KidsLiveEditorScreen(
             modifier = Modifier.padding(start = EditorEdge, top = SlateSize.edgeTop),
         )
         Text(
-            text = "${formatCount(allowed)} channels allowed",
+            text = "${formatCount(allowed)} ${if (allowed == 1) "channel" else "channels"} allowed",
             style = SlateTheme.typography.metaTabular,
             color = colors.inkMuted,
             modifier = Modifier.padding(start = EditorEdge, top = SlateSpace.s4),
