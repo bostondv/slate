@@ -1,8 +1,8 @@
 # Home & Shelves
 
 ## What exists
-- Full-bleed `16:9` centered Hero stage (featured title, metadata, concise synopsis, `Play` and `More Info` actions) above type-pure horizontal shelves (`Continue Watching`, `On TV Right Now`, Movies shelves, Series shelves).
-- Each horizontal shelf contains exclusively one media type (`Live TV`, `Movies`, or `Series`) and preserves its horizontal scroll position during vertical browsing.
+- Picture with title, facts, `Play`/`Watch` (or `Resume`) and `Details`, above type-pure shelves. Cards carry no text; one caption line under the focused row names the card.
+- Sync and sync errors show as one quiet line bottom-left that never moves content. While loading, matte placeholders.
 
 ## Entry points
 - Cold start (when ≥1 playlist is configured).
