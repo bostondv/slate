@@ -478,6 +478,7 @@ fun SlateRootApp(
                 onPlayLive = { channelKey -> viewModel.playLive(channelKey) },
                 onPlayRequest = { request -> viewModel.playRequest(request) },
                 onFavoriteChanged = viewModel::onFavoriteChanged,
+                onWatchFromBeginningVod = { vodItemKey -> viewModel.playVodFromBeginning(vodItemKey) },
                 isKidsProfile = activeProfile?.isKids == true,
                 onLiveChannelDead = { channelKey -> viewModel.markLiveChannelDead(channelKey) },
                 modifier = Modifier.trapFocus(),

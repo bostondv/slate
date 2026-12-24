@@ -597,7 +597,6 @@ class SlateViewModel(
     /** A channel was starred from the player, so Live TV reloads when it closes. */
     fun onFavoriteChanged() {
         favoritesChanged = true
-        cachedLiveChannels = emptyList()
     }
 
     fun exitPlayback() {

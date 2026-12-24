@@ -4,6 +4,7 @@ import com.slate.tv.domain.SourceOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlayerPanelModelTest {
@@ -14,12 +15,27 @@ class PlayerPanelModelTest {
         ui: PlayerUiState,
         kind: PlayerKind = PlayerKind.MOVIE,
         canSleepToEnd: Boolean = true,
-    ) = panelColumns(kind, emptyList<SourceOption>(), ui, SleepOption.OFF, canSleepToEnd)
+        onlineSearch: Boolean = true,
+    ) = panelColumns(kind, emptyList<SourceOption>(), ui, SleepOption.OFF, canSleepToEnd, onlineSearch)
 
     private val withSubtitles = PlayerUiState(
         audioTracks = listOf(track("English · AAC Stereo", "AAC", selected = true)),
         subtitleTracks = listOf(track("English · SRT", selected = true)),
     )
+
+    @Test
+    fun onlineSearchAndItsCreditHideWithoutOpenSubtitles() {
+        val offered = columns(withSubtitles).first()
+        assertEquals(OPENSUBTITLES_CREDIT, offered.note)
+        assertTrue(offered.rows.any { it.choice == PanelChoice.SearchOnline })
+
+        val hidden = columns(withSubtitles, onlineSearch = false).first()
+        assertNull(hidden.note)
+        assertTrue(hidden.rows.none { it.choice == PanelChoice.SearchOnline })
+
+        val noTracks = columns(PlayerUiState(), onlineSearch = false)
+        assertTrue(noTracks.none { it.column == PanelColumn.SUBTITLES })
+    }
 
     @Test
     fun movieShowsEveryColumnInOrder() {

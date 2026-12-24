@@ -38,7 +38,16 @@ sealed interface PanelChoice {
 
 data class PanelRow(val label: String, val detail: String, val selected: Boolean, val choice: PanelChoice)
 
-data class PanelColumnUi(val column: PanelColumn, val title: String, val rows: List<PanelRow>) {
+/** OpenSubtitles requires the credit wherever its search or results are offered. */
+const val OPENSUBTITLES_CREDIT = "Subtitles provided by OpenSubtitles.com"
+
+/** [note] is plain text under the title; focus never lands on it. */
+data class PanelColumnUi(
+    val column: PanelColumn,
+    val title: String,
+    val rows: List<PanelRow>,
+    val note: String? = null,
+) {
     fun info() = PanelColumnInfo(column, rows.size, rows.indexOfFirst { it.selected }.coerceAtLeast(0))
 }
 
@@ -61,6 +70,7 @@ fun panelColumns(
     ui: PlayerUiState,
     sleep: SleepOption,
     canSleepToEnd: Boolean,
+    onlineSearch: Boolean,
 ): List<PanelColumnUi> = buildList {
     val external = ui.activeExternalSubtitleLabel?.takeIf { ui.subtitlesEnabled }
     // A loaded online subtitle shows up as a track too; it is listed once, as the search result
@@ -68,7 +78,9 @@ fun panelColumns(
     val selectedTrack = embedded.firstOrNull { ui.subtitlesEnabled && external == null && it.isSelected }
     val subtitlesShowing = ui.subtitlesEnabled && (external != null || ui.subtitleTracks.any { it.isSelected })
 
-    if (kind != PlayerKind.LIVE || ui.subtitleTracks.isNotEmpty()) {
+    val offersOnline = onlineSearch && kind != PlayerKind.LIVE
+    // Without online search, a file with no subtitles has nothing to choose
+    if (offersOnline || ui.subtitleTracks.isNotEmpty()) {
         val rows = buildList {
             add(PanelRow("Off", "", !subtitlesShowing, PanelChoice.SubtitlesOff))
             embedded.forEach { track ->
@@ -82,7 +94,7 @@ fun panelColumns(
                     ),
                 )
             }
-            if (kind != PlayerKind.LIVE) {
+            if (offersOnline) {
                 ui.externalSubtitles.forEach { result ->
                     val name = result.releaseName.ifBlank { result.fileName }
                     add(
@@ -102,7 +114,7 @@ fun panelColumns(
                 add(PanelRow("Find more online", status, false, PanelChoice.SearchOnline))
             }
         }
-        add(PanelColumnUi(PanelColumn.SUBTITLES, "Subtitles", rows))
+        add(PanelColumnUi(PanelColumn.SUBTITLES, "Subtitles", rows, OPENSUBTITLES_CREDIT.takeIf { offersOnline }))
     }
 
     if (ui.audioTracks.isNotEmpty()) {

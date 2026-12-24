@@ -2,8 +2,8 @@
 
 ## What exists
 - Fullscreen playback for Movies, Series and Live TV on Media3 (with FFmpeg audio decode), with LibVLC fallback and a `VLC` label while it is in use.
-- **Player line:** title and timeline (live: previous, current and next show). Under it a controls row: `Start over`, `-10s`, `Play`/`Pause`, `+10s`, previous/next episode and `Episodes` for movies and series; `Guide`, `Channels`, last channel, favorite and catch-up `Start over` for live; `Subtitles`, `Audio` and `Source` on the right. Buttons that would do nothing are left out.
-- **Settings panel:** columns for Subtitles (embedded, off, `Search OpenSubtitles`), Audio, Source (with engine switch), Speed, Picture size, Sleep timer and Subtitle timing. A column the current engine or stream cannot honour is hidden. Speed, picture size and sleep timer reset with each playback session.
+- **Player line:** title and timeline (live: previous, current and next show). Under it a controls row: `Start over`, `-10s`, `Play`/`Pause`, `+10s`, previous/next episode and `Episodes` for movies and series; `Guide`, `Channels`, last channel, favorite and `Start over` for live (replays with catch-up, otherwise plays the on-demand match from the start); `Subtitles`, `Audio` and `Source` on the right. Buttons that would do nothing are left out.
+- **Settings panel:** columns for Subtitles (embedded, off, and online search with its OpenSubtitles.com credit; the search is absent in builds without an OpenSubtitles key), Audio, Source (with engine switch), Speed, Picture size, Sleep timer and Subtitle timing. A column the current engine or stream cannot honour is hidden. Speed, picture size and sleep timer reset with each playback session.
 - **Rows and overlays:** episode row by season, channel row by group, the guide over live playback, `Up Next` countdown, error card, and a large pause icon while paused.
 - **Interruptions:** Home or an app switch saves progress and releases the stream; movies and episodes return paused at the same place, live and catch-up reopen once. Dialogs and the voice panel do not release. A live stream that ends cleanly reconnects a few times, then shows the error card.
 

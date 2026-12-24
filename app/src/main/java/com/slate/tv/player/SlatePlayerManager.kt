@@ -1039,7 +1039,6 @@ class SlatePlayerManager(
         showTransientStatus("Loaded subtitle: ${langTag.uppercase(Locale.US)}")
     }
 
-    /** Synchronously stops playback, clears media items, and releases the player and internal jobs. */
     /** Gives up the provider connection while the app is out of sight, keeping the playback session. */
     fun releaseForBackground() {
         runOnMain {
@@ -1087,6 +1086,7 @@ class SlatePlayerManager(
         }
     }
 
+    /** Synchronously stops playback, clears media items, and releases the player and internal jobs. */
     fun stopAndRelease() {
         runOnMain {
             inBackground = false

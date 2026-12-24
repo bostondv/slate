@@ -48,6 +48,7 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.slate.tv.data.remote.OpenSubtitlesAccount
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.LiveCardModel
@@ -93,6 +94,8 @@ fun PlayerScreen(
     onPlayLive: (channelKey: String) -> Unit = {},
     onPlayRequest: (PlaybackRequest) -> Unit = {},
     onFavoriteChanged: () -> Unit = {},
+    /** Plays the on-demand copy of what is on, for channels without catch-up. */
+    onWatchFromBeginningVod: (String) -> Unit = {},
     isKidsProfile: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -383,11 +386,12 @@ fun PlayerScreen(
     }
     val previous = previousEpisode(seasons, request.episodeId)
     val next = request.nextEpisode
-    val canStartOver = channel?.canReplay(programmes.current, nowMs) == true
+    val canReplayNow = channel?.canReplay(programmes.current, nowMs) == true
+    val onDemandCopy = channel?.matchedVodItemKey?.takeIf { it.isNotBlank() }
     val controls = playerControls(
         kind = kind,
         hasLastChannel = lastChannel != null,
-        canStartOver = canStartOver,
+        canStartOver = canReplayNow || onDemandCopy != null,
         canFavorite = channel != null && !isKidsProfile,
         hasPrevious = previous != null,
         hasNext = next != null,
@@ -405,6 +409,7 @@ fun PlayerScreen(
         uiState,
         sleep.option,
         canSleepToEnd = kind != PlayerKind.LIVE || programmes.current != null,
+        onlineSearch = OpenSubtitlesAccount.current?.available == true,
     )
 
     fun choose(choice: PanelChoice) {
@@ -477,7 +482,8 @@ fun PlayerScreen(
                 PlayerControl.PREVIOUS_EPISODE -> previous?.let { playEpisode(it) }
                 PlayerControl.NEXT_EPISODE -> next?.let { playEpisode(it) }
                 PlayerControl.LAST_CHANNEL -> lastChannel?.let { tune(it.channelKey) }
-                PlayerControl.LIVE_START_OVER -> replay(programmes.current)
+                PlayerControl.LIVE_START_OVER ->
+                    if (canReplayNow) replay(programmes.current) else onDemandCopy?.let(onWatchFromBeginningVod)
                 PlayerControl.FAVORITE -> channel?.let {
                     scope.launch {
                         favorite = repository.toggleFavoriteChannel(it.channelKey)

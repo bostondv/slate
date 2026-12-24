@@ -99,6 +99,15 @@ private fun PanelColumnList(column: PanelColumnUi, focusedRow: Int?, onChoose: (
             color = colors.inkPrimary,
             modifier = Modifier.padding(start = SlateSpace.s14, bottom = SlateSpace.s8),
         )
+        column.note?.let {
+            Text(
+                text = it,
+                style = playerText(12, FontWeight.Normal),
+                color = colors.inkSecondary,
+                maxLines = 1,
+                modifier = Modifier.padding(start = SlateSpace.s14, bottom = SlateSpace.s8),
+            )
+        }
         LazyColumn(state = listState, userScrollEnabled = false) {
             itemsIndexed(column.rows) { index, row ->
                 val focused = index == focusedRow
