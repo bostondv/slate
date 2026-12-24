@@ -95,7 +95,7 @@ fun displayRowTitle(title: String): String =
     } ?: title
 
 private val BareMinutes = Regex("""^(\d+)m$""")
-private val PlayLabels = mapOf("Play Movie" to "Play", "Watch Series" to "Watch", "Watch Live" to "Watch")
+private val PlayLabels = mapOf("Play Movie" to "Play", "Watch Series" to "Play", "Watch Live" to "Watch")
 
 /** "151m" (as the row engine writes it) to "2h 31m". Anything else passes through. */
 fun displayLength(label: String): String =

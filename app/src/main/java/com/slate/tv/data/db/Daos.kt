@@ -741,11 +741,17 @@ interface EpgDao {
     @Query("DELETE FROM epg_programmes WHERE id <= :maxId AND epgChannelId IN (:channelIds)")
     suspend fun deleteUpToId(maxId: Long, channelIds: List<String>)
 
+    /**
+     * Programmes overlapping the window for channels the viewer has, in start order per channel.
+     * The `+` keeps SQLite off the endEpochMs index, which would visit every future programme;
+     * the (epgChannelId, startEpochMs, endEpochMs) index visits only the ones in the window.
+     */
     @Query(
         """
         SELECT * FROM epg_programmes
-        WHERE endEpochMs > :windowStartMs AND startEpochMs <= :windowEndMs
-        ORDER BY startEpochMs ASC
+        WHERE epgChannelId IN (SELECT epgChannelId FROM live_channels WHERE epgChannelId != '')
+        AND +endEpochMs > :windowStartMs AND startEpochMs <= :windowEndMs
+        ORDER BY epgChannelId, startEpochMs
         """,
     )
     suspend fun getProgrammesInWindow(windowStartMs: Long, windowEndMs: Long): List<EpgProgrammeEntity>

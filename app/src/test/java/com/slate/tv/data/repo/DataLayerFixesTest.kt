@@ -1,5 +1,6 @@
 package com.slate.tv.data.repo
 
+import com.slate.tv.data.db.EpgProgrammeEntity
 import android.app.Application
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.domain.CatalogSubTab
@@ -98,6 +99,25 @@ class DataLayerFixesTest {
         }
         val live = repo.getLiveCategories().first { it.playlistId == b.id }
         assertEquals(listOf("B Two"), repo.getLiveChannels(LiveSubTab.CATEGORIES, live.key).map { it.channelName })
+    }
+
+    @Test
+    fun `now and next reads only the programmes in its window`() = runBlocking {
+        h.addXtream("a")
+        repo.syncAll()
+        val now = System.currentTimeMillis()
+        val hour = 3600_000L
+        db.epgDao().insertBatch(
+            listOf(
+                EpgProgrammeEntity(epgChannelId = "epg1", title = "Over", description = "", startEpochMs = now - 9 * hour, endEpochMs = now - 8 * hour),
+                EpgProgrammeEntity(epgChannelId = "epg1", title = "All day", description = "", startEpochMs = now - 20 * hour, endEpochMs = now + 9 * hour),
+                EpgProgrammeEntity(epgChannelId = "epg1", title = "Tomorrow", description = "", startEpochMs = now + 20 * hour, endEpochMs = now + 21 * hour),
+                EpgProgrammeEntity(epgChannelId = "nobody has this", title = "Unused", description = "", startEpochMs = now - 1, endEpochMs = now + hour),
+            ),
+        )
+        val titles = db.epgDao().getProgrammesInWindow(now, now + 3 * hour).map { it.title }
+        assertTrue("All day" in titles)
+        assertTrue(titles.none { it == "Over" || it == "Tomorrow" || it == "Unused" })
     }
 
     @Test

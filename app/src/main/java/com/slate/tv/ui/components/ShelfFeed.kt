@@ -277,7 +277,7 @@ fun MediaCardModel.toHeroStageModel(): HeroStageModel {
         lengthLabel = episode.ifBlank { if (mediaType == MediaType.MOVIE) formatRuntime(runtime) else "" },
         qualityBadge = qualityBadge,
         synopsis = synopsis,
-        playLabel = if (progressFraction > 0.02f) "Resume" else "Watch",
+        playLabel = if (progressFraction > 0.02f) "Resume" else "Play",
         sourceCount = sourceCount,
         techReadout = techReadout,
         backdropUrl = backdropUrl.ifBlank { posterUrl },
