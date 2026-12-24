@@ -1,5 +1,10 @@
 package com.slate.tv.ui.components
 
+import coil.memory.MemoryCache
+import coil.imageLoader
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +69,17 @@ fun Modifier.progressLine(
     }
 }
 
+private fun imageKey(url: String, widthPx: Int, heightPx: Int) = MemoryCache.Key("$url#${widthPx}x$heightPx")
+
+/** The picture if it is already in memory, so a card can draw it without starting a request. */
+@Composable
+fun rememberLoadedImage(url: String, widthPx: Int, heightPx: Int): ImageBitmap? {
+    val context = LocalContext.current
+    return remember(url, widthPx, heightPx) {
+        if (url.isBlank()) null else context.imageLoader.memoryCache?.get(imageKey(url, widthPx, heightPx))?.bitmap?.asImageBitmap()
+    }
+}
+
 /** An image decoded at the size it is drawn, never larger. */
 @Composable
 fun SizedImage(
@@ -75,11 +91,22 @@ fun SizedImage(
     contentDescription: String? = null,
     onError: () -> Unit = {},
 ) {
+    val loaded = rememberLoadedImage(url, widthPx, heightPx)
+    if (loaded != null) {
+        Image(bitmap = loaded, contentDescription = contentDescription, contentScale = contentScale, modifier = modifier)
+        return
+    }
+    // Once started a load is never taken back, so only cards that haven't started watch the key
+    val started = remember(url) { booleanArrayOf(false) }
+    if (!started[0] && HeldScroll.active) return
+    started[0] = true
+
     val context = LocalContext.current
     val request = remember(url, widthPx, heightPx) {
         ImageRequest.Builder(context)
             .data(url)
             .size(widthPx, heightPx)
+            .memoryCacheKey(imageKey(url, widthPx, heightPx))
             .crossfade(false)
             .build()
     }
@@ -102,6 +129,7 @@ fun PosterCard2x3(
 ) {
     val colors = SlateTheme.colors
     var imageFailed by remember(card.posterUrl) { mutableStateOf(false) }
+    val posterReady = rememberLoadedImage(card.posterUrl, 232, 348) != null
 
     SlateFocusableCard(
         onClick = onClick,
@@ -117,17 +145,19 @@ fun PosterCard2x3(
                 .progressLine(card.progressFraction, colors.inkPrimary, colors.canvas.copy(alpha = 0.6f), inset = 6.dp),
         ) {
             // The title stands in while the poster loads, and for good when there is none
-            Text(
-                text = card.title,
-                style = SlateTheme.typography.cardTitle,
-                color = colors.inkSecondary,
-                textAlign = TextAlign.Center,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(SlateSpace.s10),
-            )
+            if (!posterReady) {
+                Text(
+                    text = card.title,
+                    style = SlateTheme.typography.cardTitle,
+                    color = colors.inkSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(SlateSpace.s10),
+                )
+            }
             if (card.posterUrl.isNotBlank() && !imageFailed) {
                 SizedImage(
                     url = card.posterUrl,

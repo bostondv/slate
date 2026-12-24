@@ -77,6 +77,8 @@ class SlateApp : Application(), ImageLoaderFactory {
                     .build()
             }
             .respectCacheHeaders(false)
+            // Posters decoded four at a time took the GPU and CPU from the scroll they were for
+            .bitmapFactoryMaxParallelism(2)
             .crossfade(false)
             .build()
 

@@ -14,6 +14,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.time.LocalDateTime
+import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.zip.GZIPInputStream
@@ -41,7 +42,7 @@ class XmltvParser(
 
         okHttpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IOException("XMLTV download failed (${response.code}) for $xmltvUrl")
+                throw IOException("XMLTV download failed (${response.code})")
             }
             val body = response.body ?: throw IOException("Empty XMLTV response")
             return parseStream(
@@ -79,7 +80,12 @@ class XmltvParser(
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(InputStreamReader(effectiveStream, StandardCharsets.UTF_8))
 
-        val batch = ArrayList<EpgProgrammeEntity>(batchSize)
+        // The same titles air on many channels all day, so clean and match each one once
+        val titles = object : LinkedHashMap<String, CleanTitle>(1024, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CleanTitle>?) = size > TITLE_CACHE_SIZE
+        }
+
+        var batch = ArrayList<EpgProgrammeEntity>(batchSize)
         var totalInserted = 0
 
         var inTargetProgramme = false
@@ -151,26 +157,27 @@ class XmltvParser(
                     val tag = parser.name.orEmpty()
                     if (tag == "programme") {
                         if (inTargetProgramme && currentTitle.isNotBlank()) {
-                            val cleanedTitle = TextCleaner.clean(cleanEpgText(currentTitle))
-                            val cleanedDesc = TextCleaner.clean(cleanEpgText(currentDesc))
-                            if (cleanedTitle.isNotBlank()) {
-                                val matchedMovie = movieMatcher?.invoke(cleanedTitle)
+                            val title = titles.getOrPut(currentTitle) {
+                                val cleaned = cleanText(currentTitle)
+                                CleanTitle(cleaned, if (cleaned.isBlank()) null else movieMatcher?.invoke(cleaned))
+                            }
+                            if (title.text.isNotBlank()) {
                                 batch.add(
                                     EpgProgrammeEntity(
                                         epgChannelId = currentChannelId,
-                                        title = cleanedTitle,
-                                        description = cleanedDesc,
+                                        title = title.text,
+                                        description = cleanText(currentDesc),
                                         startEpochMs = currentStartMs,
                                         endEpochMs = currentEndMs,
                                         iconUrl = currentIcon,
-                                        matchedTmdbId = matchedMovie?.first,
-                                        matchedBackdropUrl = matchedMovie?.second.orEmpty(),
+                                        matchedTmdbId = title.movie?.first,
+                                        matchedBackdropUrl = title.movie?.second.orEmpty(),
                                     ),
                                 )
                                 totalInserted++
                                 if (batch.size >= batchSize) {
-                                    onBatch(batch.toList())
-                                    batch.clear()
+                                    onBatch(batch)
+                                    batch = ArrayList(batchSize)
                                 }
                             }
                         }
@@ -185,10 +192,12 @@ class XmltvParser(
         }
 
         if (batch.isNotEmpty()) {
-            onBatch(batch.toList())
+            onBatch(batch)
         }
         return totalInserted
     }
+
+    private class CleanTitle(val text: String, val movie: Pair<Int, String>?)
 
     private fun isGzipStream(buffered: BufferedInputStream): Boolean {
         buffered.mark(2)
@@ -200,6 +209,7 @@ class XmltvParser(
 
     companion object {
         const val DEFAULT_BATCH_SIZE = 500
+        private const val TITLE_CACHE_SIZE = 8_192
         private const val PAST_WINDOW_MS = 2L * 3600L * 1000L
         private const val CATCH_UP_PAST_WINDOW_MS = 3L * 24L * 3600L * 1000L
         private const val FUTURE_WINDOW_MS = 48L * 3600L * 1000L
@@ -208,7 +218,58 @@ class XmltvParser(
         private val COMPACT_DT_14 = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
         private val COMPACT_DT_12 = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
 
+        /** Runs the clean-up patterns only on text that has something for them to change. */
+        internal fun cleanText(raw: String): String =
+            if (isPlain(raw)) raw.trim() else TextCleaner.clean(cleanEpgText(raw))
+
+        /** ASCII, no run of spaces, and no doubled full stop. */
+        private fun isPlain(text: String): Boolean {
+            var previous = ' '
+            var afterStop = false
+            for (i in text.indices) {
+                val c = text[i]
+                if (c.code >= 0x80) return false
+                val blank = c == ' ' || c == '\t'
+                if (blank && i > 0 && (previous == ' ' || previous == '\t')) return false
+                if (c == '.' && afterStop) return false
+                if (c == '.') afterStop = true else if (!c.isWhitespace()) afterStop = false
+                previous = c
+            }
+            return true
+        }
+
+        /** `yyyyMMddHHmmss +HHmm`, the form nearly every guide uses; -1 for anything else. */
+        private fun parseCommonTimestamp(raw: String): Long {
+            if (raw.length != 20 || raw[14] != ' ' || (raw[15] != '+' && raw[15] != '-')) return -1L
+            fun number(from: Int, until: Int): Int {
+                var value = 0
+                for (i in from until until) {
+                    val digit = raw[i] - '0'
+                    if (digit !in 0..9) return -1
+                    value = value * 10 + digit
+                }
+                return value
+            }
+            val year = number(0, 4)
+            val month = number(4, 6)
+            val day = number(6, 8)
+            val hour = number(8, 10)
+            val minute = number(10, 12)
+            val second = number(12, 14)
+            val zoneHour = number(16, 18)
+            val zoneMinute = number(18, 20)
+            if (year < 1970 || month !in 1..12 || day !in 1..28 && (day < 1 || day > YearMonth.of(year, month).lengthOfMonth())) return -1L
+            if (hour !in 0..23 || minute !in 0..59 || second !in 0..59 || zoneHour !in 0..17 || zoneMinute !in 0..59) return -1L
+            // Days since 1970-01-01, counting years from March so a leap day comes last
+            val y = if (month <= 2) year - 1 else year
+            val dayOfYear = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
+            val days = 365L * y + y / 4 - y / 100 + y / 400 + dayOfYear - 719_468L
+            val offset = (zoneHour * 60 + zoneMinute) * if (raw[15] == '-') -1 else 1
+            return ((days * 1_440L + hour * 60 + minute - offset) * 60L + second) * 1_000L
+        }
+
         fun parseXmltvTimestamp(raw: String): Long {
+            parseCommonTimestamp(raw).let { if (it >= 0L) return it }
             val cleaned = raw.trim()
             if (cleaned.length < 12) return 0L
 

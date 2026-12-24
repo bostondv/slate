@@ -1,5 +1,6 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.ui.components.SteadyRows
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -69,7 +70,8 @@ fun HomeScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var activeHero by remember { mutableStateOf(cached?.first) }
     val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
-    var rows by remember { mutableStateOf(cached?.second.orEmpty()) }
+    val steady = remember { SteadyRows(cached?.second) }
+    val rows = steady.rows.orEmpty()
 
     // The list only needs to know a hero exists; reading activeHero there would rebuild it on every focus settle
     val showHero by remember { derivedStateOf { activeHero != null } }
@@ -103,16 +105,16 @@ fun HomeScreen(
     LaunchedEffect(syncProgress.lastSyncMs, syncProgress.isRunning, refreshNonce) {
         isRefreshing = true
         try {
-            if (rows.isEmpty()) {
+            if (steady.rows.isNullOrEmpty()) {
                 isLoading = true
                 repository.loadSavedHomeFeed()?.let { (hero, savedRows) ->
-                    rows = savedRows
+                    steady.update(savedRows, refreshNonce)
                     activeHero = hero
                     isLoading = false
                 }
             }
             val (hero, feedRows) = repository.buildHomeFeed()
-            rows = feedRows
+            steady.update(feedRows, refreshNonce)
             if (activeHero == null || (hero != null && pendingHeroFlow.value == null)) {
                 activeHero = hero
             }
@@ -225,7 +227,9 @@ fun HomeScreen(
             else -> {
                 LazyColumn(
                     state = columnListState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onFocusChanged { if (!it.hasFocus) steady.onCardsFocusChanged(false) },
                     contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
                     verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                 ) {
@@ -235,6 +239,7 @@ fun HomeScreen(
                             HeroStage(
                                 hero = hero,
                                 modifier = Modifier.onFocusChanged { focusState ->
+                                    if (focusState.hasFocus) steady.onCardsFocusChanged(false)
                                     if (focusState.hasFocus &&
                                         (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
                                     ) {
@@ -262,6 +267,7 @@ fun HomeScreen(
                                 ) {
                                     scope.launch { columnListState.scrollToItem(0) }
                                 }
+                                steady.onCardsFocusChanged(true)
                                 onVodFocus(card)
                             }
                         }
@@ -272,6 +278,7 @@ fun HomeScreen(
                                 ) {
                                     scope.launch { columnListState.scrollToItem(0) }
                                 }
+                                steady.onCardsFocusChanged(true)
                                 onLiveFocus(live)
                             }
                         }

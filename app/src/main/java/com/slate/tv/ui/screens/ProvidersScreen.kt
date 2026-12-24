@@ -1,5 +1,7 @@
 package com.slate.tv.ui.screens
 
+import androidx.compose.ui.focus.onFocusChanged
+import com.slate.tv.ui.components.SteadyRows
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,15 +49,21 @@ fun ProvidersScreen(
     var selectedId by rememberTab("streaming", providers.first().id)
     val selected = providers.firstOrNull { it.id == selectedId } ?: providers.first()
     // Keyed by the service it was built for, so the old shelves stay until the new ones arrive
-    var shown by remember { mutableStateOf<Pair<String, List<ShelfRowModel>>?>(null) }
+    var shown by remember { mutableStateOf<Pair<String, SteadyRows>?>(null) }
 
     LaunchedEffect(selected.id, syncProgress.lastSyncMs, refreshNonce) {
         val rows = repository.buildProviderFeed(selected).second
         // The newest series shelf and the newest movies shelf
-        shown = selected.id to listOfNotNull(
+        val shelves = listOfNotNull(
             rows.firstOrNull { it.mediaType == MediaType.SERIES },
             rows.firstOrNull { it.mediaType == MediaType.MOVIE },
         )
+        val current = shown
+        if (current?.first == selected.id) {
+            current.second.update(shelves, refreshNonce)
+        } else {
+            shown = selected.id to SteadyRows().apply { update(shelves, refreshNonce) }
+        }
     }
 
     val tabs = remember { providers.map { SubNavTabItem(it.id, it.label, it.accentHex) } }
@@ -73,7 +81,8 @@ fun ProvidersScreen(
             onSelectTab = { selectedId = it },
         )
 
-        val rows = shown?.second
+        val steady = shown?.second
+        val rows = steady?.rows
         when {
             rows == null -> SlatePlaceholderShelves()
             rows.isEmpty() -> SlateEmptyState(
@@ -82,7 +91,9 @@ fun ProvidersScreen(
             )
             else -> LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { steady.onCardsFocusChanged(it.hasFocus) },
                 contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
             ) {

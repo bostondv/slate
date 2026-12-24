@@ -1,5 +1,6 @@
 package com.slate.tv
 
+import com.slate.tv.ui.components.HeldScroll
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,6 +21,11 @@ import com.slate.tv.ui.SlateViewModel
 import com.slate.tv.ui.theme.SlateTheme
 
 class MainActivity : ComponentActivity() {
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) HeldScroll.reset()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

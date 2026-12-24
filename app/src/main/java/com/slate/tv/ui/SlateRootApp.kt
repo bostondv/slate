@@ -1,5 +1,6 @@
 package com.slate.tv.ui
 
+import com.slate.tv.ui.components.HeldScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -229,7 +230,11 @@ fun SlateRootApp(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.canvas),
+            .background(colors.canvas)
+            .onPreviewKeyEvent {
+                HeldScroll.onKey(it.nativeKeyEvent)
+                false
+            },
     ) {
         if (uiState.isBootstrapping) {
             SlateLoadingState(message = "Starting…")

@@ -1,5 +1,6 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.ui.components.SteadyRows
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -175,7 +176,7 @@ private fun DiscoverPane(
     header: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var rows by remember(mediaType) { mutableStateOf<List<ShelfRowModel>?>(null) }
+    val steady = remember(mediaType) { SteadyRows() }
     var first by remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
     val focused = remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
     val shown = remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
@@ -187,7 +188,7 @@ private fun DiscoverPane(
 
     LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
         val feed = repository.buildCatalogSectionFeed(mediaType = mediaType, subTab = CatalogSubTab.DISCOVER).second
-        rows = feed
+        steady.update(feed, refreshNonce)
         first = feed.firstOrNull { it.vodItems.isNotEmpty() }?.vodItems?.first()
     }
     // The picture follows focus once it settles
@@ -201,7 +202,7 @@ private fun DiscoverPane(
         DiscoverPicture(shown, first)
         Column(modifier = Modifier.fillMaxSize()) {
             header()
-            val loaded = rows
+            val loaded = steady.rows
             when {
                 loaded == null -> SlatePlaceholderShelves(topSpace = 188)
                 loaded.isEmpty() -> SlateEmptyState(
@@ -212,7 +213,9 @@ private fun DiscoverPane(
                     DiscoverText(shown, first)
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onFocusChanged { steady.onCardsFocusChanged(it.hasFocus) },
                         verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                         contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
                     ) {

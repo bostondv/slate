@@ -1,5 +1,7 @@
 package com.slate.tv.data.repo
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
@@ -563,27 +565,33 @@ internal class CatalogSyncer(
 
         try {
             val received = HashSet<String>()
-            xmltvParser.fetchAndParse(
-                xmltvUrl = xmltvUrl,
-                activeChannelIds = activeIds,
-                nowEpochMs = nowMs,
-                batchSize = BATCH_SIZE,
-                catchUpChannelIds = catchUpIds,
-                movieMatcher = { title ->
-                    movieMatcher.matchEpgMovieTitle(title)?.let { m ->
-                        val backdrop = if (m.backdropPath.isNotBlank()) {
-                            CatalogMatcher.TMDB_BACKDROP_BASE + m.backdropPath
-                        } else {
-                            ""
-                        }
-                        m.tmdbId to backdrop
-                    }
-                },
-            ) { batch ->
-                database.withTransaction {
-                    epgDao.insertBatch(batch)
+            coroutineScope {
+                // Parse and write side by side; the short queue keeps at most a few thousand rows in memory
+                val batches = Channel<List<EpgProgrammeEntity>>(capacity = 2)
+                launch {
+                    for (batch in batches) database.withTransaction { epgDao.insertBatch(batch) }
                 }
-                batch.forEach { received.add(it.epgChannelId) }
+                xmltvParser.fetchAndParse(
+                    xmltvUrl = xmltvUrl,
+                    activeChannelIds = activeIds,
+                    nowEpochMs = nowMs,
+                    batchSize = EPG_BATCH_SIZE,
+                    catchUpChannelIds = catchUpIds,
+                    movieMatcher = { title ->
+                        movieMatcher.matchEpgMovieTitle(title)?.let { m ->
+                            val backdrop = if (m.backdropPath.isNotBlank()) {
+                                CatalogMatcher.TMDB_BACKDROP_BASE + m.backdropPath
+                            } else {
+                                ""
+                            }
+                            m.tmdbId to backdrop
+                        }
+                    },
+                ) { batch ->
+                    batch.forEach { received.add(it.epgChannelId) }
+                    batches.send(batch)
+                }
+                batches.close()
             }
             return received
         } catch (e: CancellationException) {
@@ -628,6 +636,7 @@ internal class CatalogSyncer(
     companion object {
         private const val TAG = "CatalogSyncer"
         internal const val BATCH_SIZE = 500
+        private const val EPG_BATCH_SIZE = 2_000
         internal const val KEY_SNAPSHOT_UPDATED_MS = "snapshot_updated_ms"
         private const val KEY_SEED_LOADED_MS = "catalog_seed_loaded_ms"
         internal const val KEY_SNAPSHOT_ETAG = "snapshot_etag"

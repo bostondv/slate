@@ -1,5 +1,6 @@
 package com.slate.tv.ui.components
 
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Text
@@ -59,7 +59,11 @@ fun rememberCarouselScrollStates(pageKey: Any): MutableMap<String, LazyListState
     remember(pageKey) { mutableMapOf() }
 
 fun MutableMap<String, LazyListState>.stateFor(rowId: String): LazyListState =
-    getOrPut(rowId) { LazyListState() }
+    getOrPut(rowId) { shelfRowState() }
+
+/** A row that is prepared with a screenful of cards before it scrolls into view. */
+@OptIn(ExperimentalFoundationApi::class)
+private fun shelfRowState() = LazyListState(prefetchStrategy = LazyListPrefetchStrategy(nestedPrefetchItemCount = 8))
 
 private val CaptionHeight = 20.dp
 
@@ -114,7 +118,7 @@ fun ShelfRowSection(
         return
     }
 
-    val listState = rowListState ?: rememberLazyListState()
+    val listState = rowListState ?: remember { shelfRowState() }
     val scope = rememberCoroutineScope()
     val wholeShelf = remember { BringIntoViewRequester() }
     var shelfSize by remember { mutableStateOf(IntSize.Zero) }
