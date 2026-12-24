@@ -89,7 +89,11 @@ class Device:
         if front != APP:
             if "state=PLAYING" in self.shell("dumpsys media_session || true"):
                 busy.append("media is playing")
-            if "state:started" in self.shell("dumpsys audio | grep -v SoundPool || true"):
+            # The Google TV home screen autoplays muted trailers of its own; that is not someone watching
+            launcher = re.search(r"launcherx uid:(\d+)", self.shell("cmd package list packages -U launcherx || true"))
+            own = "u/pid:%s/" % launcher.group(1) if launcher else None
+            playing = self.shell("dumpsys audio | grep state:started | grep -v SoundPool || true").splitlines()
+            if any(not (own and own in line and "mutedState:clientVolume" in line) for line in playing):
                 busy.append("audio is playing")
         if front and front not in IDLE_PACKAGES:
             busy.append("%s is in front" % front)
