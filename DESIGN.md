@@ -6,8 +6,8 @@
 ## 1. Visual World & Product Thesis
 
 * **World:** Factory Records / Saville Archival Catalog Discipline adapted to a 10-foot living-room Google TV Operate surface.
-* **Thesis:** Transform a chaotic 50,000-item IPTV library into a calm, gallery-grade film and broadcast index where unfocused chrome stays hushed monochrome, geometric color-code blocks identify providers and media types at a glance, and D-pad focus decodes the selected item's artwork and technical stream provenance in a split top stage.
-* **What it refuses:** Generic dark-gray SaaS cards with glowing neon borders, decorative glassmorphism blur, eyebrow kickers above headings, mixed Live/VOD rows, fake live-video thumbnails, and ad-hoc brand drawings outside the component system.
+* **Thesis ("line design"):** Type and pictures sit on black canvas, and only the focused thing is white. Every screen is built from the same few pieces the player and Search use, so a 50,000-item library reads as one calm list.
+* **What it refuses:** Boxes, pills and borders around things that are not focused, uppercase labels and eyebrow kickers, neon glow, glassmorphism, mixed Live/VOD rows, fake live-video thumbnails, technical stream detail outside the source list, and ad-hoc brand drawings outside the component system.
 
 ---
 
@@ -57,24 +57,24 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 | Token (`SlateColorTokens`) | Hex | Role |
 | :--- | :--- | :--- |
 | `canvas` | `#0C0C0E` | Primary OLED-friendly matte archival canvas |
-| `rail` | `#141417` | Committed matte warm-stone slim left sidebar |
-| `card` | `#111114` | Matte Live TV broadcast cards & secondary surfaces |
-| `cardElevated` | `#1C1C21` | Active rail tile & focused/elevated interactive containers |
-| `hairlineSubtle` | `#222228` | Section dividers (Stage bottom rule, rail footer divider) |
-| `hairlineCard` | `#27272E` | `1dp` architectural card borders (Live TV, outlined buttons) |
-| `hairlineRail` | `#2A2A31` | `1dp` sidebar vertical separator |
+| `rail` | `#141417` | Bottom panel and status plates |
+| `card` | `#111114` | Secondary matte surface |
+| `cardElevated` | `#1C1C21` | Channel cards, image placeholders, fields at rest |
+| `hairlineSubtle` | `#222228` | Section dividers (player and guide internals) |
+| `hairlineCard` | `#27272E` | Hairlines in the player and guide |
+| `hairlineRail` | `#2A2A31` | Reserved |
 | `inkPrimary` | `#F4F2EC` | Warm bone-white display titles, primary labels, active focus border |
 | `inkSecondary` | `#A1A1AA` | Cool ash metadata, synopses, "Up Next" subtitles |
 | `inkMuted` | `#868692` | Quiet inline type tags, right-aligned sort cues (`5.4:1` AA contrast) |
 | `focusBorder` | `#F4F2EC` | Solid `2dp` bone-white D-pad focus border (zero neon glow) |
-| `ctaPrimaryBg` | `#F4F2EC` | Solid bone-white primary `▶ Play` button fill |
-| `ctaPrimaryInk` | `#0C0C0E` | High-contrast dark ink on primary CTA (`> 16:1` contrast) |
+| `ctaPrimaryBg` | `#F4F2EC` | Fill of whatever row, button, tab or key has focus |
+| `ctaPrimaryInk` | `#0C0C0E` | Ink on that fill (`> 16:1` contrast) |
 | `stateLive` | `#E5483B` | **Reserved exclusively** for `● LIVE` pills, live progress bars, Live TV index blocks, and error states |
 | `stateRating` | `#F2C14E` | **Reserved exclusively** for TMDB star ratings (`★ 8.7`) |
 | `rgbRed` / `rgbGreen` / `rgbBlue` | `#E5483B` / `#22C55E` / `#3B82F6` | Brand Phosphor Triad & status accents |
 | `accentMovie` / `accentSeries` | `#3B82F6` / `#8B5CF6` | General Movie / Series shelf index blocks |
 
-### Saville Provider & Media-Type Color-Code Blocks (Inline `14×6dp` Solid Markers)
+### Provider color blocks (only where a row or tab names a provider)
 
 | Provider / Category | Hex | Used On |
 | :--- | :--- | :--- |
@@ -90,59 +90,61 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 
 ---
 
-## 4. Layout Architecture & Component System (16:9 Google TV · 10-Foot Grid)
+## 4. Layout and Components (960×540 dp grid)
 
-Every screen is assembled from the shared tokens in `ui/theme/` (`SlateTheme.kt`, `SlateDimens.kt`) and reusable primitives in `ui/components/`:
+**Edges.** Content starts `108dp` from the left (`72dp` rail + `36dp`, `SlateSize.edgeStart`), `28dp` from the top, `27dp` from the bottom, `48dp` from the right. Full-screen surfaces that cover the rail keep the same `108dp` line.
 
-| Surface / Pattern | Canonical Implementation | Key Invariants |
+**Focus, the one rule.**
+* Text, rows, buttons, tabs, keys and icons: solid `ctaPrimaryBg` fill with `ctaPrimaryInk`, radius `6dp`. No border, no scale, nothing at rest.
+* Artwork and channel cards: `2dp` `focusBorder` ring outside the picture with a `2dp` gap, `1.04x` scale.
+* A selected tab has a `2dp` underline. A chosen option has a check mark. Neither is a fill.
+
+| Piece | Implementation | Notes |
 | :--- | :--- | :--- |
-| **Brand Lockup & Symbol** | `SlateBrandMark`, `SlateRgbMark`, `SlateWordmark` (`SlateBrandMark.kt`) | Invariant `30dp` Phosphor Triad on `x = 35dp` spine; never draw ad-hoc RGB `Box` squares |
-| **Navigation Shell** | `SlateSidebarOverlay` (`SlateSidebar.kt`) | `72dp` collapsed (`SlateSize.railCollapsed`), `216dp` expanded (`SlateSize.railExpanded`); `1dp` `hairlineRail`; `3dp` bone-white active indicator bar |
-| **Level-2 Sub-Navigation** | `SubNavBar` (`SubNavBar.kt`) | Single-row horizontal strip (`54dp` height) with `2dp` bone-white active underline; omitted on Home so Hero starts full-bleed |
-| **Top Dynamic Stage** | `HeroStage` (`HeroStage.kt`) | Full-bleed `16:9` un-tinted TMDB backdrop (`ContentScale.Crop`), left/bottom scrims to `#0C0C0E`, zero eyebrow kicker |
-| **Shelf Feed & Empty States** | `ShelfFeed`, `EmptyStateCard` (`ShelfFeed.kt`) | Strict type-pure rows (`LIVE_TV`, `MOVIE`, `SERIES`); single-baseline header (`14×6dp` Saville block + `rowHeading` + inline tag + optional sort cue) |
-| **Media Cards** | `PosterCard`, `LiveChannelCard` (`MediaCards.kt`) | `2:3` poster (`136dp` wide, `SlateShapes.md` `6dp` radius), `16:9` live card (`256dp` wide); `1.04x` focus scale via `graphicsLayer`, zero `Modifier.shadow()` |
-| **D-Pad Focus & Buttons** | `SlateFocusable`, `SlateActionButton` (`SlateFocusable.kt`) | Invariant padding/border geometry (zero focus layout shift); solid `2dp` `focusBorder` (`#F4F2EC`) |
-| **Wi-Fi QR Setup** | `QrSetupOverlay` (`QrSetupOverlay.kt`) & `LocalQrSetupServer` (`LocalQrSetupServer.kt`) | Uses `SlateRgbMark` on TV and identical inline Phosphor Triad + `SLATE` SVG lockup on mobile companion |
+| Row, choice list, bottom panel, confirm, tab, group heading, meta line, empty, loading, placeholders | `LineKit.kt` | `SlateRow`, `SlateChoiceList`, `SlateBottomPanel`, `SlateConfirmPanel`, `SlateTab`, `GroupHeading`, `MetaLine`, `SlateEmptyState`, `SlateLoadingState`, `SlatePlaceholderShelves` |
+| Buttons and focusable cards | `SlateFocusable.kt` | `SlateActionButton`, `SlateFocusableCard` |
+| Screen header with tabs | `SubNavBar.kt` | Title, quiet count, text tabs |
+| Shelf and its caption line | `ShelfFeed.kt` | One line under the focused row names the card; cards carry no text or badges |
+| Cards | `MediaCards.kt` | Poster `112dp` `2:3`; channel card `208dp` `16:9` with logo tile, number and `3dp` red progress; `SizedImage` decodes at card size |
+| Picture with words | `HeroStage.kt` | `heroScrim` draws left and bottom scrims in one pass |
+| Rail | `SlateSidebar.kt` | Icons on bare canvas; opens to `216dp` over a scrim |
+| Words for data | `Format.kt` | "2h 46m", "S1 E5", sentence-case row titles |
 
-* **7 Primary & Utility Sidebar Destinations (`48dp` height, `22dp` icons):**
-  1. **Search** *(instant local FTS5 + voice)*
-  2. **Home** *(blended launchpad; active `3dp` bone-white left indicator bar + `#1C1C21` tile)*
-  3. **Live TV** *(1D "Now & Next" + 2D EPG Guide)*
-  4. **Movies**
-  5. **Series**
-  6. **Providers** *(Netflix, Apple TV+, HBO/Max, Disney+, Prime, Hulu, Peacock, Paramount+)*
-  7. **Library** *(Continue Watching, Saved, History, Favorite Channels)*
-  * Bottom-pinned footer separated by `hairlineSubtle`: **Profiles** (`30dp` avatar slot on `35dp` spine) and **Settings**.
-* **10-Foot D-Pad Focus Rules:** Pressing **Left** from column 0 of any row (or past the first sub-tab) focuses & expands the Left Rail; pressing **Up** from the top row focuses the inline sub-nav strip; pressing **Back** steps cleanly from content → sub-nav → Home/Rail.
-* **Spacing & Shape Tokens (`SlateDimens.kt`):** All padding/gaps come from `SlateSpace` (`s0`..`s48`); radii from `SlateRadius` / `SlateShapes` (`xs = 2dp`, `sm = 4dp`, `md = 6dp`, `lg = 8dp`, `xl = 10dp`).
+**Screens.**
+* **Home:** picture and title, then shelves. Sync is one quiet line bottom-left that never pushes content.
+* **Movies / Series:** Discover has a pinned picture that follows the focused poster, over shelves. Genres, Streaming and All are a text list beside a five-column poster grid.
+* **Detail:** full-bleed picture, title, facts, three lines of synopsis, one line of cast, actions; season tabs and episode stills; More like this. Source quality and provider appear only in More sources (bottom panel).
+* **Library:** one page of shelves with counts.
+* **Settings:** section names on the left, that section's rows on the right, one line of help for the focused row. A choice list replaces the rows in place. Server addresses are masked.
+* **Setup:** QR on the left, title, three steps, address and progress in words on the right.
+* **Profiles:** round avatars; add and edit are two columns (choices, preview). **PIN:** four dots over one row of digits.
 
----
+**Rail destinations:** Search, Home, Live TV, Movies, Series, Streaming, Library; then Profiles and Settings. Left from the first column opens the rail; Back steps from content to tabs to rail.
 
-## 5. Typography Scale (`SlateTheme.typography` · 10-Foot TV)
-
-Single crisp sans-serif family with `fontFeatureSettings = "tnum"` on all times, ratings, durations, and resolution tags:
-
-| Role (`SlateTypographyRamp`) | Size / Line Height | Weight | Tracking | Usage |
-| :--- | :---: | :---: | :---: | :--- |
-| `displayHero` | `36sp / 40sp` | ExtraBold (800) | `-0.03em` | Dynamic Stage title |
-| `rowHeading` | `18sp / 24sp` | SemiBold (600) | `-0.015em` | Horizontal shelf titles |
-| `cardTitle` | `14sp / 18sp` | SemiBold (600) | `-0.005em` | Live TV show titles, rail labels, primary buttons |
-| `bodySynopsis` | `14sp / 21sp` | Regular (400) | `0em` | 2-line Stage synopsis (max 62ch) |
-| `metaTabular` | `12sp / 16sp` | Medium (500) | `0.01em` | Ratings, years, remaining times (`58m left · 1080p60`) |
-| `techReadout` | `11sp / 14sp` | SemiBold (600) | `0.07em` | Uppercase auto-source status & inline type labels |
+Spacing and radii come from `SlateSpace` and `SlateRadius` / `SlateShapes`.
 
 ---
 
-## 6. Real-Asset Card Specifications & Accessibility
+## 5. Typography (`SlateTheme.typography`)
 
-1. **Movie & Series Poster Cards (`2:3` strict portrait, `136dp` width):**
-   * Un-tinted TMDB `poster_path` (`w342`), `SlateShapes.md` (`6dp` radius), `1dp` `hairlineCard` at rest.
-   * **Focused state:** `1.04x` scale (`160ms` ease-out via `graphicsLayer`), crisp `2dp` solid `#F4F2EC` border (`focusBorder`). Updates the Dynamic Stage after a `180ms` D-pad settle debounce.
-2. **Live TV Broadcast Cards (`16:9` strict landscape, `256dp` width):**
-   * Matte `#111114` surface + `1dp` `#27272E` border (upgraded to `30%`-opacity dark-scrimmed TMDB `backdrop_path` *only* when current EPG title high-confidence matches our local TMDB snapshot).
-   * Top row: Auto-padded Xtream `stream_icon` PNG logo left (max `24dp` height) + crisp `● LIVE` (`#E5483B`) right.
-   * Bottom content: Bold current EPG title + tabular `58m left · Next: ... · 1080p60` + flush `2dp` `#E5483B` progress bar.
-3. **Motion & Accessibility:**
-   * Focus & rail transitions: `150–180ms` crisp ease-out; honor `Settings.Global.ANIMATOR_DURATION_SCALE == 0` (`SlateTheme.isReducedMotion`) with instant `0ms` swaps.
-   * Minimum contrast: `>= 4.5:1` for all body/metadata ink (`#A1A1AA` on `#0C0C0E` is `7.9:1`; `#F4F2EC` on `#0C0C0E` is `17.6:1`).
+Sans-serif, sentence case, tabular figures on numbers, nothing under `12sp`. Facts join with " · ".
+
+| Role | Size / line | Weight | Use |
+| :--- | :---: | :---: | :--- |
+| `displayHero` | `40 / 42` | ExtraBold | Title over a picture |
+| `screenTitle` | `28 / 32` | ExtraBold | Screen name |
+| `rowHeading` | `18 / 24` | SemiBold | Shelf and group headings, with a `12sp` muted count |
+| `rowText` | `16 / 20` | SemiBold | Rows and buttons |
+| `bodySynopsis` | `14 / 21` | Regular | Synopsis and messages |
+| `cardTitle` | `14 / 18` | SemiBold | Card titles |
+| `metaTabular`, `techReadout` | `12 / 16` | Medium / SemiBold | Facts, counts, help |
+
+---
+
+## 6. Motion, performance and accessibility
+
+* `150–180ms` ease-out on transform and alpha only, read in `graphicsLayer` or draw lambdas; instant when `SlateTheme.isReducedMotion`.
+* Focus never changes padding or border geometry, so nothing shifts.
+* Images are requested at their drawn size; scrims are one draw pass, never stacked full-screen layers.
+* Loading is matte placeholders; empty and error states are a left-aligned title, one sentence and one action.
+* Body and metadata ink keep at least `4.5:1` contrast.
