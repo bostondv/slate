@@ -19,6 +19,22 @@ BUILT=app/build/outputs/apk/release/app-release.apk
 VERSION=$("$AAPT" dump badging "$BUILT" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
 OUT=dist/$VERSION; mkdir -p "$OUT"
 APK=$OUT/slate-$VERSION.apk; cp "$BUILT" "$APK"
+# A developer's own playlist login must never ship (debug builds carry it)
+python3 -I - "$APK" ../.env .env <<'PY'
+import os, re, sys, zipfile
+login = []
+for path in filter(os.path.isfile, sys.argv[2:]):
+    for line in open(path, encoding="utf-8"):
+        m = re.match(r"\s*(?:export\s+)?(XTREME_\w+)\s*=\s*(.*)", line)
+        value = m[2].strip().strip("\"'") if m else ""
+        if len(value) >= 4:
+            login.append((m[1], value.encode()))
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    found = {name for entry in apk.namelist() for name, value in login if value in apk.read(entry)}
+if found:
+    os.remove(sys.argv[1])
+    sys.exit("The APK contains " + ", ".join(sorted(found)) + " from .env; deleted it")
+PY
 "$APKSIGNER" verify --print-certs "$APK" | grep -q "certificate DN: CN=Slate$" || { echo "Not signed with the release key" >&2; exit 1; }
 
 if [ -f "$SIGNING/debug-to-release.lineage" ] && [ -f ~/.android/debug.keystore ]; then
