@@ -166,7 +166,6 @@ fun GuideGrid(
 
     LaunchedEffect(refreshNonce) {
         if (selection == null) channels = repository.getGuideChannels()
-        programmes.clear()
         focused = null
         lastFocusedIndex = null
     }
@@ -197,16 +196,19 @@ fun GuideGrid(
     val rowRequesters = remember { mutableMapOf<Int, FocusRequester>() }
 
     // Load guide rows a page at a time as the list scrolls
-    LaunchedEffect(list, windowStartMs) {
+    LaunchedEffect(list, windowStartMs, refreshNonce) {
         if (list == null) return@LaunchedEffect
+        // Reloaded rows are replaced in place: emptying them first would drop the focused cell
+        val fresh = mutableSetOf<String>()
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { first ->
                 val ids = list.drop(first).take(PREFETCH_ROWS).map { it.epgChannelId }
-                    .filter { it !in programmes }
+                    .filter { it !in fresh }
                 if (ids.isNotEmpty()) {
                     val loaded = repository.getGuideProgrammes(ids, windowStartMs, windowEndMs)
                     ids.forEach { programmes[it] = loaded[it].orEmpty() }
+                    fresh.addAll(ids)
                     if (focused == null) {
                         val firstChan = list.firstOrNull()
                         val firstProgs = firstChan?.let { programmes[it.epgChannelId] }.orEmpty()
@@ -259,7 +261,7 @@ fun GuideGrid(
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
-                    .focusProperties { enter = { nowCellRequester } }
+                    .focusProperties { enter = { nowCellRequester.enterIfAttached() } }
                     .focusGroup(),
                 contentPadding = PaddingValues(bottom = if (overlay == null) SlateSpace.s16 else SlateSpace.s10),
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s4),
@@ -369,6 +371,14 @@ fun GuideGrid(
         }
     }
 }
+
+/**
+ * For a `focusProperties` enter: the target can be scrolled off or still loading, and Compose crashes
+ * on a requester attached to nothing.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+internal fun FocusRequester.enterIfAttached(): FocusRequester =
+    if (runCatching { requestFocus() }.isSuccess) FocusRequester.Cancel else FocusRequester.Default
 
 private fun widthFor(durationMs: Long): Dp = DP_PER_HOUR * (durationMs.toFloat() / HOUR_MS)
 

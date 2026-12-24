@@ -171,7 +171,7 @@ fun LiveTvScreen(
             .focusProperties {
                 enter = {
                     when {
-                        selectedSubTab == LiveSubTab.GUIDE -> guideEnterRequester
+                        selectedSubTab == LiveSubTab.GUIDE -> guideEnterRequester.enterIfAttached()
                         channels.isNotEmpty() -> selectedChannel?.channelKey?.let { channelRequesters[it] }
                             ?: lastChannelRequester
                             ?: FocusRequester.Default
