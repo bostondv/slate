@@ -125,9 +125,12 @@ class BaselineProfileGenerator {
         Tv.waitForSyncIdle()
         Tv.wake()
         startActivityAndWait()
-        for (journey in JOURNEYS.values) {
-            journey.prepare()
-            journey.run(mutableListOf())
+        for ((name, journey) in JOURNEYS) {
+            // A journey that loses its way costs its own coverage, not the whole profile
+            runCatching {
+                journey.prepare()
+                journey.run(mutableListOf())
+            }.onFailure { android.util.Log.w("SlatePerf", "profile journey $name failed", it) }
         }
     }
 }
