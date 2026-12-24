@@ -76,6 +76,7 @@ import com.slate.tv.ui.components.SlateTab
 import com.slate.tv.ui.components.cleanSynopsis
 import com.slate.tv.ui.components.formatRuntime
 import com.slate.tv.ui.components.progressLine
+import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -86,6 +87,7 @@ import java.util.Locale
 private val DetailEdge = SlateSize.railCollapsed + SlateSize.edgeStart
 private val MovieHeaderHeight = 460.dp
 private val SeriesHeaderHeight = 312.dp
+private val BELOW_HEADER = listOf(false, true)
 
 /**
  * A title: full-bleed picture, words and actions on it, then episodes (series) and More like this.
@@ -179,6 +181,8 @@ fun DetailScreen(
 
                 DetailPicture(card.backdropUrl.ifBlank { card.posterUrl }, listState)
 
+                // The words and buttons first, then the shelf that peeks in below them
+                val showRelated = BELOW_HEADER.arriving(key = itemKey, whole = restoreRelatedKey != null).last()
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -226,7 +230,7 @@ fun DetailScreen(
                         }
                     }
 
-                    if (model.relatedPlayable.isNotEmpty()) {
+                    if (showRelated && model.relatedPlayable.isNotEmpty()) {
                         item(key = "more_like_this", contentType = "related") {
                             val row = remember(model.relatedPlayable) {
                                 ShelfRowModel(

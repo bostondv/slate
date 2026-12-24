@@ -34,6 +34,7 @@ import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.HeroStage
+import com.slate.tv.ui.components.HeroStageHeight
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlatePlaceholderShelves
@@ -41,6 +42,7 @@ import com.slate.tv.ui.components.SlateSyncStatusStrip
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.components.toHeroStageModel
+import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -240,6 +242,7 @@ fun HomeScreen(
             }
 
             else -> {
+                val shelves = rows.arriving(key = Unit, whole = lastPlayedKey != null)
                 LazyColumn(
                     state = columnListState,
                     modifier = Modifier
@@ -273,26 +276,15 @@ fun HomeScreen(
                         }
                     }
 
-                    itemsIndexed(rows, key = { _, it -> it.id }, contentType = { _, it -> it.cardStyle }) { rowIndex, row ->
-                        // Focusing the first shelf (e.g. on return from Detail) must keep the Hero fully in view
-                        val rowVodFocus = remember(rowIndex, onVodFocus) {
+                    itemsIndexed(shelves, key = { _, it -> it.id }, contentType = { _, it -> it.cardStyle }) { rowIndex, row ->
+                        val rowVodFocus = remember(onVodFocus) {
                             { card: MediaCardModel ->
-                                if (rowIndex == 0 &&
-                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
-                                ) {
-                                    scope.launch { columnListState.scrollToItem(0) }
-                                }
                                 steady.onCardsFocusChanged(true)
                                 onVodFocus(card)
                             }
                         }
-                        val rowLiveFocus = remember(rowIndex, onLiveFocus) {
+                        val rowLiveFocus = remember(onLiveFocus) {
                             { live: LiveCardModel ->
-                                if (rowIndex == 0 &&
-                                    (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
-                                ) {
-                                    scope.launch { columnListState.scrollToItem(0) }
-                                }
                                 steady.onCardsFocusChanged(true)
                                 onLiveFocus(live)
                             }
@@ -309,6 +301,8 @@ fun HomeScreen(
                             rowListState = carouselStates.stateFor(row.id),
                             onContinueClick = onContinueClick,
                             cardFocusRequesterForKey = rowFocusRequesterLookup,
+                            // Focusing the first shelf (e.g. on return from Detail) keeps the Hero fully in view
+                            topMargin = if (rowIndex == 0) HeroStageHeight + SlateSize.edgeTop else SlateSize.edgeTop,
                         )
                     }
                 }

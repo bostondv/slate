@@ -1,5 +1,11 @@
 # Changelog
 
+## v2026.12.24.3 - 2026-12-24
+
+- The guide moves more smoothly, up and down and sideways
+- Screens open with shorter pauses
+- Going back from a title leaves the shelves where they were
+
 ## v2026.12.24.2 - 2026-12-24
 
 - Rename a profile, and give a TV any name you like

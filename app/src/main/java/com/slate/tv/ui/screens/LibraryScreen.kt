@@ -30,6 +30,7 @@ import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.formatCount
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
+import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import kotlinx.coroutines.delay
@@ -116,26 +117,29 @@ fun LibraryScreen(
                 title = "Nothing saved yet",
                 subtitle = "What you start, save or mark as a favorite channel shows up here.",
             )
-            else -> LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
-                verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-            ) {
-                items(loaded, key = { "${it.group}:${it.row.id}" }, contentType = { it.row.cardStyle }) { shelf ->
-                    val row = shelf.row
-                    ShelfRowSection(
-                        row = row,
-                        count = formatCount(row.vodItems.size + row.liveItems.size),
-                        onVodClick = onVodClick,
-                        onLiveClick = onLiveClick,
-                        onContinueClick = onContinueClick.takeIf { shelf.group == LibrarySubTab.CONTINUE },
-                        rowListState = carouselStates.stateFor(row.id),
-                        cardFocusRequesterForKey = { key ->
-                            cardFocusRequesters.getOrPut(row.id to key) { FocusRequester() }
-                        },
-                        topMargin = SlateSpace.s4,
-                    )
+            else -> {
+                val opened = loaded.arriving(key = Unit, whole = lastPlayedKey != null)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                ) {
+                    items(opened, key = { "${it.group}:${it.row.id}" }, contentType = { it.row.cardStyle }) { shelf ->
+                        val row = shelf.row
+                        ShelfRowSection(
+                            row = row,
+                            count = formatCount(row.vodItems.size + row.liveItems.size),
+                            onVodClick = onVodClick,
+                            onLiveClick = onLiveClick,
+                            onContinueClick = onContinueClick.takeIf { shelf.group == LibrarySubTab.CONTINUE },
+                            rowListState = carouselStates.stateFor(row.id),
+                            cardFocusRequesterForKey = { key ->
+                                cardFocusRequesters.getOrPut(row.id to key) { FocusRequester() }
+                            },
+                            topMargin = SlateSpace.s4,
+                        )
+                    }
                 }
             }
         }

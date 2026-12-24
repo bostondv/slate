@@ -76,6 +76,7 @@ import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.rememberAsLastFocused
+import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateRadius
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
@@ -273,6 +274,7 @@ fun LiveTvScreen(
                 ) {
                     // Left: 1D scrollable hairline channel list (fresh scroll position per category)
                     val channelListState = remember(selectedSubTab, selectedCategoryKey) { LazyListState() }
+                    val opened = channels.arriving(key = channelListState, step = 2)
                     LazyColumn(
                         state = channelListState,
                         modifier = Modifier
@@ -282,7 +284,7 @@ fun LiveTvScreen(
                         verticalArrangement = Arrangement.spacedBy(SlateSpace.s0),
                         contentPadding = PaddingValues(bottom = SlateSpace.s24),
                     ) {
-                        items(channels, key = { it.channelKey }) { channel ->
+                        items(opened, key = { it.channelKey }) { channel ->
                             val rowRequester = remember(channel.channelKey) {
                                 channelRequesters.getOrPut(channel.channelKey) { FocusRequester() }
                             }

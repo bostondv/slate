@@ -11,6 +11,7 @@
 - Clicking any Movie or Series card from `Home`, `Search`, `Movies`, `Series`, `Streaming`, `Library`, `More Info`, or another Detail screen's `More Like This`.
 
 ## D-pad & runtime checks
+- **Nothing moves on the way back:** open and leave the same title from a Home shelf several times: focus returns to the card and the shelf stays at the same height each time.
 - **Viewport framing:** On initial open AND when returning from Player or a related Detail screen, the title and actions stay fully inside the viewport.
 - **Actions & `More sources`:** `Save` toggles and syncs with Library; the source panel traps focus, `BACK` closes it back onto `More sources`, and `OK` plays that source.
 - **Series seasons & episodes:** Switching seasons updates episodes cleanly; pressing `DPAD_UP` from the first episode lands on the selected season tab.

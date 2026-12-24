@@ -75,6 +75,7 @@ import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.player.ChannelLogo
 import com.slate.tv.ui.components.LocalRefocusTick
 import com.slate.tv.ui.components.SlateEmptyState
+import com.slate.tv.ui.components.HeldScroll
 import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.theme.SlateShapes
@@ -100,7 +101,6 @@ private val DP_PER_HOUR = 360.dp
 private val ROW_HEIGHT = 64.dp
 private val OVERLAY_COLUMN_WIDTH = 134.dp
 private val OVERLAY_ROW_HEIGHT = 46.dp
-private val STICKY_STEP = 48.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 private val NoOpBringIntoViewSpec = object : BringIntoViewSpec {
@@ -182,17 +182,17 @@ fun GuideGrid(
         lastFocusedIndex = null
     }
     // Only the cells around the visible stretch of time are composed
-    val visibleTime = remember(hScroll, windowStartMs) {
-        derivedStateOf {
-            val viewport = viewportWidthPx
-            if (viewport <= 0) {
-                (nowSlotMs - HOUR_MS) to (nowSlotMs + 4 * HOUR_MS)
-            } else {
-                // The viewport plus up to half of one more, moving on half a viewport at a time
-                val half = (viewport / 2).coerceAtLeast(1)
-                val step = hScroll.value / half
-                val halfMs = (with(density) { half.toDp() } / DP_PER_HOUR * HOUR_MS).toLong()
-                (windowStartMs + step * halfMs) to (windowStartMs + (step + 3) * halfMs)
+    val visibleTimes = remember(hScroll, windowStartMs) {
+        List(GUIDE_LANES) { lane ->
+            derivedStateOf {
+                val viewport = viewportWidthPx
+                if (viewport <= 0) {
+                    (nowSlotMs - HOUR_MS) to (nowSlotMs + 4 * HOUR_MS)
+                } else {
+                    val (fromPx, toPx) = composedStretch(hScroll.value, viewport, lane)
+                    fun timeAt(px: Int) = windowStartMs + (with(density) { px.toDp() } / DP_PER_HOUR * HOUR_MS).toLong()
+                    timeAt(fromPx) to timeAt(toPx)
+                }
             }
         }
     }
@@ -273,7 +273,7 @@ fun GuideGrid(
         )
         else -> Column(modifier = modifier.fillMaxSize().background(colors.canvas)) {
             if (overlay == null) GuideFocusHeader(focused = focusedState, nowMs = nowMs)
-            TimeRuler(windowStartMs, windowEndMs, totalWidth, hScroll, nowMs.takeIf { overlay != null }, visibleTime)
+            TimeRuler(windowStartMs, windowEndMs, totalWidth, hScroll, nowMs.takeIf { overlay != null }, visibleTimes[0])
             Box(modifier = Modifier.weight(1f)) {
             LazyColumn(
                 state = listState,
@@ -296,7 +296,7 @@ fun GuideGrid(
                         isEntryRow = isEntryRow,
                         rowFocus = rowFocus,
                         cursorTime = cursorTime,
-                        visibleTime = visibleTime,
+                        visibleTime = visibleTimes[index % GUIDE_LANES],
                         nowSlotMs = nowSlotMs,
                         channel = channel,
                         programmes = programmes[channel.epgChannelId],
@@ -424,7 +424,8 @@ private fun GuideFocusHeader(focused: State<Pair<GuideChannelModel, GuideProgram
             style = type.metaTabular,
             color = colors.inkSecondary,
         )
-        if (prog.description.isNotBlank()) {
+        // Nobody can read it while the rows fly past
+        if (prog.description.isNotBlank() && !HeldScroll.active) {
             Text(text = prog.description, style = type.bodySynopsis, color = colors.inkSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -911,16 +912,17 @@ private fun ProgrammeCell(
         val inverted = compact && isFocused
         if (inverted) Box(Modifier.matchParentSize().background(colors.ctaPrimaryBg))
         // The title and time stay at the visible left edge when the cell starts before it. Derived, so that a
-        // scroll touches only the cells crossing that edge. While it moves, their text is laid out again only
-        // every so often.
+        // scroll touches only the cells crossing that edge. While it moves, their text keeps its width and the
+        // cell clips it: laying out every row's title again on each frame is what made sideways moves stutter.
         val widthPx = with(LocalDensity.current) { width.roundToPx() }
-        val stepPx = with(LocalDensity.current) { STICKY_STEP.roundToPx() }
         val inset = remember(hScroll, cellStartPx, widthPx) {
             derivedStateOf { (hScroll.value - cellStartPx).coerceIn(0, widthPx) }
         }
-        val measureInset = remember(inset, stepPx) {
+        val measureInset = remember(inset) {
+            var settled = inset.value
             derivedStateOf {
-                if (hScroll.isScrollInProgress) (inset.value + stepPx - 1) / stepPx * stepPx else inset.value
+                if (!hScroll.isScrollInProgress && !HeldScroll.active) settled = inset.value
+                settled
             }
         }
         Column(

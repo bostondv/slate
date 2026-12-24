@@ -14,12 +14,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewResponder
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,9 +121,19 @@ fun ShelfRowSection(
 
     val listState = rowListState ?: remember { shelfRowState() }
     val scope = rememberCoroutineScope()
-    val wholeShelf = remember { BringIntoViewRequester() }
     var shelfSize by remember { mutableStateOf(IntSize.Zero) }
     val topMarginPx = with(LocalDensity.current) { topMargin.toPx() }
+    // A focused card asks to be shown; the page hears it as the whole shelf, with its heading and caption.
+    // Two requests would compete, and the page would settle in one place or the other.
+    val currentMargin = rememberUpdatedState(topMarginPx)
+    val wholeShelf = remember {
+        object : BringIntoViewResponder {
+            override fun calculateRectForParent(localRect: Rect): Rect =
+                Rect(localRect.left, -currentMargin.value, localRect.right, shelfSize.height.toFloat())
+
+            override suspend fun bringChildIntoView(localRect: () -> Rect?) = Unit
+        }
+    }
     val captioned = row.cardStyle == ShelfCardStyle.POSTER_2_3
     val focusedCard = remember { mutableStateOf<MediaCardModel?>(null) }
     // Only a provider's own shelf carries its colour block
@@ -136,17 +147,12 @@ fun ShelfRowSection(
         if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
             scope.launch { listState.scrollToItem(0) }
         }
-        // Heading and caption come into view with the picture
-        scope.launch {
-            val size = shelfSize
-            wholeShelf.bringIntoView(Rect(0f, -topMarginPx, size.width.toFloat(), size.height.toFloat()))
-        }
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .bringIntoViewRequester(wholeShelf)
+            .bringIntoViewResponder(wholeShelf)
             .onSizeChanged { shelfSize = it }
             .onFocusChanged { if (!it.hasFocus) focusedCard.value = null }
             .focusGroup(),

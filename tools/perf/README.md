@@ -37,4 +37,6 @@ adb -s <serial> shell am instrument -w -e class com.slate.tv.benchmark.BaselineP
   com.slate.tv.benchmark/androidx.test.runner.AndroidJUnitRunner
 ```
 
-Pull the `*-baseline-prof.txt` it writes and replace `app/src/main/baseline-prof.txt`.
+`app/src/main/baseline-prof.txt` opens with patterns that cover all of Slate, so new and changed Slate code needs
+no new recording. To refresh the library part, pull the `*-baseline-prof.txt` it writes, drop the lines that name
+`com/slate/tv`, and put the rest under the patterns.

@@ -19,8 +19,9 @@ internal fun inChannelPast(prog: GuideProgrammeModel, catchUpDays: Int, nowMs: L
     catchUpDays <= 0 || prog.endMs > nowMs || prog.startMs >= nowMs - catchUpDays * DAY_MS
 
 /**
- * The cells of a row worth composing: those on or near screen, those focus may be sent to ([keep]),
- * and one neighbour of each so D-pad Left and Right always have somewhere to go.
+ * The cells of a row worth composing: those on or near screen, and those focus may be sent to ([keep])
+ * with one neighbour each, so D-pad Left and Right always have somewhere to go. Every cell more makes a
+ * new row slower to lay out, which is what a held Up or Down waits for.
  */
 internal fun cellsToCompose(
     starts: List<Long>,
@@ -29,7 +30,21 @@ internal fun cellsToCompose(
     toMs: Long,
     keep: List<Int>,
 ): Set<Int> {
-    val wanted = starts.indices.filter { ends[it] > fromMs && starts[it] < toMs } + keep.filter { it >= 0 }
-    return wanted.flatMapTo(mutableSetOf()) { listOf(it - 1, it, it + 1) }
-        .filterTo(mutableSetOf()) { it in starts.indices }
+    val near = starts.indices.filterTo(mutableSetOf()) { ends[it] > fromMs && starts[it] < toMs }
+    return keep.filter { it >= 0 }.flatMap { listOf(it - 1, it, it + 1) }
+        .filterTo(near) { it in starts.indices }
+}
+
+/** Rows on screen take turns, one lane each, so a sideways move never rebuilds them all in the same frame. */
+internal const val GUIDE_LANES = 8
+
+/**
+ * The stretch of the timeline, in pixels, that a row composes: the viewport plus a quarter of one more.
+ * It moves on a quarter of a viewport at a time, each [lane] at its own scroll position.
+ */
+internal fun composedStretch(scrollPx: Int, viewportPx: Int, lane: Int): Pair<Int, Int> {
+    val step = (viewportPx + 3) / 4
+    val offset = step * (lane % GUIDE_LANES) / GUIDE_LANES
+    val from = (scrollPx + offset) / step * step - offset
+    return from to from + 5 * step
 }

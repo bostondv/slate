@@ -30,10 +30,27 @@ class GuideWindowTest {
     }
 
     @Test
-    fun onlyNearbyCellsAndTheirNeighboursAreComposed() {
+    fun nearbyCellsAreComposedAndTheCursorsNeighbours() {
         val starts = (0..19).map { it * hour }
         val ends = starts.map { it + hour }
-        assertEquals((9..12).toSet(), cellsToCompose(starts, ends, 10 * hour, 12 * hour, keep = emptyList()))
-        assertEquals(setOf(0, 1, 9, 10, 11), cellsToCompose(starts, ends, 10 * hour, 11 * hour, keep = listOf(0, -1)))
+        assertEquals(setOf(10, 11), cellsToCompose(starts, ends, 10 * hour, 12 * hour, keep = emptyList()))
+        assertEquals(setOf(0, 1, 10), cellsToCompose(starts, ends, 10 * hour, 11 * hour, keep = listOf(0, -1)))
+    }
+
+    @Test
+    fun everyLaneAlwaysCoversTheScreen() {
+        for (viewport in listOf(1, 7, 1401, 1500)) for (lane in 0 until GUIDE_LANES) for (scroll in 0..4000 step 13) {
+            val (from, to) = composedStretch(scroll, viewport, lane)
+            assertTrue("lane $lane at $scroll starts at $from", from <= scroll)
+            assertTrue("lane $lane at $scroll ends at $to", to >= scroll + viewport)
+        }
+    }
+
+    @Test
+    fun lanesMoveOnAtDifferentPlaces() {
+        val moves = (0 until GUIDE_LANES).map { lane ->
+            (1..375).first { composedStretch(it, 1500, lane) != composedStretch(it - 1, 1500, lane) }
+        }
+        assertEquals(GUIDE_LANES, moves.toSet().size)
     }
 }

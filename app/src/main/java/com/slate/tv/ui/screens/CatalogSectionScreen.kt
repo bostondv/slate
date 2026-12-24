@@ -67,6 +67,7 @@ import com.slate.tv.ui.components.heroScrim
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.rememberTab
 import com.slate.tv.ui.components.stateFor
+import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -211,6 +212,7 @@ private fun DiscoverPane(
                 )
                 else -> {
                     DiscoverText(shown, first)
+                    val shelves = loaded.arriving(key = mediaType)
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -219,7 +221,7 @@ private fun DiscoverPane(
                         verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                         contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
                     ) {
-                        items(loaded, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                        items(shelves, key = { it.id }, contentType = { it.cardStyle }) { row ->
                             ShelfRowSection(
                                 row = row,
                                 onVodClick = onVodClick,

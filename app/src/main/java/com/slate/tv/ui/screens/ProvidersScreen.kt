@@ -31,6 +31,7 @@ import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.rememberTab
 import com.slate.tv.ui.components.stateFor
+import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 
@@ -89,23 +90,26 @@ fun ProvidersScreen(
                 title = "Nothing from ${selected.label}",
                 subtitle = "None of the titles in your playlist are on this service.",
             )
-            else -> LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onFocusChanged { steady.onCardsFocusChanged(it.hasFocus) },
-                contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
-                verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-            ) {
-                items(rows, key = { it.id }, contentType = { it.cardStyle }) { row ->
-                    ShelfRowSection(
-                        row = row,
-                        title = if (row.mediaType == MediaType.SERIES) "Series" else "Movies",
-                        onVodClick = onVodClick,
-                        onLiveClick = onLiveClick,
-                        rowListState = carouselStates.stateFor(row.id),
-                        topMargin = SlateSpace.s4,
-                    )
+            else -> {
+                val shelves = rows.arriving(key = steady)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onFocusChanged { steady.onCardsFocusChanged(it.hasFocus) },
+                    contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
+                ) {
+                    items(shelves, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                        ShelfRowSection(
+                            row = row,
+                            title = if (row.mediaType == MediaType.SERIES) "Series" else "Movies",
+                            onVodClick = onVodClick,
+                            onLiveClick = onLiveClick,
+                            rowListState = carouselStates.stateFor(row.id),
+                            topMargin = SlateSpace.s4,
+                        )
+                    }
                 }
             }
         }
