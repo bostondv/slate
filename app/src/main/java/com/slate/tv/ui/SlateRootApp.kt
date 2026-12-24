@@ -237,6 +237,7 @@ fun SlateRootApp(
                             repository = repository,
                             onOpenDetail = viewModel::openDetail,
                             onPlayLive = viewModel::playLive,
+                            covered = activeDetailKey != null || activePlayback != null,
                         )
 
                         NavDestination.HOME -> {

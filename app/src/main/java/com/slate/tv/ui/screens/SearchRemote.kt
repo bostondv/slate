@@ -1,0 +1,141 @@
+package com.slate.tv.ui.screens
+
+// Where D-pad focus goes on Search: the mic, one row of keys under it, then history or results.
+
+enum class SearchZone { MIC, KEYS, LIST }
+
+enum class SearchDirection { UP, DOWN, LEFT, RIGHT, OK }
+
+sealed interface SearchKey {
+    data class Letter(val char: Char) : SearchKey
+    data object Space : SearchKey
+    /** Switches between letters and digits. */
+    data object Numbers : SearchKey
+    data object Delete : SearchKey
+}
+
+data class SearchFocus(
+    val zone: SearchZone = SearchZone.MIC,
+    val key: Int = 0,
+    val group: Int = 0,
+    val item: Int = 0,
+    val numbers: Boolean = false,
+)
+
+/**
+ * [showingResults] is true once there is text, so the list under the keys is result groups
+ * ([groupSizes], empty groups left out) rather than [historySize] recent searches.
+ */
+data class SearchContext(
+    val showingResults: Boolean,
+    val groupSizes: List<Int> = emptyList(),
+    val historySize: Int = 0,
+)
+
+sealed interface SearchAction {
+    data object Voice : SearchAction
+    data class Press(val key: SearchKey) : SearchAction
+    data class OpenResult(val group: Int, val item: Int) : SearchAction
+    data class RunHistory(val index: Int) : SearchAction
+    data object ClearHistory : SearchAction
+}
+
+/** [handled] is false when the key should move focus out of the screen (to the rail). */
+data class SearchOutcome(val focus: SearchFocus, val action: SearchAction? = null, val handled: Boolean = true)
+
+internal const val HISTORY_COLUMN = 6
+
+fun searchKeys(numbers: Boolean): List<SearchKey> =
+    (if (numbers) "1234567890" else "abcdefghijklmnopqrstuvwxyz").map { SearchKey.Letter(it) } +
+        listOf(SearchKey.Space, SearchKey.Numbers, SearchKey.Delete)
+
+fun searchMove(focus: SearchFocus, direction: SearchDirection, context: SearchContext): SearchOutcome =
+    when (focus.zone) {
+        SearchZone.MIC -> onMic(focus, direction)
+        SearchZone.KEYS -> onKeys(focus, direction, context)
+        SearchZone.LIST -> if (context.showingResults) {
+            onResults(focus, direction, context)
+        } else {
+            onHistory(focus, direction, context)
+        }
+    }
+
+private val toRail = { focus: SearchFocus -> SearchOutcome(focus, handled = false) }
+
+private fun onMic(focus: SearchFocus, direction: SearchDirection) = when (direction) {
+    SearchDirection.OK -> SearchOutcome(focus, SearchAction.Voice)
+    SearchDirection.DOWN -> SearchOutcome(focus.copy(zone = SearchZone.KEYS))
+    SearchDirection.LEFT -> toRail(focus)
+    else -> SearchOutcome(focus)
+}
+
+private fun onKeys(focus: SearchFocus, direction: SearchDirection, context: SearchContext): SearchOutcome {
+    val keys = searchKeys(focus.numbers)
+    val index = focus.key.coerceIn(0, keys.lastIndex)
+    return when (direction) {
+        SearchDirection.UP -> SearchOutcome(focus.copy(zone = SearchZone.MIC))
+        SearchDirection.LEFT -> if (index == 0) toRail(focus) else SearchOutcome(focus.copy(key = index - 1))
+        SearchDirection.RIGHT -> SearchOutcome(focus.copy(key = (index + 1).coerceAtMost(keys.lastIndex)))
+        SearchDirection.DOWN -> {
+            val hasList = if (context.showingResults) context.groupSizes.isNotEmpty() else context.historySize > 0
+            SearchOutcome(if (hasList) focus.copy(zone = SearchZone.LIST, group = 0, item = 0) else focus)
+        }
+        SearchDirection.OK -> {
+            val key = keys[index]
+            // The toggle stays focused: it sits at a different position in each layout
+            val next = if (key == SearchKey.Numbers) {
+                focus.copy(numbers = !focus.numbers, key = searchKeys(!focus.numbers).indexOf(SearchKey.Numbers))
+            } else {
+                focus
+            }
+            SearchOutcome(next, SearchAction.Press(key).takeUnless { key == SearchKey.Numbers })
+        }
+    }
+}
+
+private fun onResults(focus: SearchFocus, direction: SearchDirection, context: SearchContext): SearchOutcome {
+    val sizes = context.groupSizes
+    if (sizes.isEmpty()) return SearchOutcome(focus.copy(zone = SearchZone.KEYS, group = 0, item = 0))
+    val group = focus.group.coerceIn(0, sizes.lastIndex)
+    val item = focus.item.coerceIn(0, sizes[group] - 1)
+    val here = focus.copy(group = group, item = item)
+    return when (direction) {
+        SearchDirection.LEFT -> if (item == 0) toRail(here) else SearchOutcome(here.copy(item = item - 1))
+        SearchDirection.RIGHT -> SearchOutcome(here.copy(item = (item + 1).coerceAtMost(sizes[group] - 1)))
+        SearchDirection.DOWN ->
+            SearchOutcome(if (group < sizes.lastIndex) here.copy(group = group + 1, item = 0) else here)
+        SearchDirection.UP -> SearchOutcome(
+            if (group > 0) here.copy(group = group - 1, item = 0) else here.copy(zone = SearchZone.KEYS, item = 0),
+        )
+        SearchDirection.OK -> SearchOutcome(here, SearchAction.OpenResult(group, item))
+    }
+}
+
+/** Two columns of six, newest at top left; "Clear history" is one past the last entry. */
+private fun onHistory(focus: SearchFocus, direction: SearchDirection, context: SearchContext): SearchOutcome {
+    val size = context.historySize
+    if (size == 0) return SearchOutcome(focus.copy(zone = SearchZone.KEYS, item = 0))
+    val item = focus.item.coerceIn(0, size)
+    val onClear = item == size
+    fun at(target: Int) = SearchOutcome(focus.copy(item = target))
+    val bottomOfColumn = item % HISTORY_COLUMN == HISTORY_COLUMN - 1
+    return when (direction) {
+        SearchDirection.UP -> when {
+            onClear -> at(minOf(HISTORY_COLUMN, size) - 1)
+            item % HISTORY_COLUMN != 0 -> at(item - 1)
+            else -> SearchOutcome(focus.copy(zone = SearchZone.KEYS, item = 0))
+        }
+        SearchDirection.DOWN -> at(if (onClear || bottomOfColumn) size else item + 1)
+        SearchDirection.LEFT -> if (!onClear && item >= HISTORY_COLUMN) at(item - HISTORY_COLUMN) else toRail(focus)
+        SearchDirection.RIGHT ->
+            if (!onClear && item < HISTORY_COLUMN && size > HISTORY_COLUMN) {
+                at(minOf(size - 1, item + HISTORY_COLUMN))
+            } else {
+                at(item)
+            }
+        SearchDirection.OK -> SearchOutcome(
+            focus.copy(item = item),
+            if (onClear) SearchAction.ClearHistory else SearchAction.RunHistory(item),
+        )
+    }
+}
