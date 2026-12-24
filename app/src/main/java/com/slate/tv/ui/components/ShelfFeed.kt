@@ -44,6 +44,7 @@ import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SyncProgress
+import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -254,7 +255,7 @@ fun SlateSyncStatusStrip(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
-            .background(colors.canvas.copy(alpha = 0.92f))
+            .background(colors.rail, SlateShapes.md)
             .padding(horizontal = SlateSpace.s8, vertical = SlateSpace.s4),
     )
 }
