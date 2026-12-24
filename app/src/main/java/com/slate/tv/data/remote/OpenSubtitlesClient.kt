@@ -28,7 +28,12 @@ data class ExternalSubtitleResult(
 class OpenSubtitlesClient(
     private val okHttpClient: OkHttpClient = defaultClient(),
     private val apiKeyProvider: () -> String = { BuildConfig.OPENSUBTITLES_API_KEY },
+    private val tokenProvider: () -> String? = { OpenSubtitlesAccount.current?.token },
 ) {
+    private fun Request.Builder.signedIn() = apply {
+        tokenProvider()?.let { header("Authorization", "Bearer $it") }
+    }
+
     suspend fun search(
         tmdbId: Int?,
         query: String,
@@ -77,6 +82,7 @@ class OpenSubtitlesClient(
             .header("Api-Key", apiKey)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
+            .signedIn()
             .get()
             .build()
 
@@ -109,10 +115,16 @@ class OpenSubtitlesClient(
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
+            .signedIn()
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
         val (downloadLink, resolvedFileName) = okHttpClient.newCall(postReq).execute().use { response ->
+            if (response.code == 401) {
+                // The token expired; the person signs in again from the phone page
+                OpenSubtitlesAccount.current?.signOut()
+                throw IOException("Your OpenSubtitles sign-in has expired. Sign in again from your phone.")
+            }
             if (!response.isSuccessful) {
                 throw IOException("OpenSubtitles download request failed (HTTP ${response.code})")
             }

@@ -6,7 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.awaitCancellation
 import com.slate.tv.ui.SlateRootApp
 import com.slate.tv.ui.SlateViewModel
 import com.slate.tv.ui.theme.SlateTheme
@@ -27,12 +33,26 @@ class MainActivity : ComponentActivity() {
             val viewModel: SlateViewModel = viewModel(
                 factory = SlateViewModel.Factory(app.repository),
             )
+            val uiState by viewModel.uiState.collectAsState()
+            val setupUrl by app.qrSetupServer.url.collectAsState()
+            // The setup server listens only while its screen is up and the app is in front
+            LaunchedEffect(uiState.showQrSetup) {
+                if (!uiState.showQrSetup) return@LaunchedEffect
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    app.qrSetupServer.start()
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        app.qrSetupServer.stop()
+                    }
+                }
+            }
             SlateTheme {
                 SlateRootApp(
                     viewModel = viewModel,
                     repository = app.repository,
                     playerManager = app.playerManager,
-                    setupUrl = app.qrSetupServer.setupUrl,
+                    setupUrl = setupUrl ?: app.qrSetupServer.baseUrl,
                 )
             }
         }

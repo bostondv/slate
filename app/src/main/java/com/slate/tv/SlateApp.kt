@@ -6,7 +6,9 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.cloud.KeystoreSecretStore
 import com.slate.tv.data.qr.LocalQrSetupServer
+import com.slate.tv.data.remote.OpenSubtitlesAccount
 import com.slate.tv.data.repo.SlateRepository
 import com.slate.tv.player.SlatePlayerManager
 import kotlinx.coroutines.CoroutineScope
@@ -73,12 +75,16 @@ class SlateApp : Application(), ImageLoaderFactory {
             httpClient = okHttpClient,
         )
 
+        val secrets = KeystoreSecretStore(this)
+        val subtitles = OpenSubtitlesAccount(secrets, okHttpClient)
+        OpenSubtitlesAccount.current = subtitles
+
+        // Started by the setup screens only (see MainActivity), never for the life of the app
         qrSetupServer = LocalQrSetupServer(
             context = this,
             repository = repository,
-        ).also { server ->
-            runCatching { server.start() }
-        }
+            subtitles = subtitles,
+        )
 
         playerManager = SlatePlayerManager(
             context = this,
@@ -93,7 +99,7 @@ class SlateApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = coilImageLoader
 
     override fun onTerminate() {
-        runCatching { qrSetupServer.stop() }
+        runCatching { qrSetupServer.close() }
         runCatching { playerManager.stopAndRelease() }
         super.onTerminate()
     }

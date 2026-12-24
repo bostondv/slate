@@ -22,6 +22,7 @@ class LocalQrSetupServerBackupTest {
 
         val server = LocalQrSetupServer(
             port = 0,
+            accessCode = "abc234",
             onBackupRequested = { passphrase ->
                 Result.success(EncryptedBackupCodec.encrypt("""{"playlists":["Home"]}""", passphrase))
             },
@@ -37,7 +38,7 @@ class LocalQrSetupServerBackupTest {
 
         server.start()
         try {
-            val base = "http://127.0.0.1:${server.listeningPort}"
+            val base = "http://127.0.0.1:${server.listeningPort}/abc234"
 
             // 1. Setup HTML retains Xtream, M3U, and includes Household Backup & Restore
             val setupHtml = httpClient.newCall(Request.Builder().url("$base/setup").get().build())
@@ -48,8 +49,8 @@ class LocalQrSetupServerBackupTest {
             assertTrue(setupHtml.contains("Xtream Codes"))
             assertTrue(setupHtml.contains("M3U + XMLTV"))
             assertTrue(setupHtml.contains("Household Backup &amp; Restore"))
-            assertTrue(setupHtml.contains("""action="/api/backup""""))
-            assertTrue(setupHtml.contains("""action="/api/restore""""))
+            assertTrue(setupHtml.contains("""action="/abc234/api/backup""""))
+            assertTrue(setupHtml.contains("""action="/abc234/api/restore""""))
 
             // 2. POST /api/backup returns downloadable .slate file
             val backupResp = httpClient.newCall(
@@ -88,6 +89,42 @@ class LocalQrSetupServerBackupTest {
 
             assertEquals(slatePayload, restoredPayload)
             assertEquals("family-secret", restoredPassphrase)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `nothing is served without the code, from another origin, or after too many guesses`() {
+        var submissions = 0
+        val server = LocalQrSetupServer(port = 0, accessCode = "abc234") { submissions++ }
+        server.start()
+        try {
+            val root = "http://127.0.0.1:${server.listeningPort}"
+            fun call(path: String, header: Pair<String, String>? = null, post: Boolean = false): Pair<Int, String> {
+                val request = Request.Builder().url(root + path)
+                header?.let { request.header(it.first, it.second) }
+                if (post) {
+                    request.post(
+                        FormBody.Builder().add("host", "h").add("username", "u").add("password", "p")
+                            .add("passphrase", "x").build(),
+                    )
+                }
+                return httpClient.newCall(request.build()).execute().use { it.code to it.body!!.string() }
+            }
+
+            assertEquals(200, call("/status").first)
+            for (path in listOf("/setup", "/", "/api/backup", "/api/restore")) {
+                assertEquals(404 to "", call(path, post = true))
+            }
+            assertEquals(403, call("/abc234/setup", "Origin" to "http://evil.example", post = true).first)
+            assertEquals(403, call("/abc234", "Host" to "rebound.example:80").first)
+            assertEquals(0, submissions)
+            assertEquals(200, call("/abc234/setup", "Origin" to root, post = true).first)
+            assertEquals(1, submissions)
+
+            repeat(10) { call("/zzzzz$it") }
+            assertEquals("locked out, right code included", 403, call("/abc234").first)
         } finally {
             server.stop()
         }
