@@ -42,6 +42,13 @@ class FakeCloud {
 
     fun recordsIn(collection: String) = records.values.count { it.c == collection && !it.d }
 
+    /** The server's data is gone, as after a fault. */
+    fun loseEverything() {
+        records.clear()
+        rev = 0
+        forgottenUpTo = 0
+    }
+
     /** Drops deletion records, as the server does after 180 days. */
     fun forgetDeletions() {
         forgottenUpTo = rev

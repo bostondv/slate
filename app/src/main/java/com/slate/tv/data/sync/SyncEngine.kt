@@ -188,12 +188,25 @@ class SyncEngine(
     }
 
     private suspend fun resync(token: String, keys: HouseholdKeys) {
+        val before = meta(REV)
         putMeta(REV, 0)
-        val present = exchange(token, keys, emptyList())
-        // Deleted elsewhere so long ago that the server no longer remembers it
+        val present = try {
+            exchange(token, keys, emptyList())
+        } catch (stop: Stop) {
+            putMeta(REV, before) // unfinished: the next sync starts this over
+            throw stop
+        }
+        // A server behind what this TV has already seen lost data; that says nothing about deletions
+        val serverLostData = meta(REV) < before
         for (state in dao.states()) {
             val id = state.collection to state.plainKey
-            if (id in present || state.dirty || !state.everSynced || state.deleted || state.pending != null) continue
+            if (id in present || state.dirty || !state.everSynced || state.pending != null) continue
+            if (serverLostData) {
+                dao.put(state.copy(dirty = true))
+                continue
+            }
+            if (state.deleted) continue
+            // Deleted elsewhere so long ago that the server no longer remembers it
             if (state.collection != Collections.SETTING) {
                 store.apply(state.collection, state.plainKey, JSONObject(), deleted = true)
             }

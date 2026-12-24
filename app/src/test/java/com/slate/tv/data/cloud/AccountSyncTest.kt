@@ -273,6 +273,31 @@ class AccountSyncTest {
     }
 
     @Test
+    fun `a server that lost its data is refilled and never empties a TV`() = runBlocking<Unit> {
+        val a = tv("a")
+        seedProfile(a)
+        a.addPlaylist("one")
+        a.save("MOVIE:tmdb:1")
+        a.watch("MOVIE:tmdb:2", 500)
+        a.link()
+        a.sync()
+        val before = cloud.recordCount
+        assertTrue(before > 0)
+
+        cloud.loseEverything()
+        a.sync()
+        assertEquals(1, a.db.playlistDao().getAll().size)
+        assertTrue(a.saved("MOVIE:tmdb:1"))
+        assertEquals(500L, a.position("MOVIE:tmdb:2"))
+        assertEquals("everything is sent again", before, cloud.recordCount)
+
+        val b = tv("b")
+        seedProfile(b)
+        b.link()
+        assertEquals(a.playlists(), b.playlists())
+    }
+
+    @Test
     fun `losing the account keeps everything, and a lapsed plan only pauses sync`() = runBlocking<Unit> {
         val a = tv("a")
         seedProfile(a)
