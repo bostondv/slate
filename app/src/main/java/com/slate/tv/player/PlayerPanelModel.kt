@@ -88,7 +88,7 @@ fun panelColumns(
                 add(
                     PanelRow(
                         label = parts.first(),
-                        detail = parts.drop(1).firstOrNull { it == "Forced" || it == "CC" } ?: "In this file",
+                        detail = parts.drop(1).firstOrNull { it == "Forced" || it == "CC" }.orEmpty(),
                         selected = track == selectedTrack,
                         choice = PanelChoice.Subtitle(track.groupIndex, track.trackIndex),
                     ),
@@ -109,7 +109,7 @@ fun panelColumns(
                 val status = when {
                     ui.isSearchingSubtitles -> "Searching…"
                     !ui.subtitleSearchError.isNullOrBlank() -> ui.subtitleSearchError
-                    else -> "OpenSubtitles"
+                    else -> ""
                 }
                 add(PanelRow("Find more online", status, false, PanelChoice.SearchOnline))
             }

@@ -162,8 +162,8 @@ internal fun VodLine(
             modifier = Modifier.layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints.copy(minWidth = 0))
                 val width = constraints.maxWidth
-                val min = 48.dp.roundToPx()
-                val center = (width * played).toInt().coerceIn(min, maxOf(min, width - 200.dp.roundToPx()))
+                // Under the playhead, but never past the line's left end or into "Ends"
+                val center = (width * played).toInt().coerceAtMost(width - 200.dp.roundToPx())
                 layout(width, placeable.height) {
                     placeable.place((center - placeable.width / 2).coerceAtLeast(0), 0)
                 }
