@@ -19,6 +19,8 @@ import org.videolan.libvlc.util.VLCVideoLayout
 class VlcFallbackEngine(
     context: Context,
     private val onPlayingChanged: (Boolean) -> Unit,
+    private val onPaused: () -> Unit,
+    private val onVideoAspect: (Float) -> Unit,
     private val onBufferingChanged: (Boolean) -> Unit,
     private val onTimeChanged: (positionMs: Long, durationMs: Long) -> Unit,
     private val onTracksChanged: (audio: List<TrackOption>, subtitles: List<TrackOption>) -> Unit,
@@ -33,12 +35,18 @@ class VlcFallbackEngine(
     private var attachedLayout: VLCVideoLayout? = null
     private var pendingStartPositionMs: Long = 0L
     private var appliedInitialSeek: Boolean = false
+    private var wantedRate: Float = 1f
+    private var wantedScale: MediaPlayer.ScaleType = MediaPlayer.ScaleType.SURFACE_BEST_FIT
+    private var subtitleDelayMs: Long = 0L
 
     fun attachLayout(layout: VLCVideoLayout) {
         if (attachedLayout === layout) return
         detachLayout()
         attachedLayout = layout
-        mediaPlayer?.attachViews(layout, null, true, false)
+        mediaPlayer?.let {
+            it.attachViews(layout, null, true, false)
+            it.videoScale = wantedScale
+        }
     }
 
     fun detachLayout() {
@@ -49,7 +57,28 @@ class VlcFallbackEngine(
         attachedLayout = null
     }
 
-    fun play(streamUrl: String, startPositionMs: Long = 0L) {
+    // Each setting is kept and re-applied when a new stream starts playing.
+    fun changeRate(value: Float) {
+        wantedRate = value
+        mediaPlayer?.let { runCatching { it.rate = value } }
+    }
+
+    fun setPictureSize(size: PictureSize) {
+        wantedScale = when (size) {
+            PictureSize.FIT -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
+            PictureSize.FILL -> MediaPlayer.ScaleType.SURFACE_FILL
+            PictureSize.ZOOM -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+        }
+        mediaPlayer?.let { runCatching { it.videoScale = wantedScale } }
+    }
+
+    /** Positive shows subtitles later. */
+    fun setSubtitleDelay(delayMs: Long) {
+        subtitleDelayMs = delayMs
+        mediaPlayer?.let { runCatching { it.setSpuDelay(delayMs * 1_000L) } }
+    }
+
+    fun play(streamUrl: String, startPositionMs: Long = 0L, playWhenReady: Boolean = true) {
         val (vlc, mp) = ensurePlayer()
         runCatching { mp.stop() }
 
@@ -67,6 +96,7 @@ class VlcFallbackEngine(
             addOption(":network-caching=1500")
             addOption(":live-caching=1500")
             addOption(":http-reconnect")
+            if (!playWhenReady) addOption(":start-paused")
             if (pendingStartPositionMs > 0L) {
                 addOption(":start-time=${pendingStartPositionMs / 1000L}")
             }
@@ -130,7 +160,8 @@ class VlcFallbackEngine(
         return added
     }
 
-    fun stopAndRelease() {
+    /** [keepLayout] keeps the video surface for a reopen into the same screen. */
+    fun stopAndRelease(keepLayout: Boolean = false) {
         val mp = mediaPlayer
         mediaPlayer = null
         if (mp != null) {
@@ -148,7 +179,7 @@ class VlcFallbackEngine(
         if (vlc != null) {
             runCatching { vlc.release() }
         }
-        attachedLayout = null
+        if (!keepLayout) attachedLayout = null
         pendingStartPositionMs = 0L
         appliedInitialSeek = false
     }
@@ -183,13 +214,21 @@ class VlcFallbackEngine(
                             runCatching { time = pendingStartPositionMs }
                         }
                         postMain {
+                            mediaPlayer?.let {
+                                runCatching { it.rate = wantedRate }
+                                runCatching { it.videoScale = wantedScale }
+                            }
+                            setSubtitleDelay(subtitleDelayMs)
                             onBufferingChanged(false)
                             onPlayingChanged(true)
                         }
                         emitTracks(this)
                     }
                     MediaPlayer.Event.Paused -> {
-                        postMain { onPlayingChanged(false) }
+                        postMain {
+                            onPlayingChanged(false)
+                            onPaused()
+                        }
                     }
                     MediaPlayer.Event.TimeChanged -> {
                         val pos = time.coerceAtLeast(0L)
@@ -224,6 +263,13 @@ class VlcFallbackEngine(
     }
 
     private fun emitTracks(mp: MediaPlayer) {
+        val video = runCatching { mp.currentVideoTrack }.getOrNull()
+        if (video != null && video.height > 0) {
+            val sar = if (video.sarNum > 0 && video.sarDen > 0) video.sarNum.toFloat() / video.sarDen else 1f
+            val aspect = video.width * sar / video.height
+            postMain { onVideoAspect(aspect) }
+        }
+
         val currentAudio = runCatching { mp.audioTrack }.getOrDefault(-1)
         val currentSpu = runCatching { mp.spuTrack }.getOrDefault(-1)
 

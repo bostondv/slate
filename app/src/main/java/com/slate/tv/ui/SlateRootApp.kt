@@ -237,6 +237,7 @@ fun SlateRootApp(
                             repository = repository,
                             onOpenDetail = viewModel::openDetail,
                             onPlayLive = viewModel::playLive,
+                            covered = activeDetailKey != null || activePlayback != null,
                         )
 
                         NavDestination.HOME -> {
@@ -466,6 +467,7 @@ fun SlateRootApp(
             PlayerScreen(
                 request = activePlayback,
                 playerManager = playerManager,
+                repository = repository,
                 onExit = { viewModel.exitPlayback() },
                 onSaveProgress = { posMs, durMs -> viewModel.savePlaybackProgress(posMs, durMs) },
                 onPlayNextEpisode = { nextEpisode -> viewModel.playNextEpisode(nextEpisode) },
@@ -473,7 +475,11 @@ fun SlateRootApp(
                 onLiveWatchObserved = { channelKey, quality ->
                     viewModel.recordLiveWatchObserved(channelKey, quality)
                 },
+                onPlayLive = { channelKey -> viewModel.playLive(channelKey) },
+                onPlayRequest = { request -> viewModel.playRequest(request) },
+                onFavoriteChanged = viewModel::onFavoriteChanged,
                 onWatchFromBeginningVod = { vodItemKey -> viewModel.playVodFromBeginning(vodItemKey) },
+                isKidsProfile = activeProfile?.isKids == true,
                 onLiveChannelDead = { channelKey -> viewModel.markLiveChannelDead(channelKey) },
                 modifier = Modifier.trapFocus(),
             )

@@ -85,6 +85,7 @@ class SlateViewModel(
 
     private var cachedLiveChannels: List<LiveCardModel> = emptyList()
     private var progressSaveJob: Job? = null
+    private var favoritesChanged = false
 
     init {
         viewModelScope.launch {
@@ -593,6 +594,11 @@ class SlateViewModel(
         }
     }
 
+    /** A channel was starred from the player, so Live TV reloads when it closes. */
+    fun onFavoriteChanged() {
+        favoritesChanged = true
+    }
+
     fun exitPlayback() {
         viewModelScope.launch {
             // Continue Watching reloads on close, so let the final progress write land first.
@@ -604,9 +610,10 @@ class SlateViewModel(
                 val wasLive = playback.mediaType == MediaType.LIVE_TV
                 it.copy(
                     activePlayback = null,
-                    refreshNonce = if (wasLive) it.refreshNonce else it.refreshNonce + 1,
+                    refreshNonce = if (wasLive && !favoritesChanged) it.refreshNonce else it.refreshNonce + 1,
                 )
             }
+            favoritesChanged = false
         }
     }
 

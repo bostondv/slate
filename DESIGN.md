@@ -115,6 +115,7 @@ Every screen is assembled from the shared tokens in `ui/theme/` (`SlateTheme.kt`
   7. **Library** *(Continue Watching, Saved, History, Favorite Channels)*
   * Bottom-pinned footer separated by `hairlineSubtle`: **Profiles** (`30dp` avatar slot on `35dp` spine) and **Settings**.
 * **10-Foot D-Pad Focus Rules:** Pressing **Left** from column 0 of any row (or past the first sub-tab) focuses & expands the Left Rail; pressing **Up** from the top row focuses the inline sub-nav strip; pressing **Back** steps cleanly from content → sub-nav → Home/Rail.
+* **Player and Search keys:** both route D-pad keys through a small state machine rather than geometric focus. The player shows one level at a time (clean screen, line, controls, then a panel, row or guide) and `Back` returns to the control that opened it. Search opens on the microphone, with keys below it and history or grouped results below those.
 * **Spacing & Shape Tokens (`SlateDimens.kt`):** All padding/gaps come from `SlateSpace` (`s0`..`s48`); radii from `SlateRadius` / `SlateShapes` (`xs = 2dp`, `sm = 4dp`, `md = 6dp`, `lg = 8dp`, `xl = 10dp`).
 
 ---

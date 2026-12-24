@@ -115,7 +115,7 @@ fun LiveTvScreen(
 
     var selectedSubTab by remember { mutableStateOf(LiveSubTab.ALL) }
     var categories by remember { mutableStateOf<List<LiveCategoryEntity>>(emptyList()) }
-    var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
     var channels by remember { mutableStateOf<List<LiveCardModel>>(emptyList()) }
     var selectedChannel by remember { mutableStateOf<LiveCardModel?>(null) }
     var isLoading by remember { mutableStateOf(true) }
@@ -139,13 +139,11 @@ fun LiveTvScreen(
     LaunchedEffect(syncProgress.lastSyncMs, refreshNonce) {
         val loadedCategories = repository.getLiveCategories()
         categories = loadedCategories
-        if (loadedCategories.none { it.categoryId == selectedCategoryId }) {
-            selectedCategoryId = loadedCategories.firstOrNull()?.categoryId
-        }
+        selectedCategoryKey = selectedCategory(loadedCategories, selectedCategoryKey)?.key
         categoriesLoaded = true
     }
 
-    LaunchedEffect(selectedSubTab, selectedCategoryId, categoriesLoaded, syncProgress.lastSyncMs, refreshNonce) {
+    LaunchedEffect(selectedSubTab, selectedCategoryKey, categoriesLoaded, syncProgress.lastSyncMs, refreshNonce) {
         if (selectedSubTab == LiveSubTab.GUIDE) {
             // Guide zapping steps through every channel, not whichever category was browsed last
             onChannelsUpdated(repository.getLiveChannels(subTab = LiveSubTab.ALL, categoryId = null))
@@ -153,9 +151,11 @@ fun LiveTvScreen(
         }
         if (selectedSubTab == LiveSubTab.CATEGORIES && !categoriesLoaded) return@LaunchedEffect
         isLoading = channels.isEmpty()
+        val category = selectedCategory(categories, selectedCategoryKey)
+            .takeIf { selectedSubTab == LiveSubTab.CATEGORIES }
         val loaded = repository.getLiveChannels(
             subTab = selectedSubTab,
-            categoryId = if (selectedSubTab == LiveSubTab.CATEGORIES) selectedCategoryId else null,
+            categoryId = category?.key,
         )
         channels = loaded
         onChannelsUpdated(loaded)
@@ -171,7 +171,7 @@ fun LiveTvScreen(
             .focusProperties {
                 enter = {
                     when {
-                        selectedSubTab == LiveSubTab.GUIDE -> guideEnterRequester
+                        selectedSubTab == LiveSubTab.GUIDE -> guideEnterRequester.enterIfAttached()
                         channels.isNotEmpty() -> selectedChannel?.channelKey?.let { channelRequesters[it] }
                             ?: lastChannelRequester
                             ?: FocusRequester.Default
@@ -203,11 +203,11 @@ fun LiveTvScreen(
                 contentPadding = PaddingValues(horizontal = SlateSpace.s36, vertical = SlateSpace.s12),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
             ) {
-                items(categories, key = { it.categoryId }) { category ->
+                items(categories, key = { it.key }) { category ->
                     SlateFilterChip(
                         label = LiveCuration.cleanCategoryName(category.name),
-                        selected = selectedCategoryId == category.categoryId,
-                        onClick = { selectedCategoryId = category.categoryId },
+                        selected = selectedCategoryKey == category.key,
+                        onClick = { selectedCategoryKey = category.key },
                     )
                 }
             }
@@ -275,7 +275,7 @@ fun LiveTvScreen(
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
                     // Left: 1D scrollable hairline channel list (fresh scroll position per category)
-                    val channelListState = remember(selectedSubTab, selectedCategoryId) { LazyListState() }
+                    val channelListState = remember(selectedSubTab, selectedCategoryKey) { LazyListState() }
                     LazyColumn(
                         state = channelListState,
                         modifier = Modifier
