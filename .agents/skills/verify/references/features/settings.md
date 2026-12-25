@@ -6,7 +6,7 @@
 
 - **Account and TVs:** signed out: `Link this TV` (plus a note if this TV was removed from the account page). Linking: full-screen QR, typed address, code and check number; `Back` or `Cancel` cancels. Linked: email hint, plan, `Sync now`, TV list, `Add another TV` (QR only, never text), `Rename this TV` (room names), `Unlink this TV` (confirm). `Rename this TV` opens on five suggested names with the keyboard closed; `UP` goes to the name to type any other. A link that fails after the phone approved it gives its place on the account back.
 - **Limit prompts** (bottom panel, never over playback): another TV active offers `Use it on this TV` / `Not now`; playlist limit explains itself (also from `Add a playlist`).
-- **About:** `Details and artwork from` names the catalogue source with its required credit (`TheTVDB`, or `TMDB` with `-Pslate.catalogue=tmdb`; no row with `none`). TheTVDB builds also show `Ratings from` with the credit for TVmaze and Wikidata. Direct builds show `Update available` with where to get it; nothing is downloaded. Store builds never do.
+- **About:** `Details and artwork from` names the catalogue source with its required credit (`TheTVDB`, or `TMDB` with `-Pslate.catalogue=tmdb`; no row with `none`). TheTVDB builds also show `Ratings from` with the credit for TVmaze (series ratings and episode dates) and Wikidata. Direct builds show `Update available` with where to get it; nothing is downloaded. Store builds never do.
 - Verify accounts with a debug build and `-Pslate.cloud=staging`.
 
 ## Entry points

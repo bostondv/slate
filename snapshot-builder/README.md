@@ -35,6 +35,25 @@ This needs no key and takes about a minute. The file is bundled as `ratings_seed
 - **Films:** the average of Rotten Tomatoes' average rating and Metacritic's score, as listed on Wikidata (CC0). A film's page says "critics" after the number. Don't show either site's name or logo.
 - **Series:** TVmaze's viewer rating, under CC BY-SA 4.0. That licence covers the whole file, so never merge these ratings into the catalogue file. TVmaze must be credited with a link.
 
+## Build the cast, trailers and coming titles
+
+Add `--extras-out snapshot-builder/out/tvdb/extras.json.gz` to the TheTVDB build above (`--copy-android-seed` then also writes `extras_seed.json.gz`). Hosted at `/v1/tvdb/extras.json.gz`; the format is at the top of `tvdb_extras.py`.
+
+- **People:** up to 12 cast with character and photo, directors and series creators per title. TheTVDB lists few creators, so they also come from Wikidata (CC0); if Wikidata is down, the file is built without its creators. A cast member with one title and no photo is left out.
+- **Trailers:** a YouTube id, English or the original language only, a trailer before a teaser.
+- **Coming soon:** films and series with an exact first date in the next 18 months, a poster, a background and English title and description, from a major studio or network or otherwise clearly big (TheTVDB score, known leads). A big title without a background on TheTVDB is left out until it gets one.
+
+If this file fails, the catalogue is still written and the daily run reports it.
+
+## Build the next episodes
+
+```bash
+python3 snapshot-builder/build_tvdb_snapshot.py --mode full --cache snapshot-builder/out/tvdb/cache.json.gz --ids-out snapshot-builder/out/tvdb/series-ids.json
+python3 snapshot-builder/build_episodes.py --ids snapshot-builder/out/tvdb/series-ids.json --out snapshot-builder/out/tvdb/episodes.json.gz --copy-android-seed
+```
+
+One TVmaze request, no key. It keeps each catalogue series' next scheduled episode, matched by TheTVDB or IMDb id, and is bundled as `episodes_seed.json.gz` and hosted at `/v1/tvdb/episodes.json.gz`. It is TVmaze's data under CC BY-SA 4.0, so like the ratings it stays its own file and TVmaze is credited.
+
 ## Build TMDB's file
 
 ```bash

@@ -93,7 +93,14 @@ internal class CatalogSyncer(
     internal suspend fun dropOtherSource(source: CatalogSource = CatalogSource.current) {
         if ((prefs.getString(KEY_CATALOG_SOURCE, null) ?: CatalogSource.TMDB.name) == source.name) return
         tmdbCatalogDao.clearAll()
-        prefs.edit()
+        database.extrasDao().run {
+            clearPeople()
+            clearTitlePeople()
+            clearTrailers()
+            clearUpcoming()
+            clearNextEpisodes()
+        }
+        TitleExtrasSyncer.forget(prefs.edit())
             .remove(KEY_SNAPSHOT_UPDATED_MS).remove(KEY_SNAPSHOT_ETAG).remove(KEY_SEED_LOADED_MS)
             .putString(KEY_CATALOG_SOURCE, source.name)
             .apply()

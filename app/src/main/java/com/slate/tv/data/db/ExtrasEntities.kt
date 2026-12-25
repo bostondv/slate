@@ -88,6 +88,9 @@ interface ExtrasDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertUpcoming(rows: List<UpcomingTitleEntity>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertNextEpisodes(rows: List<NextEpisodeEntity>)
 
+    @Query("SELECT COUNT(*) FROM people") suspend fun countPeople(): Int
+    @Query("SELECT COUNT(*) FROM next_episodes") suspend fun countNextEpisodes(): Int
+
     @Query("DELETE FROM people") suspend fun clearPeople()
     @Query("DELETE FROM title_people") suspend fun clearTitlePeople()
     @Query("DELETE FROM title_trailers") suspend fun clearTrailers()
