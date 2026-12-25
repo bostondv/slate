@@ -544,12 +544,18 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         return id.toString()
     }
 
-    private fun mergeId(p: PlaylistConfigEntity): String = if (p.protocol == "M3U") {
-        val url = p.m3uUrl.trim()
-        // Without an account in the address, only the very same address is the same playlist
-        CloudCrypto.mergeId("m3u", url, url.toHttpUrlOrNull()?.queryParameter("username") ?: url)
-    } else {
-        CloudCrypto.mergeId("xtream", XtreamClient.normalizeHost(p.host), p.username)
+    private fun mergeId(p: PlaylistConfigEntity): String = when (p.protocol) {
+        "M3U" -> {
+            val url = p.m3uUrl.trim()
+            // Without an account in the address, only the very same address is the same playlist
+            CloudCrypto.mergeId("m3u", url, url.toHttpUrlOrNull()?.queryParameter("username") ?: url)
+        }
+        "STALKER" -> CloudCrypto.mergeId(
+            "stalker",
+            com.slate.tv.data.remote.StalkerClient.normalizePortalUrl(p.host),
+            com.slate.tv.data.remote.StalkerClient.normalizeMac(p.username).ifEmpty { p.username.trim() },
+        )
+        else -> CloudCrypto.mergeId("xtream", XtreamClient.normalizeHost(p.host), p.username)
     }
 
     private suspend fun applyProfile(syncId: String, json: JSONObject, deleted: Boolean, ids: Ids): String {

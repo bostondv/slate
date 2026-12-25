@@ -133,6 +133,13 @@ class LocalQrSetupServer(
                         xmltvUrl = submission.xmltvUrl,
                         preferredLanguage = submission.preferredLanguage,
                     )
+                    is PlaylistSetupSubmission.Stalker -> repository.saveStalkerPlaylist(
+                        name = submission.name,
+                        portalUrl = submission.portalUrl,
+                        macAddress = submission.macAddress,
+                        xmltvUrl = submission.xmltvUrl,
+                        preferredLanguage = submission.preferredLanguage,
+                    )
                 }
             }
             if (saved.isSuccess) repository.syncAll(forceSnapshotRefresh = false)

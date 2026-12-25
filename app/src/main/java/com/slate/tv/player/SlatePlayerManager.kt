@@ -30,6 +30,8 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.slate.tv.data.remote.ExternalSubtitleResult
 import com.slate.tv.data.remote.OpenSubtitlesClient
+import com.slate.tv.data.remote.StalkerClient
+import com.slate.tv.data.remote.providerErrorMessage
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.PlaybackSettings
@@ -49,6 +51,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.EOFException
 import java.io.File
@@ -139,6 +142,7 @@ class SlatePlayerManager(
     initialSettings: PlaybackSettings = PlaybackSettings(),
     private val onSourceFailed: ((sourceId: String, errorCode: Int) -> Unit)? = null,
     private val onLiveChannelDead: ((channelKey: String) -> Unit)? = null,
+    private val resolveStreamUrl: suspend (String) -> String = { it },
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -167,7 +171,9 @@ class SlatePlayerManager(
     private val openSubtitlesClient: OpenSubtitlesClient = OpenSubtitlesClient(okHttpClient = okHttpClient)
 
     private var zapJob: Job? = null
+    private var resolveJob: Job? = null
     private var reconnectJob: Job? = null
+    private var lastResolvedUrl: String = ""
     private var tickerJob: Job? = null
     private var statusBannerJob: Job? = null
     private var subtitleJob: Job? = null
@@ -463,6 +469,8 @@ class SlatePlayerManager(
         runOnMain {
             zapJob?.cancel()
             zapJob = null
+            resolveJob?.cancel()
+            resolveJob = null
             reconnectJob?.cancel()
             reconnectJob = null
             statusBannerJob?.cancel()
@@ -802,6 +810,8 @@ class SlatePlayerManager(
     ) {
         zapJob?.cancel()
         zapJob = null
+        resolveJob?.cancel()
+        resolveJob = null
         reconnectJob?.cancel()
         reconnectJob = null
         stopPositionTicker()
@@ -828,7 +838,9 @@ class SlatePlayerManager(
         }
         showTransientStatus(bannerMessage)
         vlcEngine.subtitleOptions = vlcSubtitleOptions(settings.subtitleSize, settings.subtitleStyle)
-        vlcEngine.play(source.streamUrl, startPositionMs, playWhenReady)
+        withResolvedUrl(source) { playableUrl ->
+            vlcEngine.play(playableUrl, startPositionMs, playWhenReady)
+        }
     }
 
     /** Selects a specific audio track from [PlayerUiState.audioTracks]. */
@@ -1049,7 +1061,7 @@ class SlatePlayerManager(
             .build()
 
         val mediaItem = MediaItem.Builder()
-            .setUri(source.streamUrl)
+            .setUri(lastResolvedUrl.ifBlank { source.streamUrl })
             .setMediaId(source.sourceId)
             .setSubtitleConfigurations(listOf(subtitleConfig))
             .build()
@@ -1086,6 +1098,8 @@ class SlatePlayerManager(
             inBackground = true
             zapJob?.cancel()
             zapJob = null
+            resolveJob?.cancel()
+            resolveJob = null
             reconnectJob?.cancel()
             reconnectJob = null
             cancelSubtitleJob()
@@ -1130,12 +1144,15 @@ class SlatePlayerManager(
             inBackground = false
             zapJob?.cancel()
             zapJob = null
+            resolveJob?.cancel()
+            resolveJob = null
             reconnectJob?.cancel()
             reconnectJob = null
             statusBannerJob?.cancel()
             statusBannerJob = null
             cancelSubtitleJob()
             stopPositionTicker()
+            lastResolvedUrl = ""
 
             vlcEngine.stopAndRelease()
             teardownPlayerSync()
@@ -1180,10 +1197,12 @@ class SlatePlayerManager(
         runOnMain {
             inBackground = false
             zapJob?.cancel()
+            resolveJob?.cancel()
             reconnectJob?.cancel()
             statusBannerJob?.cancel()
             cancelSubtitleJob()
             stopPositionTicker()
+            lastResolvedUrl = ""
             vlcEngine.stopAndRelease()
             teardownPlayerSync()
             _uiState.value = sessionState()
@@ -1279,20 +1298,52 @@ class SlatePlayerManager(
             return
         }
         forgetExternalSubtitle()
-        val player = ensurePlayer()
-        val mediaItem = MediaItem.Builder()
-            .setUri(source.streamUrl)
-            .setMediaId(source.sourceId)
-            .build()
+        withResolvedUrl(source) { playableUrl ->
+            val player = ensurePlayer()
+            val mediaItem = MediaItem.Builder()
+                .setUri(playableUrl)
+                .setMediaId(source.sourceId)
+                .build()
 
-        frameRate.reset()
-        player.setMediaItem(mediaItem)
-        player.setPlaybackSpeed(speed)
-        if (startPositionMs > 0L && currentRequest?.let { it.mediaType != MediaType.LIVE_TV || it.isCatchUp } == true) {
-            player.seekTo(startPositionMs)
+            frameRate.reset()
+            player.setMediaItem(mediaItem)
+            player.setPlaybackSpeed(speed)
+            if (startPositionMs > 0L && currentRequest?.let { it.mediaType != MediaType.LIVE_TV || it.isCatchUp } == true) {
+                player.seekTo(startPositionMs)
+            }
+            player.playWhenReady = playWhenReady
+            player.prepare()
         }
-        player.playWhenReady = playWhenReady
-        player.prepare()
+    }
+
+    private fun withResolvedUrl(source: SourceOption, onReady: (String) -> Unit) {
+        resolveJob?.cancel()
+        resolveJob = null
+        val rawUrl = source.streamUrl
+        if (!rawUrl.startsWith("${StalkerClient.SCHEME}://")) {
+            lastResolvedUrl = rawUrl
+            onReady(rawUrl)
+            return
+        }
+        resolveJob = scope.launch {
+            try {
+                val resolved = withContext(Dispatchers.IO) { resolveStreamUrl(rawUrl) }
+                if (!isActive || inBackground) return@launch
+                lastResolvedUrl = resolved
+                onReady(resolved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isActive) return@launch
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        errorMessage = providerErrorMessage(e),
+                    )
+                }
+            }
+        }
     }
 
     private fun markPlaying() {

@@ -102,6 +102,8 @@ class SlateApp : Application(), ImageLoaderFactory {
                     is PlaylistSetupSubmission.Xtream ->
                         accountRepository.refusalFor(submission.host, submission.username, "")
                     is PlaylistSetupSubmission.M3u -> accountRepository.refusalFor("", "", submission.m3uUrl)
+                    is PlaylistSetupSubmission.Stalker ->
+                        accountRepository.refusalFor(submission.portalUrl, submission.macAddress, "")
                 }
             },
         )
@@ -113,6 +115,7 @@ class SlateApp : Application(), ImageLoaderFactory {
                     repository.markSourceFailed(sourceId, errorCode)
                 }
             },
+            resolveStreamUrl = repository::resolveStreamUrl,
         )
 
         accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)

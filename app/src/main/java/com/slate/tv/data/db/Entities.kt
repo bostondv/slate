@@ -10,7 +10,7 @@ import androidx.room.PrimaryKey
 data class PlaylistConfigEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val protocol: String, // "XTREAM" or "M3U"
+    val protocol: String, // "XTREAM", "M3U", or "STALKER"
     val host: String,
     val username: String,
     val password: String,

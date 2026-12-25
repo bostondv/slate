@@ -381,7 +381,7 @@ fun LiveTvScreen(
                     else -> if (isKidsProfile) {
                         kidsEmptyTitle to kidsEmptySubtitle
                     } else {
-                        "No Live Channels" to "Sync an Xtream Codes or M3U playlist with Live TV channels."
+                        "No Live Channels" to "Sync an Xtream Codes, M3U, or MAC Portal playlist with Live TV channels."
                     }
                 }
                 val showManage = isKidsProfile && onManageKidsChannels != null &&

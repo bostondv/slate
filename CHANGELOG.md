@@ -2,6 +2,11 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v2026.12.25.3 - 2026-12-25
+
+**New**
+- Connect MAC / Stalker portals alongside Xtream Codes and M3U from the phone setup page, with live TV, movies, series and built-in TV guide support.
+
 ## v2026.12.25 - 2026-12-25
 
 **New**

@@ -154,7 +154,7 @@ fun QrSetupOverlay(
                     resetPinOf != null -> ""
                     syncProgress.isRunning -> syncProgress.detail.ifBlank { syncProgress.stage }
                     !syncProgress.error.isNullOrBlank() ->
-                        "That didn't work: ${syncProgress.error}\nCheck the address, username and password, then send them again."
+                        "That didn't work: ${syncProgress.error}\nCheck the playlist details, then send them again."
                     syncProgress.totalVodCount > 0 || syncProgress.liveCount > 0 ->
                         "Found ${formatCount(syncProgress.totalVodCount)} movies and series and " +
                             "${formatCount(syncProgress.liveCount)} channels"

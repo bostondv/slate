@@ -12,7 +12,7 @@ class ProviderHttpException(val code: Int) : IOException("Provider request faile
 /** What to tell a person about a failed provider call. Never includes exception text. */
 fun providerErrorMessage(error: Throwable): String = when {
     error is ProviderHttpException && error.code in listOf(401, 403) ->
-        "The provider rejected the username or password."
+        "The provider rejected the login details or MAC address."
     error is ProviderHttpException && error.code == 404 ->
         "Nothing was found at that address. Check the server address."
     error is ProviderHttpException && error.code == 429 ->

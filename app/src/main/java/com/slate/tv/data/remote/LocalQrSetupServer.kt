@@ -32,6 +32,14 @@ sealed class PlaylistSetupSubmission {
         val xmltvUrl: String,
         override val preferredLanguage: String,
     ) : PlaylistSetupSubmission()
+
+    data class Stalker(
+        override val name: String,
+        val portalUrl: String,
+        val macAddress: String,
+        val xmltvUrl: String,
+        override val preferredLanguage: String,
+    ) : PlaylistSetupSubmission()
 }
 
 /** Replaces a forgotten PIN; [submit] returns null when done, else why not. */
@@ -141,22 +149,42 @@ class LocalQrSetupServer(
             val name = params["name"]?.firstOrNull()?.trim().orEmpty().ifEmpty { "My Playlist" }
             val lang = params["lang"]?.firstOrNull()?.trim().orEmpty().ifEmpty { "EN" }
 
-            val submission: PlaylistSetupSubmission? = if (mode.equals("M3U", ignoreCase = true)) {
-                val m3uUrl = params["m3u_url"]?.firstOrNull()?.trim().orEmpty()
-                val xmltvUrl = params["xmltv_url"]?.firstOrNull()?.trim().orEmpty()
-                if (m3uUrl.isBlank()) {
-                    null
-                } else {
-                    PlaylistSetupSubmission.M3u(name, m3uUrl, xmltvUrl, lang)
+            var validationError: String? = null
+            val submission: PlaylistSetupSubmission? = when {
+                mode.equals("M3U", ignoreCase = true) -> {
+                    val m3uUrl = params["m3u_url"]?.firstOrNull()?.trim().orEmpty()
+                    val xmltvUrl = params["xmltv_url"]?.firstOrNull()?.trim().orEmpty()
+                    if (m3uUrl.isBlank()) null else PlaylistSetupSubmission.M3u(name, m3uUrl, xmltvUrl, lang)
                 }
-            } else {
-                val host = params["host"]?.firstOrNull()?.trim().orEmpty()
-                val username = params["username"]?.firstOrNull()?.trim().orEmpty()
-                val password = params["password"]?.firstOrNull()?.trim().orEmpty()
-                if (host.isBlank() || username.isBlank() || password.isBlank()) {
-                    null
-                } else {
-                    PlaylistSetupSubmission.Xtream(name, host, username, password, lang)
+                mode.equals("STALKER", ignoreCase = true) -> {
+                    val portalUrl = params["portal_url"]?.firstOrNull()?.trim().orEmpty()
+                    val rawMac = params["mac_address"]?.firstOrNull()?.trim().orEmpty()
+                    val xmltvUrl = params["stalker_xmltv_url"]?.firstOrNull()?.trim().orEmpty()
+                    val normMac = StalkerClient.normalizeMac(rawMac)
+                    when {
+                        portalUrl.isBlank() || rawMac.isBlank() -> null
+                        normMac.isEmpty() -> {
+                            validationError = "Enter a valid MAC address (for example, 00:1A:79:12:34:56)."
+                            null
+                        }
+                        else -> PlaylistSetupSubmission.Stalker(
+                            name = name,
+                            portalUrl = StalkerClient.normalizePortalUrl(portalUrl),
+                            macAddress = normMac,
+                            xmltvUrl = xmltvUrl,
+                            preferredLanguage = lang,
+                        )
+                    }
+                }
+                else -> {
+                    val host = params["host"]?.firstOrNull()?.trim().orEmpty()
+                    val username = params["username"]?.firstOrNull()?.trim().orEmpty()
+                    val password = params["password"]?.firstOrNull()?.trim().orEmpty()
+                    if (host.isBlank() || username.isBlank() || password.isBlank()) {
+                        null
+                    } else {
+                        PlaylistSetupSubmission.Xtream(name, host, username, password, lang)
+                    }
                 }
             }
 
@@ -164,7 +192,7 @@ class LocalQrSetupServer(
                 return newFixedLengthResponse(
                     Response.Status.BAD_REQUEST,
                     "text/html; charset=utf-8",
-                    renderErrorPage("Please fill in all required fields."),
+                    renderErrorPage(validationError ?: "Please fill in all required fields."),
                 )
             }
 
@@ -218,7 +246,7 @@ class LocalQrSetupServer(
         } else {
             """
             <h1>Reset the PIN for ${escapeHtml(profileName)}</h1>
-            <p class="sub">Enter your playlist's password to show this TV is yours. If you added an M3U playlist, paste its address instead.</p>
+            <p class="sub">Enter your playlist's password to show this TV is yours. For M3U paste its address, or for MAC Portal enter its MAC address.</p>
             ${if (problem == null) "" else """<p role="alert" class="problem">${escapeHtml(problem)}</p>"""}
             <form class="panel" method="POST" action="/$accessCode/pin">
               <div class="field"><label for="playlist-password">Playlist password</label>
@@ -796,6 +824,7 @@ class LocalQrSetupServer(
                   <div class="tablist" role="tablist" aria-label="Setup mode">
                     <button type="button" role="tab" id="tab-xtream" aria-selected="${if (isXtreamInit) "true" else "false"}" onclick="setMode('XTREAM')">Xtream Codes</button>
                     <button type="button" role="tab" id="tab-m3u" aria-selected="false" onclick="setMode('M3U')">M3U + XMLTV</button>
+                    <button type="button" role="tab" id="tab-stalker" aria-selected="false" onclick="setMode('STALKER')">MAC Portal</button>
                     <button type="button" role="tab" id="tab-backup" aria-selected="${if (isBackupInit) "true" else "false"}" onclick="setMode('BACKUP')">Backup</button>
                   </div>
 
@@ -837,6 +866,23 @@ class LocalQrSetupServer(
                         <div class="field">
                           <label for="xmltv-input">XMLTV EPG URL <span class="req">(optional)</span></label>
                           <input type="url" id="xmltv-input" name="xmltv_url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="https://example.com/epg.xml.gz" />
+                        </div>
+                      </div>
+
+                      <div class="field-group" id="stalker-fields" hidden>
+                        <div class="field">
+                          <label for="portal-input">Portal URL <span class="req" aria-hidden="true">*</span></label>
+                          <input type="url" id="portal-input" name="portal_url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="http://portal.example.com/c" />
+                        </div>
+
+                        <div class="field">
+                          <label for="mac-input">MAC Address <span class="req" aria-hidden="true">*</span></label>
+                          <input type="text" id="mac-input" name="mac_address" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" placeholder="00:1A:79:12:34:56" />
+                        </div>
+
+                        <div class="field">
+                          <label for="stalker-xmltv-input">XMLTV EPG URL <span class="req">(optional — portal EPG used if blank)</span></label>
+                          <input type="url" id="stalker-xmltv-input" name="stalker_xmltv_url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="https://example.com/epg.xml.gz" />
                         </div>
                       </div>
 
@@ -903,22 +949,27 @@ class LocalQrSetupServer(
                   var isBackup = m === 'BACKUP';
                   var isXtream = m === 'XTREAM';
                   var isM3u = m === 'M3U';
+                  var isStalker = m === 'STALKER';
                   var playlistPanel = document.getElementById('playlist-panel');
                   var backupPanel = document.getElementById('backup-panel');
                   playlistPanel.hidden = isBackup;
                   backupPanel.hidden = !isBackup;
                   document.getElementById('tab-xtream').setAttribute('aria-selected', String(isXtream));
                   document.getElementById('tab-m3u').setAttribute('aria-selected', String(isM3u));
+                  document.getElementById('tab-stalker').setAttribute('aria-selected', String(isStalker));
                   document.getElementById('tab-backup').setAttribute('aria-selected', String(isBackup));
                   if (!isBackup) {
-                    playlistPanel.setAttribute('aria-labelledby', isXtream ? 'tab-xtream' : 'tab-m3u');
+                    playlistPanel.setAttribute('aria-labelledby', isXtream ? 'tab-xtream' : (isM3u ? 'tab-m3u' : 'tab-stalker'));
                     document.getElementById('mode-input').value = m;
                     document.getElementById('xtream-fields').hidden = !isXtream;
                     document.getElementById('m3u-fields').hidden = !isM3u;
+                    document.getElementById('stalker-fields').hidden = !isStalker;
                     document.getElementById('host-input').required = isXtream;
                     document.getElementById('user-input').required = isXtream;
                     document.getElementById('pass-input').required = isXtream;
                     document.getElementById('m3u-input').required = isM3u;
+                    document.getElementById('portal-input').required = isStalker;
+                    document.getElementById('mac-input').required = isStalker;
                   }
                 }
                 function togglePw(id, btn) {

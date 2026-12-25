@@ -33,6 +33,17 @@ interface SlateRepositoryContract {
         preferredLanguage: String = "EN",
     ): PlaylistConfigEntity
 
+    suspend fun saveStalkerPlaylist(
+        name: String,
+        portalUrl: String,
+        macAddress: String,
+        xmltvUrl: String = "",
+        preferredLanguage: String = "EN",
+    ): PlaylistConfigEntity = throw UnsupportedOperationException("Stalker playlists are not supported")
+
+    /** Resolves protocol-specific stream URIs (such as `stalker://`) into playable HTTP URLs just before playback. */
+    suspend fun resolveStreamUrl(streamUrl: String): String = streamUrl
+
     suspend fun syncAll(forceSnapshotRefresh: Boolean = false)
     suspend fun syncPlaylist(playlistId: Long) {}
 

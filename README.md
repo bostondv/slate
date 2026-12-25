@@ -4,7 +4,7 @@ A fast, tidy player for your own IPTV playlist on Google TV and Android TV. Slat
 
 Slate is a player. It comes with no channels, playlists or content.
 
-- **Playlists:** Xtream Codes and M3U, with XMLTV guides and catch-up
+- **Playlists:** Xtream Codes, M3U and MAC / Stalker portals, with XMLTV guides and catch-up
 - **Players:** Media3 with FFmpeg audio decoding, and LibVLC for streams Media3 can't play
 - **Private:** your library lives on the TV. Sync between TVs is optional and encrypted before it leaves the device
 - **One connection:** Slate opens one stream at a time and never tests streams in the background

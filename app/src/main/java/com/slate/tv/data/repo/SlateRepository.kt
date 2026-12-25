@@ -28,6 +28,7 @@ import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
 import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.remote.M3uEntry
+import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
@@ -102,6 +103,7 @@ class SlateRepository(
     private val context: Context,
     private val database: SlateDatabase = SlateDatabase.getInstance(context),
     private val xtreamClient: XtreamClient = XtreamClient(),
+    private val stalkerClient: StalkerClient = StalkerClient(),
     private val xmltvParser: XmltvParser = XmltvParser(),
     private val tmdbSnapshotClient: TmdbSnapshotClient = TmdbSnapshotClient(context),
     private val skipTimes: SkipTimesClient = SkipTimesClient(OkHttpClient()),
@@ -117,6 +119,7 @@ class SlateRepository(
         context = context,
         database = db,
         xtreamClient = XtreamClient(httpClient),
+        stalkerClient = StalkerClient(httpClient),
         xmltvParser = XmltvParser(httpClient),
         tmdbSnapshotClient = TmdbSnapshotClient(context, httpClient),
         skipTimes = SkipTimesClient(httpClient),
@@ -167,6 +170,7 @@ class SlateRepository(
     private val syncer = CatalogSyncer(
         database = database,
         xtreamClient = xtreamClient,
+        stalkerClient = stalkerClient,
         xmltvParser = xmltvParser,
         tmdbSnapshotClient = tmdbSnapshotClient,
         prefs = prefs,
@@ -405,6 +409,61 @@ class SlateRepository(
         refreshPlaylists()
         updatePlaybackSettings(_playbackSettings.value.copy(preferredLanguage = cleanLang))
         saved
+    }
+
+    override suspend fun saveStalkerPlaylist(
+        name: String,
+        portalUrl: String,
+        macAddress: String,
+        xmltvUrl: String,
+        preferredLanguage: String,
+    ): PlaylistConfigEntity = withContext(Dispatchers.IO) {
+        val cleanPortal = StalkerClient.normalizePortalUrl(portalUrl)
+        val cleanMac = StalkerClient.normalizeMac(macAddress)
+        require(cleanPortal.isNotEmpty() && cleanMac.isNotEmpty()) {
+            "A valid Stalker portal URL and MAC address are required."
+        }
+        val cleanLang = preferredLanguage.trim().uppercase(Locale.US).ifEmpty { "EN" }
+        val saved = database.withTransaction {
+            val existing = playlistDao.getAll().firstOrNull {
+                it.protocol == "STALKER" &&
+                    StalkerClient.normalizeMac(it.username) == cleanMac &&
+                    StalkerClient.normalizePortalUrl(it.host).equals(cleanPortal, ignoreCase = true)
+            }
+            val entity = PlaylistConfigEntity(
+                id = existing?.id ?: 0,
+                syncId = existing?.syncId.orEmpty(),
+                priority = existing?.priority ?: 0,
+                lastSyncEpochMs = 0,
+                name = name.trim().ifEmpty { existing?.name ?: "MAC Portal" },
+                protocol = "STALKER",
+                host = cleanPortal,
+                username = cleanMac,
+                password = "",
+                xmltvUrl = xmltvUrl.trim(),
+                preferredLanguage = cleanLang,
+                isActive = true,
+            )
+            val id = playlistDao.insertOrReplace(entity)
+            entity.copy(id = id)
+        }
+        dropFailedAttempts(saved)
+        refreshPlaylists()
+        updatePlaybackSettings(_playbackSettings.value.copy(preferredLanguage = cleanLang))
+        saved
+    }
+
+    override suspend fun resolveStreamUrl(streamUrl: String): String = withContext(Dispatchers.IO) {
+        val parsed = StalkerClient.parseStreamUri(streamUrl) ?: return@withContext streamUrl
+        val playlist = playlistDao.getById(parsed.playlistId)
+            ?: throw java.io.IOException("Playlist not found for Stalker stream")
+        stalkerClient.createLink(
+            portalUrl = playlist.host,
+            mac = playlist.username,
+            type = parsed.type,
+            cmd = parsed.cmd,
+            episode = parsed.episode,
+        )
     }
 
     override suspend fun syncAll(forceSnapshotRefresh: Boolean) = withContext(Dispatchers.IO) {
@@ -1979,7 +2038,12 @@ class SlateRepository(
             val wait = pinAttempts.remainingMs(PIN_RESET_ATTEMPTS)
             if (wait > 0) return@withContext "Too many tries. Wait ${(wait + 59_999) / 60_000} min, then try again."
             val secret = playlistSecret.trim()
-            val known = secret.isNotEmpty() && playlistDao.getAll().any { it.password == secret || it.m3uUrl == secret }
+            val normalizedMac = StalkerClient.normalizeMac(secret)
+            val known = secret.isNotEmpty() && playlistDao.getAll().any {
+                it.password == secret ||
+                    it.m3uUrl == secret ||
+                    (it.protocol == "STALKER" && normalizedMac.isNotEmpty() && StalkerClient.normalizeMac(it.username) == normalizedMac)
+            }
             if (!known) {
                 pinAttempts.failed(PIN_RESET_ATTEMPTS)
                 return@withContext "That doesn't match a playlist on this TV."
@@ -2575,10 +2639,15 @@ class SlateRepository(
     ): Map<Int, List<EpisodeModel>> {
         for (source in sources.take(5)) {
             val playlist = playlistDao.getById(source.playlistId) ?: continue
-            if (playlist.protocol != "XTREAM") continue
-            val info = runCatching {
-                xtreamClient.getSeriesInfo(playlist.host, playlist.username, playlist.password, source.streamId)
-            }.getOrNull()
+            val info = when (playlist.protocol) {
+                "XTREAM" -> runCatching {
+                    xtreamClient.getSeriesInfo(playlist.host, playlist.username, playlist.password, source.streamId)
+                }.getOrNull()
+                "STALKER" -> runCatching {
+                    stalkerClient.getSeriesInfo(playlist.id, playlist.host, playlist.username, source.streamId)
+                }.getOrNull()
+                else -> null
+            }
             if (info != null && info.seasons.isNotEmpty()) {
                 return info.seasons.mapValues { (_, eps) ->
                     eps.map { ep ->

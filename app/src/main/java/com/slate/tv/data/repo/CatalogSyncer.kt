@@ -21,6 +21,7 @@ import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
 import com.slate.tv.data.remote.M3uEntry
+import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
@@ -80,6 +81,7 @@ internal class CatalogSyncer(
     private val _syncProgress: MutableStateFlow<SyncProgress>,
     private val appUpdatedMs: () -> Long,
     private val snapshotHttpClient: OkHttpClient = XtreamClient.defaultClient(),
+    private val stalkerClient: StalkerClient = StalkerClient(),
 ) {
     private val playlistDao = database.playlistDao()
     private val tmdbCatalogDao = database.tmdbCatalogDao()
@@ -229,6 +231,31 @@ internal class CatalogSyncer(
                     liveCounts[playlist.id] = m3u.channels.size
                     movies[playlist.id] = VodSection(m3u.movieCategories, m3u.movies)
                     series[playlist.id] = VodSection(m3u.seriesCategories, m3u.series)
+                } else if (playlist.protocol == "STALKER") {
+                    val failures = ArrayList<Throwable>()
+                    fun <T> Result<T>.orRecord(label: String): T? {
+                        exceptionOrNull()?.let { e ->
+                            if (e is CancellationException) throw e
+                            failures.add(e)
+                            partialErrors.add("${playlist.name}: $label")
+                            Log.w(TAG, "$label sync failed for playlist ${playlist.id}: ${e.javaClass.simpleName}")
+                        }
+                        return getOrNull()
+                    }
+
+                    stage("Live TV", "Syncing live channels...")
+                    runCatching { syncStalkerLive(playlist) }.orRecord("Live TV")?.let { liveCounts[playlist.id] = it }
+                    stage("Movies", "Updating movies…")
+                    runCatching { fetchAndMatchStalkerMovies(playlist, prefLang, movieMatcher, nowMs) }
+                        .orRecord("Movies")?.let { movies[playlist.id] = VodSection(it.first, it.second) }
+                    stage("Series", "Updating series…")
+                    runCatching { fetchAndMatchStalkerSeries(playlist, prefLang, seriesMatcher, nowMs) }
+                        .orRecord("Series")?.let { series[playlist.id] = VodSection(it.first, it.second) }
+
+                    if (failures.size == 3) {
+                        val first = failures.first()
+                        throw (first as? Exception ?: RuntimeException(first))
+                    }
                 } else {
                     val failures = ArrayList<Throwable>()
                     fun <T> Result<T>.orRecord(label: String): T? {
@@ -510,7 +537,11 @@ internal class CatalogSyncer(
         val previousMaxId = epgDao.getMaxId()
         val refreshed = HashSet<String>()
         for (playlist in playlists) {
-            refreshed.addAll(fetchXmltvEpg(playlist, nowMs, movieMatcher))
+            if (playlist.protocol == "STALKER" && playlist.xmltvUrl.isBlank()) {
+                refreshed.addAll(fetchStalkerBuiltInEpg(playlist, nowMs, movieMatcher))
+            } else {
+                refreshed.addAll(fetchXmltvEpg(playlist, nowMs, movieMatcher))
+            }
         }
         refreshed.chunked(900).forEach { epgDao.deleteUpToId(previousMaxId, it) }
     }
@@ -567,6 +598,205 @@ internal class CatalogSyncer(
         // Written only after the whole download, so a failure never leaves Live TV empty
         writer.writeLive(playlist.id, categoryEntities, channels, matchByUrl = false)
         return channels.size
+    }
+
+    private suspend fun syncStalkerLive(
+        playlist: PlaylistConfigEntity,
+    ): Int {
+        val categories = runCatching {
+            stalkerClient.getLiveCategories(playlist.host, playlist.username)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+        val categoryNameById = categories.associate { it.categoryId to it.categoryName }
+        val categoryEntities = categories.mapIndexed { index, c ->
+            LiveCategoryEntity(
+                playlistId = playlist.id,
+                categoryId = c.categoryId,
+                name = c.categoryName,
+                sortOrder = index,
+            )
+        }
+
+        val existingByKey = liveDao.getRawChannels(playlist.id).associateBy { it.channelKey }
+        val channels = ArrayList<LiveChannelEntity>()
+        stalkerClient.streamLiveChannels(
+            playlistId = playlist.id,
+            portalUrl = playlist.host,
+            mac = playlist.username,
+            batchSize = BATCH_SIZE,
+        ) { batch ->
+            val entities = batch.map { s ->
+                val key = "${playlist.id}:live:${s.streamId}"
+                val prev = existingByKey[key]
+                LiveChannelEntity(
+                    channelKey = key,
+                    playlistId = playlist.id,
+                    streamId = s.streamId,
+                    channelNum = s.num,
+                    name = s.name,
+                    categoryId = s.categoryId,
+                    categoryName = categoryNameById[s.categoryId] ?: prev?.categoryName ?: "Live TV",
+                    logoUrl = s.streamIcon,
+                    epgChannelId = s.epgChannelId,
+                    streamUrl = s.streamUrl,
+                    tvArchive = s.tvArchive,
+                    tvArchiveDays = s.tvArchiveDays,
+                    observedQuality = prev?.observedQuality.orEmpty(),
+                    isDead = false,
+                )
+            }
+            channels.addAll(entities)
+            _syncProgress.value = _syncProgress.value.copy(liveCount = channels.size)
+        }
+        writer.writeLive(playlist.id, categoryEntities, channels, matchByUrl = false)
+        return channels.size
+    }
+
+    private suspend fun fetchAndMatchStalkerMovies(
+        playlist: PlaylistConfigEntity,
+        preferredLanguage: String,
+        matcher: CatalogMatcher,
+        nowMs: Long,
+    ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
+        val categories = runCatching {
+            stalkerClient.getVodCategories(playlist.host, playlist.username)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+        val categoryNameById = categories.associate { it.categoryId to it.categoryName }
+        val categoryEntities = categories.mapIndexed { index, c ->
+            VodCategoryEntity(
+                playlistId = playlist.id,
+                mediaType = "MOVIE",
+                categoryId = c.categoryId,
+                name = c.categoryName,
+                sortOrder = index,
+            )
+        }
+
+        val rawMovies = ArrayList<RawProviderVodEntry>()
+        stalkerClient.streamVodStreams(
+            playlistId = playlist.id,
+            portalUrl = playlist.host,
+            mac = playlist.username,
+        ) { batch ->
+            batch.forEach { s ->
+                rawMovies.add(
+                    RawProviderVodEntry(
+                        streamId = s.streamId,
+                        mediaType = "MOVIE",
+                        rawTitle = s.name,
+                        containerExtension = s.containerExtension,
+                        streamUrl = s.streamUrl,
+                        streamIcon = s.streamIcon,
+                        categoryId = s.categoryId,
+                        categoryName = categoryNameById[s.categoryId] ?: "Movies",
+                        providerTmdbId = s.tmdbId,
+                        addedEpochSec = s.addedEpochSec,
+                        providerRating = s.rating,
+                        providerYear = s.year,
+                    ),
+                )
+            }
+        }
+
+        val matched = matcher.matchAndCollapse(
+            playlistId = playlist.id,
+            entries = rawMovies,
+            preferredLanguage = preferredLanguage,
+            nowEpochMs = nowMs,
+        )
+        rawMovies.clear()
+        return categoryEntities to matched
+    }
+
+    private suspend fun fetchAndMatchStalkerSeries(
+        playlist: PlaylistConfigEntity,
+        preferredLanguage: String,
+        matcher: CatalogMatcher,
+        nowMs: Long,
+    ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
+        val categories = runCatching {
+            stalkerClient.getSeriesCategories(playlist.host, playlist.username)
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+        val categoryNameById = categories.associate { it.categoryId to it.categoryName }
+        val categoryEntities = categories.mapIndexed { index, c ->
+            VodCategoryEntity(
+                playlistId = playlist.id,
+                mediaType = "SERIES",
+                categoryId = c.categoryId,
+                name = c.categoryName,
+                sortOrder = index,
+            )
+        }
+
+        val rawSeries = ArrayList<RawProviderVodEntry>()
+        stalkerClient.streamSeries(
+            portalUrl = playlist.host,
+            mac = playlist.username,
+        ) { batch ->
+            batch.forEach { s ->
+                rawSeries.add(
+                    RawProviderVodEntry(
+                        streamId = s.seriesId,
+                        mediaType = "SERIES",
+                        rawTitle = s.name,
+                        containerExtension = "",
+                        streamUrl = s.seriesId,
+                        streamIcon = s.coverUrl,
+                        categoryId = s.categoryId,
+                        categoryName = categoryNameById[s.categoryId] ?: "Series",
+                        providerTmdbId = s.tmdbId,
+                        addedEpochSec = s.lastModifiedEpochSec,
+                        providerRating = s.rating,
+                        providerYear = s.releaseYear,
+                    ),
+                )
+            }
+        }
+
+        val matched = matcher.matchAndCollapse(
+            playlistId = playlist.id,
+            entries = rawSeries,
+            preferredLanguage = preferredLanguage,
+            nowEpochMs = nowMs,
+        )
+        rawSeries.clear()
+        return categoryEntities to matched
+    }
+
+    private suspend fun fetchStalkerBuiltInEpg(
+        playlist: PlaylistConfigEntity,
+        nowMs: Long,
+        movieMatcher: CatalogMatcher,
+    ): Set<String> {
+        val epgIdByChannelId = liveDao.getRawChannels(playlist.id)
+            .associate { it.streamId to it.epgChannelId }
+        if (epgIdByChannelId.isEmpty()) return emptySet()
+
+        return try {
+            val programmes = stalkerClient.fetchBuiltInEpg(
+                playlistId = playlist.id,
+                portalUrl = playlist.host,
+                mac = playlist.username,
+                epgIdByChannelId = epgIdByChannelId,
+                nowEpochMs = nowMs,
+                movieMatcher = { title ->
+                    movieMatcher.matchEpgMovieTitle(title)?.let { m ->
+                        m.tmdbId to CatalogSource.imageUrl(CatalogMatcher.TMDB_BACKDROP_BASE, m.backdropPath)
+                    }
+                },
+            )
+            if (programmes.isEmpty()) return emptySet()
+            val received = HashSet<String>()
+            programmes.chunked(EPG_BATCH_SIZE).forEach { batch ->
+                batch.forEach { received.add(it.epgChannelId) }
+                database.withTransaction { epgDao.insertBatch(batch) }
+            }
+            received
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Stalker EPG refresh failed: ${e.javaClass.simpleName}")
+            emptySet()
+        }
     }
 
     private suspend fun fetchXmltvEpg(
