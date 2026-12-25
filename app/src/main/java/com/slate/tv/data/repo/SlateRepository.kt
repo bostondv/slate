@@ -50,6 +50,7 @@ import com.slate.tv.domain.LiveCuration
 import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.PersonDetailModel
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.PlaybackSettings
 import com.slate.tv.domain.ProfileModel
@@ -120,6 +121,7 @@ class SlateRepository(
     private val channelPrefsDao = database.channelPrefsDao()
     private val kidsLiveAllowDao = database.kidsLiveAllowDao()
     private val titles = TitleLinks(database)
+    private val titleExtras = TitleExtrasStore(database)
     private val kidsAllowGeneration = AtomicInteger()
 
     private val prefs: SharedPreferences =
@@ -1058,6 +1060,12 @@ class SlateRepository(
         }
 
     override suspend fun getTitleDetail(itemKey: String): TitleDetailModel? =
+        withContext(Dispatchers.IO) { loadTitle(itemKey)?.let { titleExtras.addTo(it, isKidsProfileActive()) } }
+
+    override suspend fun getPerson(personId: Int): PersonDetailModel? =
+        withContext(Dispatchers.IO) { titleExtras.getPerson(personId, isKidsProfileActive()) }
+
+    private suspend fun loadTitle(itemKey: String): TitleDetailModel? =
         withContext(Dispatchers.IO) {
             val vod = vodDao.getItem(itemKey) ?: return@withContext null
             val isKids = isKidsProfileActive()
