@@ -69,7 +69,6 @@ import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.SubtitleSize
 import com.slate.tv.domain.SubtitleStyle
 import com.slate.tv.domain.enumOr
-import com.slate.tv.domain.StreamingProvider
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.domain.TitleNormalizer
@@ -585,9 +584,9 @@ class SlateRepository(
     override fun cachedLiveChannels(): List<LiveCardModel>? =
         allChannels?.takeIf { System.currentTimeMillis() - allChannelsAtMs < 20 * 60_000L }
 
-    private val discoverFeeds = java.util.concurrent.ConcurrentHashMap<MediaType, List<ShelfRowModel>>()
+    private val discoverFeeds = java.util.concurrent.ConcurrentHashMap<MediaType, Pair<HeroStageModel?, List<ShelfRowModel>>>()
 
-    override fun cachedDiscoverFeed(mediaType: MediaType): List<ShelfRowModel>? = discoverFeeds[mediaType]
+    override fun cachedDiscoverFeed(mediaType: MediaType): Pair<HeroStageModel?, List<ShelfRowModel>>? = discoverFeeds[mediaType]
 
     private val screenReads = ScreenReads(database)
 
@@ -751,13 +750,18 @@ class SlateRepository(
         if (subTab != CatalogSubTab.DISCOVER) {
             return readCatalogSectionFeed(mediaType, subTab, genreId, providerBit, categoryId)
         }
+        val builtFor = profileId
+        val generation = kidsAllowGeneration.get()
         return screenRead<Pair<HeroStageModel?, List<ShelfRowModel>>>(
             name = "discover_$mediaType",
             maxAgeMs = CATALOGUE_MAX_AGE_MS,
             // The day too: "Coming soon" counts from today
             inputs = listOf(genreId, providerBit, categoryId, upcoming.today()),
             build = { readCatalogSectionFeed(mediaType, subTab, genreId, providerBit, categoryId) },
-        ).value.also { if (it.second.isNotEmpty()) discoverFeeds[mediaType] = it.second }
+        ).value.also {
+            // As with Home: a build that raced a profile switch or allowlist edit must not be shown later
+            if (it.second.isNotEmpty() && builtFor == profileId && generation == kidsAllowGeneration.get()) discoverFeeds[mediaType] = it
+        }
     }
 
     private suspend fun readCatalogSectionFeed(
@@ -769,8 +773,6 @@ class SlateRepository(
     ): Pair<HeroStageModel?, List<ShelfRowModel>> = withContext(Dispatchers.IO) {
         if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null to emptyList()
         val nowMs = System.currentTimeMillis()
-        val builtFor = profileId
-        val generation = kidsAllowGeneration.get()
         val typeStr = mediaType.name
         val isKids = isKidsProfileActive()
         markBusy()
@@ -849,6 +851,7 @@ class SlateRepository(
         var history = historyD.await()
         var saved = savedD.await()
         val votes = titleVoteDao.getAll(profileId)
+        val disliked = VoteTaste.disliked(votes)
         val affinities = VoteTaste.affinities(affinitiesD.await(), votes, itemsByKeys(votes.map { it.itemKey }))
 
         val shownCategory = if (subTab == CatalogSubTab.FOLDERS) {
@@ -884,57 +887,12 @@ class SlateRepository(
             providerBit = providerBit,
             categoryId = effectiveFolderCatId,
             nowEpochMs = nowMs,
+            disliked = disliked,
         ).let { (hero, rows) ->
             // Discover suggests; the other tabs are browsing
-            val shown = if (subTab == CatalogSubTab.DISCOVER) rows.hiding(VoteTaste.disliked(votes)) else rows
+            val shown = if (subTab == CatalogSubTab.DISCOVER) rows.hiding(disliked) else rows
             hero to UpcomingShelves.placeComingSoon(shown, comingSoonD.await())
-        }.also {
-            // As with Home: a build that raced a profile switch or allowlist edit must not be shown later
-            if (subTab == CatalogSubTab.DISCOVER && it.second.isNotEmpty() &&
-                builtFor == profileId && generation == kidsAllowGeneration.get()
-            ) {
-                discoverFeeds[mediaType] = it.second
-            }
         }
-    }
-
-    override suspend fun buildProviderFeed(
-        provider: StreamingProvider,
-    ): Pair<HeroStageModel?, List<ShelfRowModel>> =
-        screenRead<Pair<HeroStageModel?, List<ShelfRowModel>>>(
-            name = "provider_${provider.id}",
-            maxAgeMs = CATALOGUE_MAX_AGE_MS,
-            build = { readProviderFeed(provider) },
-        ).value
-
-    private suspend fun readProviderFeed(
-        provider: StreamingProvider,
-    ): Pair<HeroStageModel?, List<ShelfRowModel>> = withContext(Dispatchers.IO) {
-        if (playlistDao.getActivePlaylists().isEmpty()) return@withContext null to emptyList()
-        val nowMs = System.currentTimeMillis()
-        val isKids = isKidsProfileActive()
-        var movies = if (isKids) {
-            vodDao.getAllActiveKidsMatchedItemsByMediaType("MOVIE")
-        } else {
-            vodDao.getAllActiveMatchedItemsByMediaType("MOVIE")
-        }
-        var series = if (isKids) {
-            vodDao.getAllActiveKidsMatchedItemsByMediaType("SERIES")
-        } else {
-            vodDao.getAllActiveMatchedItemsByMediaType("SERIES")
-        }
-
-        if (isKids) {
-            movies = movies.filter { KidsFilter.isSafeForKids(it) }
-            series = series.filter { KidsFilter.isSafeForKids(it) }
-        }
-
-        RowEngine.buildProviderFeed(
-            provider = provider,
-            movies = movies,
-            series = series,
-            nowEpochMs = nowMs,
-        )
     }
 
     override suspend fun buildLibraryFeed(subTab: LibrarySubTab): List<ShelfRowModel> =

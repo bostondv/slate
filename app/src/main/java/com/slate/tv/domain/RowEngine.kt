@@ -428,6 +428,7 @@ object RowEngine {
         providerBit: Long? = null,
         categoryId: String? = null,
         nowEpochMs: Long = System.currentTimeMillis(),
+        disliked: Set<String> = emptySet(),
     ): Pair<HeroStageModel?, List<ShelfRowModel>> {
         val typeStr = mediaType.name
         val filteredAll = items.filter { it.mediaType == typeStr }
@@ -655,100 +656,12 @@ object RowEngine {
             rows.addAll(ProviderShelves.rows(mediaType, filteredAll, categories, lastWatchedByKey))
         }
 
+        val featurable = gated.filterNot { it.itemKey in disliked }
         val hero = if (mediaType == MediaType.MOVIE) {
-            selectHeroStage(gated, emptyList(), emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys)
+            selectHeroStage(featurable, emptyList(), emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys, ahead = 1)
         } else {
-            selectHeroStage(emptyList(), gated, emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys)
+            selectHeroStage(emptyList(), featurable, emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys, ahead = 1)
         }
-        return hero to rows
-    }
-
-    fun buildProviderFeed(
-        provider: StreamingProvider,
-        movies: List<VodItemEntity>,
-        series: List<VodItemEntity>,
-        nowEpochMs: Long = System.currentTimeMillis(),
-    ): Pair<HeroStageModel?, List<ShelfRowModel>> {
-        val provSeries = series
-            .filter { (it.providerMask and provider.bit) != 0L && RankingEngine.passesQualityGate(it, nowEpochMs) }
-        val provMovies = movies
-            .filter { (it.providerMask and provider.bit) != 0L && RankingEngine.passesQualityGate(it, nowEpochMs) }
-
-        val rows = mutableListOf<ShelfRowModel>()
-        addRowIfViable(
-            rows,
-            "prov_hub_${provider.id}_new_series",
-            "New Series on ${provider.label}",
-            MediaType.SERIES,
-            provider.accentHex,
-            "Most Recent First",
-            provSeries.sortedByDescendingOnce { it.latestReleaseDate.ifBlank { it.releaseDate } },
-            provider.label,
-            provider.accentHex,
-        )
-        addRowIfViable(
-            rows,
-            "prov_hub_${provider.id}_new_movies",
-            "New Movies on ${provider.label}",
-            MediaType.MOVIE,
-            provider.accentHex,
-            "Most Recent First",
-            provMovies.sortedByDescendingOnce { it.latestReleaseDate.ifBlank { it.releaseDate } },
-            provider.label,
-            provider.accentHex,
-        )
-        addRowIfViable(
-            rows,
-            "prov_hub_${provider.id}_pop_series",
-            "Popular Series on ${provider.label}",
-            MediaType.SERIES,
-            provider.accentHex,
-            "Most Popular",
-            provSeries.sortedByDescendingOnce { RankingEngine.computeTrendingScore(it) },
-            provider.label,
-            provider.accentHex,
-        )
-        addRowIfViable(
-            rows,
-            "prov_hub_${provider.id}_pop_movies",
-            "Popular Movies on ${provider.label}",
-            MediaType.MOVIE,
-            provider.accentHex,
-            "Most Popular",
-            provMovies.sortedByDescendingOnce { RankingEngine.computeTrendingScore(it) },
-            provider.label,
-            provider.accentHex,
-        )
-        addRowIfViable(
-            rows,
-            "prov_hub_${provider.id}_top_series",
-            "Top Rated Series on ${provider.label}",
-            MediaType.SERIES,
-            provider.accentHex,
-            "Highest Rated",
-            provSeries.sortedByDescendingOnce { RankingEngine.computeTopRatedScore(it) },
-            provider.label,
-            provider.accentHex,
-        )
-        addRowIfViable(
-            rows,
-            "prov_hub_${provider.id}_top_movies",
-            "Top Rated Movies on ${provider.label}",
-            MediaType.MOVIE,
-            provider.accentHex,
-            "Highest Rated",
-            provMovies.sortedByDescendingOnce { RankingEngine.computeTopRatedScore(it) },
-            provider.label,
-            provider.accentHex,
-        )
-
-        val hero = selectHeroStage(
-            movies = provMovies,
-            series = provSeries,
-            liveCards = emptyList(),
-            nowEpochMs = nowEpochMs,
-            preferredProvider = provider,
-        )
         return hero to rows
     }
 
@@ -1360,7 +1273,8 @@ object RowEngine {
         nowEpochMs: Long,
         affinities: Map<String, Float> = emptyMap(),
         seenKeys: Set<String> = emptySet(),
-        preferredProvider: StreamingProvider? = null,
+        // Movies and Series run one turn ahead of Home, so they don't open on the title Home just showed
+        ahead: Int = 0,
     ): HeroStageModel? {
         // Hero freshness uses the original release date so a long-running show with a new
         // season (e.g. a 1989 sitcom) cannot outrank a genuinely new title.
@@ -1379,7 +1293,7 @@ object RowEngine {
             .filter { it.itemKey !in seenKeys && it.voteAverage >= FEATURED_MIN_RATING }
             .sortedByDescendingOnce(heroScore)
             .take(FEATURED_POOL)
-        val turn = (nowEpochMs / FEATURED_TURN_MS).mod(pool.size.coerceAtLeast(1))
+        val turn = (nowEpochMs / FEATURED_TURN_MS + ahead).mod(pool.size.coerceAtLeast(1))
 
         val topVod = pool.getOrNull(turn)
             ?: pictured.maxByOrNull(heroScore)
@@ -1387,8 +1301,7 @@ object RowEngine {
 
         if (topVod != null) {
             val isSeries = topVod.mediaType == "SERIES"
-            val prov = preferredProvider?.let { it.label to it.accentHex }
-                ?: primaryProviderInfo(topVod.providerMask)
+            val prov = primaryProviderInfo(topVod.providerMask)
             val lengthLabel = when {
                 isSeries -> "Series"
                 topVod.runtime > 0 -> "${topVod.runtime}m"

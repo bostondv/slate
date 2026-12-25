@@ -3,9 +3,11 @@ package com.slate.tv.data.repo
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.EpgProgrammeEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MediaCardModel
@@ -14,7 +16,6 @@ import com.slate.tv.domain.Redactor
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.TextCleaner
-import com.slate.tv.ui.components.toHeroStageModel
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -123,7 +124,11 @@ class DataLayerFixesTest {
             itemKey = "MOVIE:raw:1", mediaType = MediaType.MOVIE, tmdbId = null, title = "Saved \"film\"", year = 2024, rating = 7.5f,
             runtime = 100, posterUrl = "p", backdropUrl = "b", qualityBadge = "4K", sourceCount = 2, progressFraction = 0.25f,
         )
-        val hero = card.toHeroStageModel()
+        val hero = HeroStageModel(
+            itemKey = card.itemKey, mediaType = card.mediaType, title = card.title, providerLabel = "", providerAccentHex = 1L,
+            typeLabel = "Movie", rating = card.rating, year = card.year, lengthLabel = "1h 40m", qualityBadge = "4K", synopsis = "",
+            playLabel = "Resume", sourceCount = 2, techReadout = "", backdropUrl = card.backdropUrl,
+        )
         val rows = listOf(
             ShelfRowModel("m", "Films", MediaType.MOVIE, 1L, "", ShelfCardStyle.POSTER_2_3, vodItems = listOf(card)),
             ShelfRowModel(
@@ -149,6 +154,7 @@ class DataLayerFixesTest {
 
     @Test
     fun `a kept Discover page is dropped when the catalogue or profile changes`() = runBlocking {
+        db.profileDao().upsert(ProfileEntity(id = 1, name = "Home", isKids = false, pinHash = "", accentHex = 1, createdAtMs = 1))
         h.provider.account("a").movies = (1..20).map { Triple("$it", "Some Film Number $it", "1") }
         val a = h.addXtream("a")
         repo.syncAll()
@@ -156,10 +162,16 @@ class DataLayerFixesTest {
             "UPDATE vod_items SET matchConfidence = 2, tmdbId = rowid, voteCount = 5000, voteAverage = 7.5, popularity = 50, " +
                 "posterUrl = 'p', backdropUrl = 'b', releaseYear = 2020, releaseDate = '2020-01-01', latestReleaseDate = '2020-01-01'",
         )
-        val built = repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.DISCOVER).second
-        assertTrue(built.isNotEmpty())
+        val built = repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.DISCOVER)
+        assertTrue(built.first != null && built.second.isNotEmpty())
         assertEquals(built, repo.cachedDiscoverFeed(MediaType.MOVIE))
         assertNull(repo.cachedDiscoverFeed(MediaType.SERIES))
+
+        assertTrue(repo.switchProfile(repo.createProfile("Kid", isKids = true)!!.id))
+        assertNull("a Kids profile never sees what was featured for another", repo.cachedDiscoverFeed(MediaType.MOVIE))
+        assertTrue(repo.switchProfile(1))
+        repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.DISCOVER)
+        assertEquals(built.first, repo.cachedDiscoverFeed(MediaType.MOVIE)?.first)
 
         repo.setPlaylistEnabled(a.id, false)
         assertNull(repo.cachedDiscoverFeed(MediaType.MOVIE))

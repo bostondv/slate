@@ -77,6 +77,8 @@ Slate is free software under the [GNU General Public License](LICENSE), version 
 
 The whole app is here, including the code that talks to Slate Premium. Premium pays for an optional service, account sync between TVs, that runs on our server. The server's code is not in this repo.
 
+Titles use [Archivo](https://github.com/Omnibus-Type/Archivo), under the [SIL Open Font License](tools/font/OFL.txt).
+
 The Slate name, wordmark and symbol in `brand/` are not covered by that licence. Give your own version a different name and logo.
 
 Metadata provided by [TheTVDB](https://thetvdb.com). Please consider adding missing information or [subscribing](https://thetvdb.com/subscribe). Series ratings and episode dates by [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), film ratings and series creators from [Wikidata](https://www.wikidata.org) (CC0). Builds made with `-Pslate.catalogue=tmdb` use the TMDB API but are not endorsed or certified by TMDB. Subtitles are provided by [OpenSubtitles.com](https://www.opensubtitles.com).

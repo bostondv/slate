@@ -5,7 +5,6 @@ import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MediaType
-import com.slate.tv.domain.ProviderBits
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -106,12 +105,9 @@ class ScreenReadsTest {
         assertEquals(2, repo.getLiveChannels(LiveSubTab.ALL).size)
 
         val movies = repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.DISCOVER)
-        val provider = ProviderBits.MAJOR_PROVIDERS.first()
-        val providerFeed = repo.buildProviderFeed(provider)
         val kid = repo.createProfile("Kid", isKids = true, pin = null, accentHex = 0)!!
         repo.switchProfile(kid.id, null)
         assertNotSame(movies, repo.buildCatalogSectionFeed(MediaType.MOVIE, CatalogSubTab.DISCOVER))
         assertEquals(0, repo.getLiveChannels(LiveSubTab.ALL).size)
-        assertEquals(0, providerFeed.second.size)
     }
 }

@@ -20,6 +20,11 @@ import java.io.File
 class DataKeptOnMigrationTest {
 
     @Test
+    fun `migrating from 8 keeps every row, and no profile has a character yet`() = keepsEveryRow(from = 8) { migrated ->
+        assertEquals("", migrated.profileDao().get(1)!!.character)
+    }
+
+    @Test
     fun `migrating from 5 keeps every row in every table`() = keepsEveryRow(from = 5) {}
 
     @Test
@@ -48,7 +53,9 @@ class DataKeptOnMigrationTest {
                     assertEquals(table, rows, after)
                 }
             }
-            assertEquals("", migrated.tmdbCatalogDao().getByMediaType("tmdb_catalog-mediaType").single().imdbId)
+            if (from < 6) {
+                assertEquals("", migrated.tmdbCatalogDao().getByMediaType("tmdb_catalog-mediaType").single().imdbId)
+            }
             alsoCheck(migrated)
         } finally {
             migrated.close()

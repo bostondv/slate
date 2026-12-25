@@ -152,6 +152,20 @@ class AccountSyncTest {
     }
 
     @Test
+    fun `a kids character chosen on one TV shows on the other, with its colour`() = runBlocking {
+        val first = tv("first")
+        val second = tv("second")
+        listOf(first, second).forEach { seedProfile(it) }
+        first.link()
+        second.link()
+        first.db.profileDao().upsert(first.db.profileDao().get(1)!!.copy(isKids = true, accentHex = 7, character = "OWL"))
+        first.sync()
+        second.sync()
+        val synced = second.db.profileDao().get(1)!!
+        assertEquals("OWL" to 7L, synced.character to synced.accentHex)
+    }
+
+    @Test
     fun `a saved title the other TV lacks travels with its name`() = runBlocking {
         val first = tv("first")
         val second = tv("second")

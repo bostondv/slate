@@ -15,7 +15,7 @@
 - **Rating:** in the default build, a film rated by the catalogue shows `critics` after the star rating. Series, and films showing the playlist's rating, show the number alone.
 
 ## Entry points
-- Clicking any Movie or Series card from `Home`, `Search`, `Movies`, `Series`, `Streaming`, `Library`, `More Info`, another Detail screen's `More Like This`, or a Person page.
+- Clicking any Movie or Series card from `Home`, `Search`, `Movies`, `Series`, `Library`, `More Info`, another Detail screen's `More Like This`, or a Person page.
 
 ## D-pad & runtime checks
 - **Nothing moves on the way back:** open and leave the same title from a Home shelf several times: focus returns to the card and the shelf stays at the same height each time.

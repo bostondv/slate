@@ -41,7 +41,6 @@ import com.slate.tv.ui.components.SlateSpinner
 import com.slate.tv.ui.components.SlateSyncStatusStrip
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
-import com.slate.tv.ui.components.toHeroStageModel
 import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
@@ -271,7 +270,9 @@ fun HomeScreen(
                 } }
             }
         }
-        if (rows.isNotEmpty()) {
+        // Over the banner picture only: further down it would sit on a poster
+        val atTop by remember { derivedStateOf { columnListState.firstVisibleItemIndex == 0 } }
+        if (rows.isNotEmpty() && atTop) {
             SlateSyncStatusStrip(
                 syncProgress = syncProgress,
                 modifier = Modifier

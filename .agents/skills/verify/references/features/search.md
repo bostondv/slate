@@ -4,13 +4,14 @@
 - A large microphone button beside the query, which takes first focus; voice starts only when it is pressed.
 - One row of letter keys with space, `123`/`abc` and delete. A hardware keyboard types too.
 - With an empty query: up to twelve recent searches in two columns, then `Clear history`, per profile.
-- With a query: results grouped as `Movies`, `Series` and `Live TV` with counts, and a detail line for the focused title. Live cards show the current show.
+- With a query: results grouped as `Movies`, `Series` and `Live TV` with counts, and a caption under the focused poster once focus is in the results. Live cards show the current show.
 
 ## Entry points
 - Sidebar → `Search`, or the remote's voice search.
 
 ## D-pad & runtime checks
 - **Order:** mic → `DOWN` keys → `DOWN` history or results; `UP` reverses.
+- **Long rows:** hold `RIGHT` along a group: the row glides with the focused poster and never jumps.
 - **Groups:** `DOWN`/`UP` move between result groups and keep the focused group in view.
 - **Return:** open a title, press `BACK`, and the same poster has focus.
 - **`BACK`:** with a query, clears it and focuses the mic; with none, goes to the sidebar.

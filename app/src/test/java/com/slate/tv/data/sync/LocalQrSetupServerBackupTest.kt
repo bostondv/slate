@@ -11,10 +11,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
 
 class LocalQrSetupServerBackupTest {
 
     private val httpClient = OkHttpClient()
+
+    /** Free on 127.0.0.1 too: with port 0 the server can share a port with another program that listens only there. */
+    private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
     @Test
     fun `setup page preserves Xtream and M3U forms and exposes backup and restore routes`() {
@@ -22,7 +27,7 @@ class LocalQrSetupServerBackupTest {
         var restoredPassphrase = ""
 
         val server = LocalQrSetupServer(
-            port = 0,
+            port = freePort(),
             accessCode = "abc234",
             onBackupRequested = { passphrase ->
                 Result.success(EncryptedBackupCodec.encrypt("""{"playlists":["Home"]}""", passphrase))
@@ -101,7 +106,7 @@ class LocalQrSetupServerBackupTest {
         var submissions = 0
         val tried = mutableListOf<Pair<String, String>>()
         val server = LocalQrSetupServer(
-            port = 0,
+            port = freePort(),
             accessCode = "abc234",
             onBackupRequested = { backups++; Result.success("x") },
             onRestoreRequested = { _, _ -> backups++; Result.success(true) },
@@ -138,7 +143,7 @@ class LocalQrSetupServerBackupTest {
     @Test
     fun `nothing is served without the code, from another origin, or after too many guesses`() {
         var submissions = 0
-        val server = LocalQrSetupServer(port = 0, accessCode = "abc234") { submissions++ }
+        val server = LocalQrSetupServer(port = freePort(), accessCode = "abc234") { submissions++ }
         server.start()
         try {
             val root = "http://127.0.0.1:${server.listeningPort}"

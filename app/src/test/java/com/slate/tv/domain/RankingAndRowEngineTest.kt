@@ -402,4 +402,55 @@ class RankingAndRowEngineTest {
         )
         assertTrue(discoverSeries.any { it.title == "Docuseries & True Crime" && it.mediaType == MediaType.SERIES })
     }
+
+    private fun featured(movies: List<VodItemEntity>, atMs: Long = nowMs) =
+        RowEngine.buildHomeFeed(
+            movies = movies, series = emptyList(), liveChannels = emptyList(), epgByChannelId = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = atMs,
+        ).first!!.itemKey
+
+    @Test
+    fun `Featured keeps one title for a visit and turns over through the day`() {
+        val movies = (1..12).map { makeVod(it) }
+        val hour = 60 * 60 * 1000L
+        val turnStart = nowMs / (4 * hour) * (4 * hour)
+
+        assertEquals(featured(movies, turnStart), featured(movies, turnStart + 3 * hour))
+        val day = (0 until 6).map { featured(movies, turnStart + it * 4 * hour) }
+        assertEquals("six different titles in a day", 6, day.toSet().size)
+        assertEquals("round again the next day", day.first(), featured(movies, turnStart + 24 * hour))
+    }
+
+    @Test
+    fun `Movies doesn't open on the title Home is featuring`() {
+        val movies = (1..8).map { makeVod(it) }
+        repeat(6) { turn ->
+            val at = nowMs + turn * 4 * 60 * 60 * 1000L
+            val section = RowEngine.buildCatalogSectionFeed(
+                mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
+                watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = at,
+            ).first!!.itemKey
+            assertTrue(section != featured(movies, at))
+        }
+    }
+
+    @Test
+    fun `Movies never features a title with a thumbs down`() {
+        val movies = (1..8).map { makeVod(it) }
+        fun hero(disliked: Set<String>) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs, disliked = disliked,
+        ).first
+        val first = hero(emptySet())!!.itemKey
+        assertTrue(hero(setOf(first))!!.itemKey != first)
+        assertEquals(null, hero(movies.mapTo(HashSet()) { it.itemKey }))
+    }
+
+    @Test
+    fun `Featured skips poorly rated titles, but still shows something when nothing else is left`() {
+        val good = makeVod(1, voteAverage = 7.5f)
+        val poor = makeVod(2, voteAverage = 4f)
+        assertEquals(good.itemKey, featured(listOf(poor, good)))
+        assertEquals(poor.itemKey, featured(listOf(poor)))
+    }
 }

@@ -6,10 +6,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,8 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,11 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -319,83 +313,6 @@ fun ChannelLogoBadge(
                 color = colors.inkSecondary,
                 maxLines = 1,
             )
-        }
-    }
-}
-
-/** A still from where you stopped, with its name and a resume line. */
-@Composable
-fun ContinueWatchingCard16x9(
-    card: MediaCardModel,
-    onClick: () -> Unit,
-    onFocusChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    onLongClick: (() -> Unit)? = null,
-) {
-    val colors = SlateTheme.colors
-    val imageUrl = card.backdropUrl.ifBlank { card.posterUrl }
-    var imageFailed by remember(imageUrl) { mutableStateOf(false) }
-    val hasImage = imageUrl.isNotBlank() && !imageFailed
-
-    SlateFocusableCard(
-        onClick = onClick,
-        onFocusChanged = onFocusChanged,
-        onLongClick = onLongClick,
-        containerColor = colors.cardElevated,
-        modifier = modifier
-            .width(SlateSize.liveCardWidth)
-            .aspectRatio(16f / 9f),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .progressLine(card.progressFraction, colors.inkPrimary, colors.inkPrimary.copy(alpha = 0.26f), inset = 8.dp),
-        ) {
-            if (hasImage) {
-                SizedImage(
-                    url = imageUrl,
-                    widthPx = 416,
-                    heightPx = 234,
-                    contentDescription = card.title,
-                    onError = { imageFailed = true },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithCache {
-                            val scrim = Brush.verticalGradient(
-                                0.35f to Color.Transparent,
-                                1f to colors.canvas.copy(alpha = 0.92f),
-                            )
-                            onDrawWithContent {
-                                drawContent()
-                                drawRect(scrim)
-                            }
-                        },
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(start = SlateSpace.s10, end = SlateSpace.s10, bottom = SlateSpace.s16),
-            ) {
-                Text(
-                    text = card.title,
-                    style = SlateTheme.typography.rowText,
-                    color = colors.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val episode = cleanEpisodeLabel(card.episodeLabel)
-                if (episode.isNotBlank()) {
-                    Text(
-                        text = episode,
-                        style = SlateTheme.typography.metaTabular,
-                        color = colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
     }
 }

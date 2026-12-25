@@ -39,10 +39,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
-import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
@@ -324,45 +322,3 @@ fun SlateSyncStatusStrip(
             .padding(horizontal = SlateSpace.s8, vertical = SlateSpace.s4),
     )
 }
-
-fun MediaCardModel.toHeroStageModel(): HeroStageModel {
-    val episode = cleanEpisodeLabel(episodeLabel)
-    return HeroStageModel(
-        itemKey = itemKey,
-        mediaType = mediaType,
-        title = title,
-        providerLabel = providerName,
-        providerAccentHex = providerAccentHex,
-        typeLabel = if (mediaType == MediaType.SERIES) "Series" else "Movie",
-        rating = rating,
-        year = year,
-        lengthLabel = episode.ifBlank { if (mediaType == MediaType.MOVIE) formatRuntime(runtime) else "" },
-        qualityBadge = qualityBadge,
-        synopsis = synopsis,
-        playLabel = if (progressFraction > 0.02f) "Resume" else "Play",
-        sourceCount = sourceCount,
-        techReadout = techReadout,
-        backdropUrl = backdropUrl.ifBlank { posterUrl },
-        isLive = false,
-    )
-}
-
-fun LiveCardModel.toHeroStageModel(): HeroStageModel = HeroStageModel(
-    itemKey = channelKey,
-    mediaType = MediaType.LIVE_TV,
-    title = nowTitle.ifBlank { channelName },
-    providerLabel = channelName,
-    providerAccentHex = 0xFFE5483B,
-    typeLabel = "",
-    rating = 0f,
-    year = 0,
-    lengthLabel = remainingLabel,
-    qualityBadge = qualityLabel,
-    synopsis = nowDescription,
-    playLabel = "Watch",
-    sourceCount = 1,
-    techReadout = if (nextTitle.isNotBlank()) "Next: $nextTitle" else "",
-    backdropUrl = backdropUrl,
-    isLive = true,
-    liveChannel = this,
-)

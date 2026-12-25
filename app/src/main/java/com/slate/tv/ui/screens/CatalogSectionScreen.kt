@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.runtime.key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.zIndex
-import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.CaptionHeight
 import com.slate.tv.ui.components.GridCaption
@@ -177,8 +176,10 @@ private fun DiscoverPane(
     onPlayVod: (String) -> Unit,
     onPlayLive: (String) -> Unit,
 ) {
-    val steady = remember(mediaType) { SteadyRows(repository.cachedDiscoverFeed(mediaType)) }
-    var featured by remember(mediaType) { mutableStateOf(featuredBySection[mediaType]) }
+    val cached = remember(mediaType) { repository.cachedDiscoverFeed(mediaType) }
+    val steady = remember(mediaType) { SteadyRows(cached?.second) }
+    var featured by remember(mediaType) { mutableStateOf(cached?.first) }
+    val featuredFocused = remember(mediaType) { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val carouselStates = rememberCarouselScrollStates(pageKey = mediaType)
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
@@ -188,8 +189,8 @@ private fun DiscoverPane(
     LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
         val (hero, feed) = repository.buildCatalogSectionFeed(mediaType = mediaType, subTab = CatalogSubTab.DISCOVER)
         steady.update(feed, refreshNonce)
-        featured = hero
-        featuredBySection[mediaType] = hero
+        // Featured never changes under the viewer's finger
+        if (!featuredFocused.value) featured = hero
     }
 
     val loaded = steady.rows
@@ -209,18 +210,14 @@ private fun DiscoverPane(
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                 contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
             ) {
-                // Its space is there from the start, so the shelves don't move when it arrives
-                item(key = "featured", contentType = "featured") {
-                    val hero = featured
-                    if (hero == null) {
-                        Spacer(Modifier.height(SectionHeroHeight))
-                    } else {
+                featured?.let { hero ->
+                    item(key = "featured", contentType = "featured") {
                         HeroStage(
                             hero = hero,
                             height = SectionHeroHeight,
                             onPlayClick = { onPlayVod(hero.itemKey) },
                             onSourcesClick = { onOpenDetail(hero.itemKey) },
-                            modifier = Modifier.bringWhole(),
+                            modifier = Modifier.bringWhole().onFocusChanged { featuredFocused.value = it.hasFocus },
                         )
                     }
                 }
@@ -238,9 +235,6 @@ private fun DiscoverPane(
         }
     }
 }
-
-/** What each section last featured, so coming back shows it at once. */
-private val featuredBySection = mutableMapOf<MediaType, HeroStageModel?>()
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -278,6 +272,8 @@ private fun BrowsePane(
     var userPicked by remember(subTab) { mutableStateOf(false) }
     val selectedKey = items.firstOrNull { it.key == rememberedKey }?.key ?: items.first().key
     var pendingKey by remember(subTab) { mutableStateOf(selectedKey) }
+    // A sync can take away the folder that was open
+    val wantedKey = items.firstOrNull { it.key == pendingKey }?.key ?: selectedKey
     // What the grid holds, and for which choice. A new choice shows the spinner at once, then its posters.
     var shown by remember(subTab) { mutableStateOf<Pair<String, List<MediaCardModel>>?>(null) }
 
@@ -344,7 +340,7 @@ private fun BrowsePane(
         }
         Spacer(Modifier.width(SlateSpace.s14))
         PosterGrid(
-            cards = shown?.takeIf { it.first == pendingKey }?.second,
+            cards = shown?.takeIf { it.first == wantedKey }?.second,
             gridKey = "$subTab/${shown?.first}",
             onOpenDetail = onOpenDetail,
             modifier = Modifier.weight(1f),

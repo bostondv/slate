@@ -11,15 +11,14 @@ Evergreen, behavior-level verification map for SLATE (`com.slate.tv`). Open only
 | 3 | Sync & Catalog Health | [sync-catalog-health.md](sync-catalog-health.md) | Non-blocking startup sync, manual Sync Now/All, TMDB caching, partial-sync isolation, multi-playlist merging |
 | 4 | Home & Shelves | [home-rail.md](home-rail.md) | Cold start, Hero banner, type-pure shelves, direct Continue Watching resume, per-row scroll preservation |
 | 5 | Live TV & 2D Guide | [live-tv-guide.md](live-tv-guide.md) | `Guide`, `All`, `Channels` + category chips, `Favorites`, sticky EPG, Watch Fullscreen, Start from Beginning in VOD, zapping |
-| 6 | Movies & Series VOD | [movies-series-vod.md](movies-series-vod.md) | `Discover`, `Genres`, `Browse All`, uncapped vertical grids, accurate media-type & Kids counts, Kids category filtering |
-| 7 | Streaming Hub | [streaming-hub.md](streaming-hub.md) | Major streaming provider tabs, newest-first type-pure rows, right-edge fade, empty states |
-| 8 | Library | [library.md](library.md) | `Continue Watching` (direct resume), `Saved`, `History`, `Channels`, profile isolation & persistence round-trips |
-| 9 | Search | [search.md](search.md) | Voice-first focus, on-screen keys, grouped results, recent searches, focus return |
-| 10 | Detail (Movie & Series) | [detail.md](detail.md) | Backdrop & metadata, `Play`/`Resume`/`Save`, `Sources` picker, Seasons/Episodes, recursive `More Like This` stack |
-| 11 | Video Player | [player.md](player.md) | VOD & Live playback, Media3/FFmpeg/VLC, player line & controls, settings panel, channel/episode rows, `Up Next`, backgrounding, error recovery |
-| 12 | Profiles, Kids Mode & PIN | [profiles-kids-pin.md](profiles-kids-pin.md) | `Who's watching?`, Create/Manage Profiles, Adult PIN management, Kids avatars/allowlist, PIN retry/cancel & trapping |
-| 13 | Settings | [settings.md](settings.md) | `Playlists`, `Playback` (languages, audio decode, fallback engine, zap debounce), `Backup`, `About` |
-| 14 | Multi-Surface Journeys | [multi-surface-journeys.md](multi-surface-journeys.md) | End-to-end living-room journeys spanning multiple surfaces and restart/persistence round-trips |
+| 6 | Movies & Series VOD | [movies-series-vod.md](movies-series-vod.md) | `Discover`, `Genres`, `Streaming`, `All`, uncapped vertical grids, accurate media-type & Kids counts, Kids category filtering |
+| 7 | Library | [library.md](library.md) | `Continue Watching` (direct resume), `Saved`, `History`, `Channels`, profile isolation & persistence round-trips |
+| 8 | Search | [search.md](search.md) | Voice-first focus, on-screen keys, grouped results, recent searches, focus return |
+| 9 | Detail (Movie & Series) | [detail.md](detail.md) | Backdrop & metadata, `Play`/`Resume`/`Save`, `Sources` picker, Seasons/Episodes, recursive `More Like This` stack |
+| 10 | Video Player | [player.md](player.md) | VOD & Live playback, Media3/FFmpeg/VLC, player line & controls, settings panel, channel/episode rows, `Up Next`, backgrounding, error recovery |
+| 11 | Profiles, Kids Mode & PIN | [profiles-kids-pin.md](profiles-kids-pin.md) | `Who's watching?`, Create/Manage Profiles, Adult PIN management, Kids avatars/allowlist, PIN retry/cancel & trapping |
+| 12 | Settings | [settings.md](settings.md) | `Playlists`, `Playback` (languages, audio decode, fallback engine, zap debounce), `Backup`, `About` |
+| 13 | Multi-Surface Journeys | [multi-surface-journeys.md](multi-surface-journeys.md) | End-to-end living-room journeys spanning multiple surfaces and restart/persistence round-trips |
 
 ## Maintenance Rules
 

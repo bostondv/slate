@@ -34,6 +34,7 @@ import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.PlaybackSettings
 import com.slate.tv.domain.SourceOption
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -466,8 +467,7 @@ class SlatePlayerManager(
             reconnectJob = null
             statusBannerJob?.cancel()
             statusBannerJob = null
-            subtitleJob?.cancel()
-            subtitleJob = null
+            cancelSubtitleJob()
             stopPositionTicker()
 
             // Subtitle timing belongs to one file; speed never applies to live TV
@@ -553,6 +553,15 @@ class SlatePlayerManager(
             }
         }
     }
+
+    private fun cancelSubtitleJob() {
+        subtitleJob?.cancel()
+        subtitleJob = null
+        _uiState.update { it.copy(isSearchingSubtitles = false) }
+    }
+
+    /** A stream opened again comes without the online subtitle that was attached to it, so it can be chosen again. */
+    private fun forgetExternalSubtitle() = _uiState.update { it.copy(externalSubtitleLabel = null, activeExternalFileId = null) }
 
     private fun sessionState() = PlayerUiState(
         speed = speed,
@@ -676,8 +685,7 @@ class SlatePlayerManager(
             zapJob = null
             reconnectJob?.cancel()
             reconnectJob = null
-            subtitleJob?.cancel()
-            subtitleJob = null
+            cancelSubtitleJob()
             reconnectAttempts = 0
             liveEndRestarts = 0
 
@@ -719,8 +727,7 @@ class SlatePlayerManager(
             val source = request.sources.getOrNull(activeIdx) ?: return@runOnMain
             reconnectJob?.cancel()
             reconnectJob = null
-            subtitleJob?.cancel()
-            subtitleJob = null
+            cancelSubtitleJob()
             reconnectAttempts = 0
             liveEndRestarts = 0
 
@@ -806,6 +813,7 @@ class SlatePlayerManager(
             runCatching { it.clearMediaItems() }
         }
         vlcFallbackAttemptedForCurrentSource = true
+        forgetExternalSubtitle()
         _uiState.update {
             it.copy(
                 isPlaying = false,
@@ -948,6 +956,8 @@ class SlatePlayerManager(
                         )
                     }
                 }.onFailure { err ->
+                    // Another video or source took over; its state is not this job's to write
+                    if (err is CancellationException) throw err
                     _uiState.update {
                         it.copy(
                             isSearchingSubtitles = false,
@@ -982,6 +992,8 @@ class SlatePlayerManager(
                 downloadResult.onSuccess { file ->
                     applyExternalSubtitleFile(source, result, file)
                 }.onFailure { err ->
+                    // Another video or source took over; its state is not this job's to write
+                    if (err is CancellationException) throw err
                     _uiState.update {
                         it.copy(
                             isSearchingSubtitles = false,
@@ -1076,8 +1088,7 @@ class SlatePlayerManager(
             zapJob = null
             reconnectJob?.cancel()
             reconnectJob = null
-            subtitleJob?.cancel()
-            subtitleJob = null
+            cancelSubtitleJob()
             stopPositionTicker()
             if (request.mediaType != MediaType.LIVE_TV || request.isCatchUp) {
                 exoPlayer?.currentPosition?.takeIf { it > 0L }?.let { lastKnownPositionMs = it }
@@ -1123,8 +1134,7 @@ class SlatePlayerManager(
             reconnectJob = null
             statusBannerJob?.cancel()
             statusBannerJob = null
-            subtitleJob?.cancel()
-            subtitleJob = null
+            cancelSubtitleJob()
             stopPositionTicker()
 
             vlcEngine.stopAndRelease()
@@ -1172,7 +1182,7 @@ class SlatePlayerManager(
             zapJob?.cancel()
             reconnectJob?.cancel()
             statusBannerJob?.cancel()
-            subtitleJob?.cancel()
+            cancelSubtitleJob()
             stopPositionTicker()
             vlcEngine.stopAndRelease()
             teardownPlayerSync()
@@ -1268,6 +1278,7 @@ class SlatePlayerManager(
             startVlcForSource(source, startPositionMs, "Playing with VLC engine", playWhenReady)
             return
         }
+        forgetExternalSubtitle()
         val player = ensurePlayer()
         val mediaItem = MediaItem.Builder()
             .setUri(source.streamUrl)

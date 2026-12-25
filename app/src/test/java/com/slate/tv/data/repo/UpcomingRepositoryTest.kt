@@ -82,7 +82,7 @@ class UpcomingRepositoryTest {
         val at = rows.indexOfFirst { it.id == "soon_MOVIE" }
         assertTrue("row order ${rows.map { it.id }}", at >= 1 && at <= 3)
         assertEquals((1..5).map { "Next $it" }, rows[at].vodItems.map { it.title })
-        assertEquals(rows, repo.cachedDiscoverFeed(MediaType.MOVIE))
+        assertEquals(rows, repo.cachedDiscoverFeed(MediaType.MOVIE)?.second)
 
         // The playlist gets one of them, unmatched: it leaves the shelf
         h.provider.account("a").movies += Triple("90", "Next 2 (${today.plusDays(20).year})", "1")
