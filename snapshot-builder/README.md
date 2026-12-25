@@ -41,7 +41,7 @@ Add `--extras-out snapshot-builder/out/tvdb/extras.json.gz` to the TheTVDB build
 
 - **People:** up to 12 cast with character and photo, directors and series creators per title. TheTVDB lists few creators, so they also come from Wikidata (CC0); if Wikidata is down, the file is built without its creators. A cast member with one title and no photo is left out.
 - **Trailers:** a YouTube id, English or the original language only, a trailer before a teaser.
-- **Coming soon:** films and series with an exact first date in the next 18 months, a poster, a background and English title and description, from a major studio or network or otherwise clearly big (TheTVDB score, known leads). A big title without a background on TheTVDB is left out until it gets one.
+- **Coming soon:** films and series with an exact first date in the next 18 months, a poster and an English title and description, from a major studio or network or otherwise clearly big (TheTVDB score, known leads). One without a wide background is left out unless it's really big.
 
 If this file fails, the catalogue is still written and the daily run reports it.
 

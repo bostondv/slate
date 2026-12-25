@@ -45,6 +45,8 @@ SELECT ?tvdb ?creator ?name WHERE {
 # How far ahead "coming soon" looks, and the most of each kind it keeps
 SOON_DAYS = 548
 SOON_LIMIT = 40
+# TheTVDB often has a big film's poster months before a wide picture; a title this big is worth showing without one
+SCORE_WITHOUT_BACKDROP = 35
 NOT_SOON_GENRES = {"documentary", "reality", "talk show", "game show", "news", "soap", "podcast", "adult", "erotic", "short"}
 # Studios and services whose releases get promoted
 MAJOR_STUDIOS = re.compile(
@@ -137,13 +139,13 @@ def upcoming(
         # A film dated the first or last day of a year only has a year
         if media_type == "M" and (facts["rd"][5:] in ("01-01", "12-31") or 0 < facts["rt"] < 60):
             continue
-        if not (facts["pp"] and facts["bp"] and facts["eng"] and facts["ov"]) or NOT_SOON_GENRES.intersection(facts["genres"]):
+        if not (facts["pp"] and facts["eng"] and facts["ov"]) or NOT_SOON_GENRES.intersection(facts["genres"]):
             continue
         # An "English" name still in another script is no use
         if not re.search(r"[A-Za-z]", facts["ti"]):
             continue
         score = _soon_score(media_type, facts, fame)
-        if score is not None:
+        if score is not None and (facts["bp"] or score >= SCORE_WITHOUT_BACKDROP):
             found[media_type].append((media_type, facts, score))
     return [row for rows in found.values() for row in sorted(rows, key=lambda row: (-row[2], row[1]["rd"]))[:SOON_LIMIT]]
 

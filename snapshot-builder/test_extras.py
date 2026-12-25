@@ -85,6 +85,12 @@ class SoonTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.assertEqual(self.names(future(**changes)), [])
 
+    def test_only_a_really_big_title_may_lack_a_wide_picture(self):
+        stars = [actor(n, f"Star {n}") for n in (1, 2, 3)]
+        listed = {("M", n): facts(id=n, name=f"Hit {n}", translations={}, characters=stars) for n in range(3)}
+        self.assertEqual(self.names(future(artworks=[]), listed=listed), [])
+        self.assertEqual(self.names(future(artworks=[], characters=stars), listed=listed), ["Big Film"])
+
     def test_a_sequel_or_a_cast_the_catalogue_knows_counts(self):
         unknown = {"companies": {"studio": [{"name": "Independent"}]}}
         stars = [actor(n, f"Star {n}") for n in (1, 2, 3)]
