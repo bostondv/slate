@@ -119,13 +119,43 @@ fun SizedImage(
     )
 }
 
-/** A bare 2:3 poster. Name, year, length and rating appear under the row, not on the picture. */
+/**
+ * A bare 2:3 poster. Name, year, length and rating appear under the row, not on the picture. On a shelf of
+ * dates, [dateLines] lines are kept under every poster for [MediaCardModel.dateLabel].
+ */
 @Composable
 fun PosterCard2x3(
     card: MediaCardModel,
     onClick: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    dateLines: Int = 0,
+) {
+    if (dateLines == 0) {
+        Poster(card, onClick, onFocusChanged, modifier)
+        return
+    }
+    Column(modifier = Modifier.width(SlateSize.posterWidth)) {
+        Poster(card, onClick, onFocusChanged, modifier)
+        Text(
+            // "S23 E7 · 7 January" is wider than a poster, so each part has its own line
+            text = card.dateLabel.replace(" · ", "\n"),
+            style = SlateTheme.typography.metaTabular,
+            color = SlateTheme.colors.inkSecondary,
+            minLines = dateLines,
+            maxLines = dateLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = SlateSpace.s6),
+        )
+    }
+}
+
+@Composable
+private fun Poster(
+    card: MediaCardModel,
+    onClick: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    modifier: Modifier,
 ) {
     val colors = SlateTheme.colors
     var imageFailed by remember(card.posterUrl) { mutableStateOf(false) }

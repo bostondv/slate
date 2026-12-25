@@ -8,6 +8,7 @@ import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.repo.TitleLinks
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
@@ -139,6 +140,28 @@ class AccountSyncTest {
     fun tearDown() {
         scope.cancel()
         tvs.forEach { it.db.close() }
+    }
+
+    @Test
+    fun `a saved title the other TV lacks travels with its name`() = runBlocking {
+        val first = tv("first")
+        val second = tv("second")
+        listOf(first, second).forEach { seedProfile(it) }
+        first.save("MOVIE:tmdb:901")
+        first.db.titleLinkDao().put(TitleLinkEntity("MOVIE:tmdb:901", "MOVIE:tmdb:901", "MOVIE", "raw", 2027))
+        first.link()
+        second.link()
+        second.sync()
+        assertTrue(second.saved("MOVIE:tmdb:901"))
+        val link = second.db.titleLinkDao().getLost().single()
+        assertEquals("raw" to 2027, link.name to link.releaseYear)
+
+        // The second TV unsaves it; the first then gets the film. That must not bring the save back
+        second.db.savedItemDao().delete(1, "MOVIE:tmdb:901")
+        second.sync()
+        first.db.vodDao().insertItems(listOf(rawItem("MOVIE:tmdb:901", 1, "9")))
+        first.sync()
+        assertFalse(first.saved("MOVIE:tmdb:901"))
     }
 
     @Test

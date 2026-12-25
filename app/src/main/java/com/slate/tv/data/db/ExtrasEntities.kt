@@ -92,6 +92,10 @@ interface ExtrasDao {
     @Query("DELETE FROM title_people") suspend fun clearTitlePeople()
     @Query("DELETE FROM title_trailers") suspend fun clearTrailers()
     @Query("DELETE FROM upcoming_titles") suspend fun clearUpcoming()
+
+    /** What the daily import clears: a saved title that left the list keeps its last known row. */
+    @Query("DELETE FROM upcoming_titles WHERE mediaType || ':tmdb:' || tmdbId NOT IN (SELECT itemKey FROM saved_items)")
+    suspend fun clearUnsavedUpcoming()
     @Query("DELETE FROM next_episodes") suspend fun clearNextEpisodes()
 
     @Query(
