@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
@@ -71,7 +70,6 @@ private val PrimaryDestinations = listOf(
     NavDestination.LIVE_TV,
     NavDestination.MOVIES,
     NavDestination.SERIES,
-    NavDestination.PROVIDERS,
     NavDestination.LIBRARY,
 )
 
@@ -257,7 +255,6 @@ private fun NavDestination.iconVector(): ImageVector = when (this) {
     NavDestination.LIVE_TV -> Icons.Outlined.LiveTv
     NavDestination.MOVIES -> Icons.Outlined.Movie
     NavDestination.SERIES -> Icons.Outlined.Tv
-    NavDestination.PROVIDERS -> Icons.Outlined.Apps
     NavDestination.LIBRARY -> Icons.Outlined.Bookmarks
     NavDestination.SETTINGS -> Icons.Outlined.Settings
 }

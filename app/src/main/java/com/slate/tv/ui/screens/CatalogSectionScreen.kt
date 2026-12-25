@@ -1,6 +1,19 @@
 package com.slate.tv.ui.screens
 
 import com.slate.tv.ui.components.SteadyRows
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
+import com.slate.tv.domain.HeroStageModel
+import com.slate.tv.ui.components.CalmScroll
+import com.slate.tv.ui.components.CaptionHeight
+import com.slate.tv.ui.components.GridCaption
+import com.slate.tv.ui.components.HeroStage
+import com.slate.tv.ui.components.SectionHeroHeight
+import com.slate.tv.ui.components.SlateSpinner
+import com.slate.tv.ui.components.bringWhole
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,19 +27,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +49,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.domain.CatalogSubTab
@@ -50,21 +59,14 @@ import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
-import com.slate.tv.ui.components.CaptionLine
-import com.slate.tv.ui.components.MetaLine
 import com.slate.tv.ui.components.LocalCardMenu
 import com.slate.tv.ui.components.PosterCard2x3
 import com.slate.tv.ui.components.ShelfRowSection
-import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.SlateEmptyState
-import com.slate.tv.ui.components.SlatePlaceholderShelves
 import com.slate.tv.ui.components.SlateRow
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
-import com.slate.tv.ui.components.cardMeta
-import com.slate.tv.ui.components.cleanSynopsis
 import com.slate.tv.ui.components.formatCount
-import com.slate.tv.ui.components.heroScrim
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.rememberTab
 import com.slate.tv.ui.components.stateFor
@@ -111,12 +113,9 @@ private val SeriesGenres = listOf(
 /** A genre, streaming service or playlist folder in the list on the left. */
 private data class BrowseItem(val key: String, val label: String, val accentHex: Long? = null)
 
-private val DiscoverPictureHeight = 310.dp
-private val DiscoverTextHeight = 168.dp
-
 /**
- * Movies and Series: Discover (a picture that follows the focused poster, shelves under it), and
- * Genres, Streaming and All, each a text list on the left with posters on the right.
+ * Movies and Series: Discover (one featured title over shelves), and Genres, Streaming and All, each a
+ * text list on the left with posters on the right.
  */
 @Composable
 fun CatalogSectionScreen(
@@ -146,7 +145,10 @@ fun CatalogSectionScreen(
             SubNavTabItem(CatalogSubTab.FOLDERS, "All"),
         )
     }
-    val header: @Composable () -> Unit = {
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // One header for every tab. If each tab had its own, choosing one would remove the focused tab,
+        // and focus would fall to the rail and open it.
         SubNavBar(
             sectionTitle = sectionTitle,
             sectionAccentHex = 0L,
@@ -155,14 +157,12 @@ fun CatalogSectionScreen(
             onSelectTab = { selectedSubTab = it },
             statusCue = if (total > 0) formatCount(total) else "",
         )
-    }
-
-    if (selectedSubTab == CatalogSubTab.DISCOVER) {
-        DiscoverPane(mediaType, repository, syncProgress, refreshNonce, onOpenDetail, onPlayLive, header, modifier)
-    } else {
-        Column(modifier = modifier.fillMaxSize()) {
-            header()
-            BrowsePane(mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail)
+        if (selectedSubTab == CatalogSubTab.DISCOVER) {
+            DiscoverPane(mediaType, repository, syncProgress, refreshNonce, onOpenDetail, onPlayVod, onPlayLive)
+        } else {
+            key(selectedSubTab) {
+                BrowsePane(mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail)
+            }
         }
     }
 }
@@ -174,127 +174,73 @@ private fun DiscoverPane(
     syncProgress: SyncProgress,
     refreshNonce: Int,
     onOpenDetail: (String) -> Unit,
+    onPlayVod: (String) -> Unit,
     onPlayLive: (String) -> Unit,
-    header: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val steady = remember(mediaType) { SteadyRows(repository.cachedDiscoverFeed(mediaType)) }
-    var first by remember(mediaType) { mutableStateOf(steady.rows?.firstPicture()) }
-    val focused = remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
-    val shown = remember(mediaType) { mutableStateOf<MediaCardModel?>(null) }
+    var featured by remember(mediaType) { mutableStateOf(featuredBySection[mediaType]) }
     val listState = rememberLazyListState()
     val carouselStates = rememberCarouselScrollStates(pageKey = mediaType)
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
+    val onContinueClick = remember(onPlayVod) { { card: MediaCardModel -> onPlayVod(card.itemKey) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
-    val onVodFocus = remember(focused) { { card: MediaCardModel -> focused.value = card } }
 
     LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
-        val feed = repository.buildCatalogSectionFeed(mediaType = mediaType, subTab = CatalogSubTab.DISCOVER).second
+        val (hero, feed) = repository.buildCatalogSectionFeed(mediaType = mediaType, subTab = CatalogSubTab.DISCOVER)
         steady.update(feed, refreshNonce)
-        first = feed.firstPicture()
-    }
-    // The picture follows focus once it settles
-    LaunchedEffect(focused.value) {
-        val card = focused.value ?: return@LaunchedEffect
-        delay(180)
-        shown.value = card
+        featured = hero
+        featuredBySection[mediaType] = hero
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        DiscoverPicture(shown, first)
-        Column(modifier = Modifier.fillMaxSize()) {
-            header()
-            val loaded = steady.rows
-            when {
-                loaded == null -> SlatePlaceholderShelves(topSpace = 188)
-                loaded.isEmpty() -> SlateEmptyState(
-                    title = "No ${if (mediaType == MediaType.MOVIE) "movies" else "series"} yet",
-                    subtitle = "Titles from your playlist appear here after it syncs.",
-                )
-                else -> {
-                    DiscoverText(shown, first)
-                    val shelves = loaded.arriving(key = mediaType)
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .onFocusChanged { steady.onCardsFocusChanged(it.hasFocus) },
-                        verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                        contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
-                    ) {
-                        items(shelves, key = { it.id }, contentType = { it.cardStyle }) { row ->
-                            ShelfRowSection(
-                                row = row,
-                                onVodClick = onVodClick,
-                                onLiveClick = onLiveClick,
-                                onVodFocus = onVodFocus,
-                                rowListState = carouselStates.stateFor(row.id),
-                                topMargin = 0.dp,
-                            )
-                        }
+    val loaded = steady.rows
+    when {
+        loaded == null -> SlateSpinner()
+        loaded.isEmpty() -> SlateEmptyState(
+            title = "No ${if (mediaType == MediaType.MOVIE) "movies" else "series"} yet",
+            subtitle = "Titles from your playlist appear here after it syncs.",
+        )
+        else -> {
+            val shelves = loaded.arriving(key = mediaType)
+            CalmScroll(after = SlateSpace.s18) { LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { steady.onCardsFocusChanged(it.hasFocus) },
+                verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+            ) {
+                // Its space is there from the start, so the shelves don't move when it arrives
+                item(key = "featured", contentType = "featured") {
+                    val hero = featured
+                    if (hero == null) {
+                        Spacer(Modifier.height(SectionHeroHeight))
+                    } else {
+                        HeroStage(
+                            hero = hero,
+                            height = SectionHeroHeight,
+                            onPlayClick = { onPlayVod(hero.itemKey) },
+                            onSourcesClick = { onOpenDetail(hero.itemKey) },
+                            modifier = Modifier.bringWhole(),
+                        )
                     }
                 }
-            }
+                items(shelves, key = { it.id }, contentType = { it.cardStyle }) { row ->
+                    ShelfRowSection(
+                        row = row,
+                        onVodClick = onVodClick,
+                        onLiveClick = onLiveClick,
+                        onContinueClick = onContinueClick,
+                        rowListState = carouselStates.stateFor(row.id),
+                        topMargin = SlateSpace.s8,
+                    )
+                }
+            } }
         }
     }
 }
 
-private fun List<ShelfRowModel>.firstPicture(): MediaCardModel? = firstNotNullOfOrNull { it.vodItems.firstOrNull() }
-
-/** Reads the settled card here so only the picture recomposes when it changes. */
-@Composable
-private fun DiscoverPicture(shown: State<MediaCardModel?>, first: MediaCardModel?) {
-    val card = shown.value ?: first ?: return
-    // A coming title's poster is often only its name, which would show twice behind the words
-    val url = card.backdropUrl.ifBlank { card.posterUrl.takeIf { card.dateLabel.isBlank() }.orEmpty() }
-    if (url.isBlank()) return
-    SizedImage(
-        url = url,
-        widthPx = 1280,
-        heightPx = 720,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(DiscoverPictureHeight)
-            .heroScrim(SlateTheme.colors.canvas),
-    )
-}
-
-@Composable
-private fun DiscoverText(shown: State<MediaCardModel?>, first: MediaCardModel?) {
-    val colors = SlateTheme.colors
-    val card = shown.value ?: first
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(DiscoverTextHeight)
-            .padding(start = SlateSize.edgeStart, bottom = SlateSpace.s16),
-        contentAlignment = Alignment.BottomStart,
-    ) {
-        if (card == null) return@Box
-        Column(modifier = Modifier.widthIn(max = 560.dp)) {
-            Text(
-                text = card.title,
-                style = SlateTheme.typography.displayHero,
-                color = colors.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(SlateSpace.s8))
-            MetaLine(text = cardMeta(card), rating = card.rating)
-            val synopsis = cleanSynopsis(card.synopsis)
-            if (synopsis.isNotBlank()) {
-                Spacer(Modifier.height(SlateSpace.s8))
-                Text(
-                    text = synopsis,
-                    style = SlateTheme.typography.bodySynopsis,
-                    color = colors.inkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
+/** What each section last featured, so coming back shows it at once. */
+private val featuredBySection = mutableMapOf<MediaType, HeroStageModel?>()
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -320,7 +266,7 @@ private fun BrowsePane(
         }
     }
     if (items == null) {
-        SlatePlaceholderShelves()
+        SlateSpinner()
         return
     }
     if (items.isEmpty()) {
@@ -332,7 +278,7 @@ private fun BrowsePane(
     var userPicked by remember(subTab) { mutableStateOf(false) }
     val selectedKey = items.firstOrNull { it.key == rememberedKey }?.key ?: items.first().key
     var pendingKey by remember(subTab) { mutableStateOf(selectedKey) }
-    // What the grid holds. The old posters stay until the new ones are ready.
+    // What the grid holds, and for which choice. A new choice shows the spinner at once, then its posters.
     var shown by remember(subTab) { mutableStateOf<Pair<String, List<MediaCardModel>>?>(null) }
 
     LaunchedEffect(pendingKey) {
@@ -370,9 +316,8 @@ private fun BrowsePane(
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = (items.indexOfFirst { it.key == selectedKey } - 3).coerceAtLeast(0),
     )
-    val focused = remember(subTab) { mutableStateOf<MediaCardModel?>(null) }
 
-    Row(modifier = Modifier.fillMaxSize().padding(bottom = SlateSize.edgeBottom)) {
+    Row(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -380,6 +325,7 @@ private fun BrowsePane(
                 .padding(start = SlateSize.edgeStart - SlateSpace.s14)
                 .focusProperties { enter = { selectedRequester } }
                 .focusGroup(),
+            contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
         ) {
             items(items, key = { it.key }) { item ->
                 SlateRow(
@@ -398,56 +344,79 @@ private fun BrowsePane(
         }
         Spacer(Modifier.width(SlateSpace.s14))
         PosterGrid(
-            cards = shown?.second,
+            cards = shown?.takeIf { it.first == pendingKey }?.second,
             gridKey = "$subTab/${shown?.first}",
-            focused = focused,
             onOpenDetail = onOpenDetail,
             modifier = Modifier.weight(1f),
         )
     }
 }
 
-/** Five posters across, with the focused one named on a fixed line underneath. */
+private const val GRID_COLUMNS = 5
+
+/** Room above the first row for the focus ring, which is drawn outside the picture. */
+private val GridTop = 10.dp
+
+/** Five posters across. The focused one's name is in the gap under it, starting at its left edge. */
 @Composable
 private fun PosterGrid(
     cards: List<MediaCardModel>?,
     gridKey: String,
-    focused: androidx.compose.runtime.MutableState<MediaCardModel?>,
     onOpenDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (cards == null) {
+        SlateSpinner(modifier)
+        return
+    }
+    if (cards.isEmpty()) {
+        Text(
+            text = "Nothing here yet",
+            style = SlateTheme.typography.bodySynopsis,
+            color = SlateTheme.colors.inkSecondary,
+            modifier = modifier.padding(top = SlateSpace.s12),
+        )
+        return
+    }
     val gridState = remember(gridKey) { LazyGridState() }
     val menu = LocalCardMenu.current
-    Column(modifier = modifier) {
-        if (cards != null && cards.isEmpty()) {
-            Text(
-                text = "Nothing here yet",
-                style = SlateTheme.typography.bodySynopsis,
-                color = SlateTheme.colors.inkSecondary,
-                modifier = Modifier.weight(1f).padding(top = SlateSpace.s12),
-            )
-        } else {
+    // A slice of the next row stays in view, so pressing down again always finds the poster right below
+    CalmScroll(before = GridTop, after = CaptionHeight + 40.dp) {
+        BoxWithConstraints(modifier) {
+            val density = LocalDensity.current
+            val gridWidth = with(density) { (maxWidth - SlateSpace.s8 - SlateSize.edgeEnd).roundToPx() }
+            val gap = with(density) { SlateSize.posterGap.roundToPx() }
+            val cell = (gridWidth - gap * (GRID_COLUMNS - 1)) / GRID_COLUMNS
             LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
+                columns = GridCells.Fixed(GRID_COLUMNS),
                 state = gridState,
-                modifier = Modifier
-                    .weight(1f)
-                    .onFocusChanged { if (!it.hasFocus) focused.value = null },
-                contentPadding = PaddingValues(start = SlateSpace.s4, end = SlateSize.edgeEnd, top = SlateSpace.s4, bottom = SlateSpace.s4),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = SlateSpace.s8,
+                    end = SlateSize.edgeEnd,
+                    top = GridTop,
+                    bottom = SlateSize.edgeBottom,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(SlateSize.posterGap),
-                verticalArrangement = Arrangement.spacedBy(SlateSpace.s14),
+                verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
             ) {
-                gridItems(items = cards.orEmpty(), key = { it.itemKey }, contentType = { "poster" }) { card ->
-                    PosterCard2x3(
-                        card = card,
-                        onClick = { onOpenDetail(card.itemKey) },
-                        onLongClick = menu?.let { { it.open(card) } },
-                        onFocusChanged = { if (it) focused.value = card },
-                        modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
-                    )
+                gridItemsIndexed(items = cards, key = { _, it -> it.itemKey }, contentType = { _, _ -> "poster" }) { index, card ->
+                    var focused by remember { mutableStateOf(false) }
+                    // Its name reaches over the cells beside it
+                    Column(Modifier.zIndex(if (focused) 1f else 0f)) {
+                        PosterCard2x3(
+                            card = card,
+                            onClick = { onOpenDetail(card.itemKey) },
+                            onLongClick = menu?.let { { it.open(card) } },
+                            onFocusChanged = { focused = it },
+                            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+                        )
+                        Box(Modifier.fillMaxWidth().padding(top = SlateSpace.s8).height(CaptionHeight)) {
+                            if (focused) GridCaption(card, (cell + gap) * (index % GRID_COLUMNS), gridWidth)
+                        }
+                    }
                 }
             }
         }
-        CaptionLine(card = focused, modifier = Modifier.padding(start = SlateSpace.s4, top = SlateSpace.s8))
     }
 }

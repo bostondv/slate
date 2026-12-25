@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,6 +32,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,33 +68,74 @@ fun MutableMap<String, LazyListState>.stateFor(rowId: String): LazyListState =
 @OptIn(ExperimentalFoundationApi::class)
 private fun shelfRowState() = LazyListState(prefetchStrategy = LazyListPrefetchStrategy(nestedPrefetchItemCount = 8))
 
-private val CaptionHeight = 20.dp
+val CaptionHeight = 20.dp
+
+/** The focused picture's name and facts, on one line. */
+@Composable
+private fun CaptionText(focused: MediaCardModel, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+    ) {
+        Text(
+            text = focused.title,
+            style = SlateTheme.typography.cardTitle,
+            color = SlateTheme.colors.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        // On a shelf of dates the date is already under the poster
+        val meta = if (focused.dateLabel.isBlank()) focused else focused.copy(dateLabel = "", year = 0)
+        MetaLine(text = cardMeta(meta), rating = focused.rating)
+    }
+}
+
+/** Puts a caption at [left], moved back only as far as it takes to end before [right]. */
+internal fun captionX(left: Int, width: Int, min: Int, right: Int): Int = left.coerceAtMost(right - width).coerceAtLeast(min)
 
 /**
- * The fixed line under a row or grid that names the focused picture. Its space is always there, so
- * nothing moves. Only this composable reads [card], so focus changes recompose the line alone.
+ * The line under a shelf, starting at the focused poster's left edge. Its space is always there, so nothing
+ * moves. Only this composable reads [card], and the row's position is read while placing, so it follows the
+ * row without recomposing.
  */
 @Composable
-fun CaptionLine(card: State<MediaCardModel?>, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.height(CaptionHeight), contentAlignment = Alignment.CenterStart) {
+private fun ShelfCaption(card: State<MediaCardModel?>, row: LazyListState, startPadding: Dp) {
+    Box(modifier = Modifier.fillMaxWidth().height(CaptionHeight), contentAlignment = Alignment.CenterStart) {
         val focused = card.value ?: return@Box
-        androidx.compose.foundation.layout.Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
-        ) {
-            Text(
-                text = focused.title,
-                style = SlateTheme.typography.cardTitle,
-                color = SlateTheme.colors.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            // On a shelf of dates the date is already under the poster
-            val meta = if (focused.dateLabel.isBlank()) focused else focused.copy(dateLabel = "", year = 0)
-            MetaLine(text = cardMeta(meta), rating = focused.rating)
-        }
+        CaptionText(
+            focused,
+            Modifier.layout { measurable, constraints ->
+                val min = startPadding.roundToPx()
+                val right = constraints.maxWidth - SlateSize.edgeEnd.roundToPx()
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = right - min))
+                layout(constraints.maxWidth, placeable.height) {
+                    val info = row.layoutInfo
+                    val left = info.visibleItemsInfo.firstOrNull { it.key == focused.itemKey }
+                        ?.let { it.offset - info.viewportStartOffset } ?: min
+                    placeable.place(captionX(left, placeable.width, min, right), 0)
+                }
+            },
+        )
     }
+}
+
+/**
+ * The same line under a poster in a grid. It is wider than its cell, so [cellLeft] and [gridWidth], both in
+ * pixels, say how far it may reach.
+ */
+@Composable
+fun GridCaption(card: MediaCardModel, cellLeft: Int, gridWidth: Int, modifier: Modifier = Modifier) {
+    CaptionText(
+        card,
+        modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = gridWidth.coerceAtLeast(constraints.minWidth)))
+            layout(constraints.maxWidth, placeable.height) {
+                placeable.place(captionX(cellLeft, placeable.width, 0, gridWidth) - cellLeft, 0)
+            }
+        },
+    )
 }
 
 /** One type-pure shelf: heading, row, and the line that names the focused poster. */
@@ -136,7 +179,7 @@ fun ShelfRowSection(
             override suspend fun bringChildIntoView(localRect: () -> Rect?) = Unit
         }
     }
-    val captioned = row.cardStyle == ShelfCardStyle.POSTER_2_3
+    val captioned = !isLive
     val dateLines = remember(row.vodItems) {
         when {
             !captioned || row.vodItems.all { it.dateLabel.isBlank() } -> 0
@@ -158,6 +201,7 @@ fun ShelfRowSection(
         row.id.startsWith("lib_saved") || row.id.startsWith("saved_") || row.id.startsWith("lib_waiting_") -> CardShelf.SAVED
         else -> CardShelf.OTHER
     }
+    val onCardClick = onContinueClick.takeIf { row.cardStyle == ShelfCardStyle.CONTINUE_16_9 } ?: onVodClick
     fun openMenu(card: MediaCardModel): (() -> Unit)? =
         menu?.let { { it.open(card, cardShelf, onlyCard = row.vodItems.size == 1) } }
     val keeper = rememberShelfFocusKeeper(row.vodItems.map { it.itemKey })
@@ -189,7 +233,7 @@ fun ShelfRowSection(
             modifier = Modifier.padding(start = startPadding, end = SlateSize.edgeEnd),
         )
 
-        LazyRow(
+        RowScroll { LazyRow(
             state = listState,
             contentPadding = PaddingValues(
                 start = startPadding,
@@ -220,29 +264,8 @@ fun ShelfRowSection(
                     }
                 }
 
-                ShelfCardStyle.CONTINUE_16_9 -> {
-                    itemsIndexed(row.vodItems, key = { _, it -> it.itemKey }, contentType = { _, _ -> ShelfCardStyle.CONTINUE_16_9 }) { index, card ->
-                        val cardModifier = keeper.modifier(card.itemKey).then(
-                            cardFocusRequesterForKey?.invoke(card.itemKey)
-                                ?.let { Modifier.focusRequester(it) }
-                                ?: Modifier,
-                        )
-                        ContinueWatchingCard16x9(
-                            card = card,
-                            onClick = { (onContinueClick ?: onVodClick)(card) },
-                            onLongClick = openMenu(card),
-                            onFocusChanged = { focused ->
-                                if (focused) {
-                                    onCardFocused(index)
-                                    onVodFocus(card)
-                                }
-                            },
-                            modifier = cardModifier,
-                        )
-                    }
-                }
-
-                ShelfCardStyle.POSTER_2_3 -> {
+                // Watched titles are the same posters, with their progress along the bottom edge
+                ShelfCardStyle.CONTINUE_16_9, ShelfCardStyle.POSTER_2_3 -> {
                     itemsIndexed(row.vodItems, key = { _, it -> it.itemKey }, contentType = { _, _ -> ShelfCardStyle.POSTER_2_3 }) { index, card ->
                         val cardModifier = keeper.modifier(card.itemKey).then(
                             cardFocusRequesterForKey?.invoke(card.itemKey)
@@ -251,7 +274,7 @@ fun ShelfRowSection(
                         )
                         PosterCard2x3(
                             card = card,
-                            onClick = { onVodClick(card) },
+                            onClick = { onCardClick(card) },
                             onLongClick = openMenu(card),
                             onFocusChanged = { focused ->
                                 if (focused) {
@@ -266,13 +289,10 @@ fun ShelfRowSection(
                     }
                 }
             }
-        }
+        } }
 
         if (captioned) {
-            CaptionLine(
-                card = focusedCard,
-                modifier = Modifier.padding(start = startPadding, end = SlateSize.edgeEnd),
-            )
+            ShelfCaption(focusedCard, listState, startPadding)
         }
     }
 }

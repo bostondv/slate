@@ -38,6 +38,8 @@ import com.slate.tv.domain.PersonKey
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.player.PlayerScreen
 import com.slate.tv.player.SlatePlayerManager
+import androidx.compose.ui.unit.dp
+import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.CardMenuController
 import com.slate.tv.ui.components.CardMenuHost
 import com.slate.tv.ui.components.FocusMemory
@@ -58,7 +60,6 @@ import com.slate.tv.ui.screens.LiveTvScreen
 import com.slate.tv.ui.screens.PersonScreen
 import com.slate.tv.ui.screens.PinDialog
 import com.slate.tv.ui.screens.ProfilesScreen
-import com.slate.tv.ui.screens.ProvidersScreen
 import com.slate.tv.ui.screens.SearchScreen
 import com.slate.tv.ui.screens.SettingsScreen
 import com.slate.tv.ui.theme.SlateShapes
@@ -245,7 +246,8 @@ fun SlateRootApp(
                 false
             },
     ) {
-        CompositionLocalProvider(LocalCardMenu provides cardMenu) {
+        // Lists keep a row of context around the focused one
+        CalmScroll(before = 44.dp, after = 44.dp) { CompositionLocalProvider(LocalCardMenu provides cardMenu) {
         if (uiState.isBootstrapping) {
             SlateLoadingState(message = "Starting…")
         } else if (uiState.startLocked) {
@@ -329,15 +331,6 @@ fun SlateRootApp(
 
                         NavDestination.SERIES -> CatalogSectionScreen(
                             mediaType = MediaType.SERIES,
-                            repository = repository,
-                            syncProgress = syncProgress,
-                            refreshNonce = uiState.refreshNonce,
-                            onOpenDetail = viewModel::openDetail,
-                            onPlayVod = onPlayVod,
-                            onPlayLive = viewModel::playLive,
-                        )
-
-                        NavDestination.PROVIDERS -> ProvidersScreen(
                             repository = repository,
                             syncProgress = syncProgress,
                             refreshNonce = uiState.refreshNonce,
@@ -538,7 +531,7 @@ fun SlateRootApp(
             }
         }
 
-        }
+        } }
 
         // 10-foot D-pad PIN overlay for Kids-mode exit / locked profiles / Settings lock
         val pinPrompt = uiState.pinPrompt

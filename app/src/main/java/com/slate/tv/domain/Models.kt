@@ -12,7 +12,6 @@ enum class NavDestination(val label: String) {
     LIVE_TV("Live TV"),
     MOVIES("Movies"),
     SERIES("Series"),
-    PROVIDERS("Streaming"),
     LIBRARY("Library"),
     SETTINGS("Settings"),
 }

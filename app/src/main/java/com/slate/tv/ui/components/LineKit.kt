@@ -2,7 +2,15 @@ package com.slate.tv.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -408,6 +416,38 @@ fun SlateEmptyState(
                     SlateActionButton(onClick = onAction) { ink -> ActionLabel(actionLabel, ink) }
                 }
             }
+        }
+    }
+}
+
+/** The mark's three squares lighting in turn, in the middle of the space whose content is on its way. */
+@Composable
+fun SlateSpinner(modifier: Modifier = Modifier) {
+    val colors = SlateTheme.colors
+    val turn = if (SlateTheme.isReducedMotion) null else {
+        rememberInfiniteTransition(label = "spinner").animateFloat(
+            initialValue = 0f,
+            targetValue = 3f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+            label = "spinnerTurn",
+        )
+    }
+    Box(modifier.fillMaxSize().semantics { contentDescription = "Loading" }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(40.dp)) {
+            val u = size.minDimension / 256f
+            val r = 52f * u
+            listOf(Triple(95f, 68f, colors.rgbRed), Triple(155f, 128f, colors.rgbGreen), Triple(95f, 188f, colors.rgbBlue))
+                .forEachIndexed { index, (x, y, color) ->
+                    val behind = turn?.let { (it.value - index).mod(3f) } ?: 0f
+                    val square = Path().apply {
+                        moveTo(x * u, y * u - r)
+                        lineTo(x * u + r, y * u)
+                        lineTo(x * u, y * u + r)
+                        lineTo(x * u - r, y * u)
+                        close()
+                    }
+                    drawPath(square, color, alpha = (1f - behind * 0.38f).coerceAtLeast(0.2f))
+                }
         }
     }
 }

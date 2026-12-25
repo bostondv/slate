@@ -15,6 +15,9 @@ object RowEngine {
     const val MIN_VOD_ROW_ITEMS = 4
     const val MIN_LIVE_ROW_ITEMS = 3
     private const val MAX_ITEMS_PER_ROW = 20
+    private const val FEATURED_POOL = 6
+    private const val FEATURED_MIN_RATING = 6.5f
+    private const val FEATURED_TURN_MS = 4 * 60 * 60 * 1000L
     private const val MAX_CONSECUTIVE_SAME_TYPE = 2
     private const val MAX_HOME_ROWS = 28
 
@@ -406,6 +409,8 @@ object RowEngine {
             series = heroSeries.filterNot { it.itemKey in disliked },
             liveCards = onAirCards.ifEmpty { liveCards },
             nowEpochMs = nowEpochMs,
+            affinities = affinities,
+            seenKeys = lastWatchedByKey.keys,
         )
 
         return hero to emittedRows.hiding(disliked)
@@ -651,9 +656,9 @@ object RowEngine {
         }
 
         val hero = if (mediaType == MediaType.MOVIE) {
-            selectHeroStage(gated, emptyList(), emptyList(), nowEpochMs)
+            selectHeroStage(gated, emptyList(), emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys)
         } else {
-            selectHeroStage(emptyList(), gated, emptyList(), nowEpochMs)
+            selectHeroStage(emptyList(), gated, emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys)
         }
         return hero to rows
     }
@@ -1343,11 +1348,18 @@ object RowEngine {
         }
     }
 
+    /**
+     * The Featured title: recent, well rated, close to what this profile watches and not started yet. The best
+     * [FEATURED_POOL] take turns, so a page shows a few different ones through a day and the same one on
+     * every visit in between.
+     */
     private fun selectHeroStage(
         movies: List<VodItemEntity>,
         series: List<VodItemEntity>,
         liveCards: List<LiveCardModel>,
         nowEpochMs: Long,
+        affinities: Map<String, Float> = emptyMap(),
+        seenKeys: Set<String> = emptySet(),
         preferredProvider: StreamingProvider? = null,
     ): HeroStageModel? {
         // Hero freshness uses the original release date so a long-running show with a new
@@ -1360,13 +1372,17 @@ object RowEngine {
                 voteAverage = item.voteAverage,
                 microGenreMask = item.microGenreMask,
                 nowEpochMs = nowEpochMs,
-            )
+            ) * RankingEngine.computeAffinityBoost(item, affinities)
         }
-        val combinedVod = (movies + series)
-            .filter { it.backdropUrl.isNotBlank() }
+        val pictured = (movies + series).filter { it.backdropUrl.isNotBlank() }
+        val pool = pictured
+            .filter { it.itemKey !in seenKeys && it.voteAverage >= FEATURED_MIN_RATING }
             .sortedByDescendingOnce(heroScore)
+            .take(FEATURED_POOL)
+        val turn = (nowEpochMs / FEATURED_TURN_MS).mod(pool.size.coerceAtLeast(1))
 
-        val topVod = combinedVod.firstOrNull()
+        val topVod = pool.getOrNull(turn)
+            ?: pictured.maxByOrNull(heroScore)
             ?: (movies + series).maxByOrNull(heroScore)
 
         if (topVod != null) {

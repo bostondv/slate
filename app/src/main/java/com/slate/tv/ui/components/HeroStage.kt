@@ -4,11 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -25,14 +26,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
-/** Height of the hero on Home: the next shelf's heading and posters show below it. */
-val HeroStageHeight = 304.dp
+/** Height of Featured on Home: a full shelf shows below it. */
+val HeroStageHeight = 264.dp
+
+/** And under a screen's title and tabs, on Movies and Series. */
+val SectionHeroHeight = 184.dp
+
+private val ShortPictureWidth = 580.dp
 
 /** Draws the left and bottom scrims over a full-bleed picture in one pass. */
 fun Modifier.heroScrim(canvas: Color): Modifier = drawWithCache {
@@ -57,19 +64,20 @@ fun Modifier.heroScrim(canvas: Color): Modifier = drawWithCache {
     }
 }
 
-/** The picture behind the focused title, its words, and Watch / Details. */
+/** Featured: one title a page suggests, with Play and Details. It scrolls away with the page. */
 @Composable
 fun HeroStage(
     hero: HeroStageModel,
     onPlayClick: () -> Unit,
     onSourcesClick: () -> Unit,
     modifier: Modifier = Modifier,
+    height: Dp = HeroStageHeight,
 ) {
     val colors = SlateTheme.colors
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(HeroStageHeight),
+            .height(height),
     ) {
         if (hero.backdropUrl.isNotBlank()) {
             SizedImage(
@@ -77,7 +85,10 @@ fun HeroStage(
                 widthPx = 1280,
                 heightPx = 720,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    // Across the whole of a short banner the crop would cut off heads
+                    .then(if (height < HeroStageHeight) Modifier.width(ShortPictureWidth) else Modifier.fillMaxWidth())
                     .heroScrim(colors.canvas),
             )
         }
@@ -92,7 +103,7 @@ fun HeroStage(
                 text = hero.title,
                 style = SlateTheme.typography.displayHero,
                 color = colors.inkPrimary,
-                maxLines = 2,
+                maxLines = if (height < HeroStageHeight) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(SlateSpace.s8))

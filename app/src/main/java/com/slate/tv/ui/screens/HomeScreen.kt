@@ -20,20 +20,20 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
+import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.HeroStage
+import com.slate.tv.ui.components.bringWhole
 import com.slate.tv.ui.components.HeroStageHeight
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
@@ -47,13 +47,10 @@ import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 
 /**
  * Blended Netflix-style Row Engine feed with NO top app bar.
- * Full-bleed Hero starts at the top edge and updates smoothly after a 180ms card-focus settle debounce.
+ * Featured starts at the top edge and scrolls away with the page.
  */
 @Composable
 fun HomeScreen(
@@ -74,14 +71,13 @@ fun HomeScreen(
     var isLoading by remember { mutableStateOf(cached == null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var activeHero by remember { mutableStateOf(cached?.first) }
-    val pendingHeroFlow = remember { MutableStateFlow<HeroStageModel?>(null) }
+    val heroFocused = remember { mutableStateOf(false) }
     val steady = remember { SteadyRows(cached?.second) }
     val rows = steady.rows.orEmpty()
 
     // The list only needs to know a hero exists; reading activeHero there would rebuild it on every focus settle
     val showHero by remember { derivedStateOf { activeHero != null } }
 
-    val scope = rememberCoroutineScope()
     val columnListState = rememberLazyListState()
     val carouselStates = rememberCarouselScrollStates(pageKey = "home")
     val cardFocusRequesters = remember { mutableMapOf<Pair<String, String>, FocusRequester>() }
@@ -91,22 +87,9 @@ fun HomeScreen(
 
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
     val onContinueClick = remember(onPlayVod) { { card: MediaCardModel -> onPlayVod(card.itemKey) } }
+    val onVodFocus = remember(steady) { { _: MediaCardModel -> steady.onCardsFocusChanged(true) } }
+    val onLiveFocus = remember(steady) { { _: LiveCardModel -> steady.onCardsFocusChanged(true) } }
     val onLiveClick = remember(onPlayLive) { { live: LiveCardModel -> onPlayLive(live.channelKey) } }
-    val onVodFocus = remember(pendingHeroFlow) {
-        { card: MediaCardModel ->
-            if (columnListState.firstVisibleItemIndex == 0) {
-                pendingHeroFlow.value = card.toHeroStageModel()
-            }
-        }
-    }
-    val onLiveFocus = remember(pendingHeroFlow) {
-        { live: LiveCardModel ->
-            if (columnListState.firstVisibleItemIndex == 0) {
-                pendingHeroFlow.value = live.toHeroStageModel()
-            }
-        }
-    }
-
     LaunchedEffect(syncProgress.lastSyncMs, syncProgress.isRunning, refreshNonce) {
         isRefreshing = true
         try {
@@ -120,9 +103,8 @@ fun HomeScreen(
             }
             val (hero, feedRows) = repository.buildHomeFeed()
             steady.update(feedRows, refreshNonce)
-            if (activeHero == null || (hero != null && pendingHeroFlow.value == null)) {
-                activeHero = hero
-            }
+            // Featured never changes under the viewer's finger
+            if (activeHero == null || (hero != null && !heroFocused.value)) activeHero = hero
             isLoading = false
         } finally {
             isRefreshing = false
@@ -139,18 +121,6 @@ fun HomeScreen(
             }
         }
         if (repository.cachedLiveChannels() == null) repository.getLiveChannels(LiveSubTab.ALL)
-    }
-
-    // 180ms D-pad focus settle debounce without recomposing HomeScreen on every focus tap
-    LaunchedEffect(pendingHeroFlow) {
-        pendingHeroFlow.collectLatest { target ->
-            if (target == null) return@collectLatest
-            delay(180)
-            // Skip off-screen hero swaps while scrolling deep rows so no unused backdrop decodes occur
-            if (columnListState.firstVisibleItemIndex == 0) {
-                activeHero = target
-            }
-        }
     }
 
     // Restore D-pad focus directly to the played card/channel by key after exiting playback
@@ -221,7 +191,7 @@ fun HomeScreen(
     ) {
         when {
             isLoading && rows.isEmpty() -> {
-                SlatePlaceholderShelves(topSpace = 304)
+                SlatePlaceholderShelves(topSpace = 264)
             }
 
             rows.isEmpty() -> {
@@ -250,7 +220,7 @@ fun HomeScreen(
                     if (firstShelf != shownFirstShelf && columnListState.firstVisibleItemIndex == 0) columnListState.scrollToItem(0)
                     shownFirstShelf = firstShelf
                 }
-                LazyColumn(
+                CalmScroll(after = SlateSpace.s18) { LazyColumn(
                     state = columnListState,
                     modifier = Modifier
                         .fillMaxSize()
@@ -263,14 +233,12 @@ fun HomeScreen(
                             val hero = activeHero!!
                             HeroStage(
                                 hero = hero,
-                                modifier = Modifier.onFocusChanged { focusState ->
-                                    if (focusState.hasFocus) steady.onCardsFocusChanged(false)
-                                    if (focusState.hasFocus &&
-                                        (columnListState.firstVisibleItemIndex > 0 || columnListState.firstVisibleItemScrollOffset > 0)
-                                    ) {
-                                        scope.launch { columnListState.scrollToItem(0) }
-                                    }
-                                },
+                                modifier = Modifier
+                                    .bringWhole()
+                                    .onFocusChanged {
+                                        heroFocused.value = it.hasFocus
+                                        if (it.hasFocus) steady.onCardsFocusChanged(false)
+                                    },
                                 onPlayClick = {
                                     if (hero.isLive) {
                                         onPlayLive(hero.itemKey)
@@ -284,18 +252,6 @@ fun HomeScreen(
                     }
 
                     itemsIndexed(shelves, key = { _, it -> it.id }, contentType = { _, it -> it.cardStyle }) { rowIndex, row ->
-                        val rowVodFocus = remember(onVodFocus) {
-                            { card: MediaCardModel ->
-                                steady.onCardsFocusChanged(true)
-                                onVodFocus(card)
-                            }
-                        }
-                        val rowLiveFocus = remember(onLiveFocus) {
-                            { live: LiveCardModel ->
-                                steady.onCardsFocusChanged(true)
-                                onLiveFocus(live)
-                            }
-                        }
                         val rowFocusRequesterLookup = remember(row.id) {
                             { key: String -> requesterFor(row.id, key) }
                         }
@@ -303,8 +259,8 @@ fun HomeScreen(
                             row = row,
                             onVodClick = onVodClick,
                             onLiveClick = onLiveClick,
-                            onVodFocus = rowVodFocus,
-                            onLiveFocus = rowLiveFocus,
+                            onVodFocus = onVodFocus,
+                            onLiveFocus = onLiveFocus,
                             rowListState = carouselStates.stateFor(row.id),
                             onContinueClick = onContinueClick,
                             cardFocusRequesterForKey = rowFocusRequesterLookup,
@@ -312,7 +268,7 @@ fun HomeScreen(
                             topMargin = if (rowIndex == 0) HeroStageHeight + SlateSize.edgeTop else SlateSize.edgeTop,
                         )
                     }
-                }
+                } }
             }
         }
         if (rows.isNotEmpty()) {
