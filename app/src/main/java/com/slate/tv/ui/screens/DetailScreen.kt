@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -48,6 +49,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
@@ -91,6 +93,7 @@ import com.slate.tv.ui.components.cleanSynopsis
 import com.slate.tv.ui.components.formatRuntime
 import com.slate.tv.ui.components.progressLine
 import com.slate.tv.ui.components.arriving
+import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -228,7 +231,7 @@ fun DetailScreen(
                     .firstOrNull { it.episodeId == model.resumeEpisodeId }
                 val isSeries = model.seasons.isNotEmpty()
 
-                DetailPicture(card.backdropUrl.ifBlank { card.posterUrl }, listState)
+                DetailPicture(card.backdropUrl.ifBlank { if (model.isUpcoming) "" else card.posterUrl }, listState)
 
                 // The words and buttons first, then the shelves below them
                 val below = BELOW_HEADER.arriving(key = itemKey, whole = restoreRelatedKey != null).last()
@@ -508,6 +511,19 @@ private fun DetailHeader(
     ).filter { it.isNotBlank() }.joinToString(" · ")
 
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
+        if (model.isUpcoming && card.backdropUrl.isBlank() && card.posterUrl.isNotBlank()) {
+            // No wide picture yet, and the poster is often only the name: shown whole, not behind the words
+            SizedImage(
+                url = card.posterUrl,
+                widthPx = 480,
+                heightPx = 720,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = SlateSize.edgeEnd, bottom = SlateSpace.s16)
+                    .size(240.dp, 360.dp)
+                    .clip(SlateShapes.md),
+            )
+        }
         Column(
             modifier = Modifier
                 .padding(start = DetailEdge, bottom = SlateSpace.s16)

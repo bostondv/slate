@@ -245,7 +245,8 @@ private fun List<ShelfRowModel>.firstPicture(): MediaCardModel? = firstNotNullOf
 @Composable
 private fun DiscoverPicture(shown: State<MediaCardModel?>, first: MediaCardModel?) {
     val card = shown.value ?: first ?: return
-    val url = card.backdropUrl.ifBlank { card.posterUrl }
+    // A coming title's poster is often only its name, which would show twice behind the words
+    val url = card.backdropUrl.ifBlank { card.posterUrl.takeIf { card.dateLabel.isBlank() }.orEmpty() }
     if (url.isBlank()) return
     SizedImage(
         url = url,

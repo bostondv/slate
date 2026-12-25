@@ -2,6 +2,7 @@ package com.slate.tv.ui.components
 
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
@@ -58,7 +59,7 @@ fun ActionMenu(title: String, actions: List<MenuAction>, onDismiss: () -> Unit) 
                 select && !pressed
             },
         ) {
-            Column(modifier = Modifier.widthIn(max = 420.dp).focusGroup()) {
+            Column(modifier = Modifier.offset(x = -SlateSpace.s14).widthIn(max = 420.dp).focusGroup()) {
                 Text(
                     text = title,
                     style = SlateTheme.typography.rowHeading,
@@ -67,10 +68,12 @@ fun ActionMenu(title: String, actions: List<MenuAction>, onDismiss: () -> Unit) 
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = SlateSpace.s14, bottom = SlateSpace.s8),
                 )
+                // Room for ticks only when something has one
+                val ticks = actions.any { it.checked }
                 actions.forEachIndexed { index, action ->
                     SlateRow(
                         label = action.label,
-                        checked = action.checked,
+                        checked = action.checked.takeIf { ticks },
                         onClick = action.onChoose,
                         modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                     )

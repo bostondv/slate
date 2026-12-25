@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -183,6 +184,9 @@ fun RequestFocusOnce(requester: FocusRequester, key: Any?) {
     }
 }
 
+/** What a screen is already set in from the left by, so a panel's words line up wherever it opens. */
+val LocalPaneInset = staticCompositionLocalOf { 0.dp }
+
 /**
  * Confirmations and small tasks: an opaque panel along the bottom, never a floating dialog.
  * Focus stays inside; Back dismisses.
@@ -214,7 +218,7 @@ fun SlateBottomPanel(
                 }
                 .background(colors.rail)
                 .padding(
-                    start = SlateSize.railCollapsed + SlateSize.edgeStart,
+                    start = SlateSize.railCollapsed + SlateSize.edgeStart - LocalPaneInset.current,
                     end = SlateSize.edgeEnd,
                     top = SlateSpace.s24,
                     bottom = SlateSize.edgeBottom,

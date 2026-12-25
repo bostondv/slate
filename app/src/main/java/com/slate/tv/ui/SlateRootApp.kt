@@ -42,6 +42,7 @@ import com.slate.tv.ui.components.CardMenuController
 import com.slate.tv.ui.components.CardMenuHost
 import com.slate.tv.ui.components.FocusMemory
 import com.slate.tv.ui.components.LocalCardMenu
+import com.slate.tv.ui.components.LocalPaneInset
 import com.slate.tv.ui.components.LocalFocusMemory
 import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.QrSetupOverlay
@@ -261,6 +262,7 @@ fun SlateRootApp(
             CompositionLocalProvider(
                 LocalFocusMemory provides shellFocus,
                 LocalRailFocusRequester provides railFocusRequester,
+                LocalPaneInset provides SlateSize.railCollapsed,
             ) { Box(
                 modifier = Modifier
                     .fillMaxSize()
