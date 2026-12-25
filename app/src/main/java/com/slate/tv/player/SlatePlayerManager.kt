@@ -143,6 +143,7 @@ class SlatePlayerManager(
     val playerFlow: StateFlow<ExoPlayer?> = _playerFlow.asStateFlow()
 
     private var settings: PlaybackSettings = initialSettings
+    private val frameRate = FrameRateEstimator()
     private var exoPlayer: ExoPlayer? = null
     private var currentRequest: PlaybackRequest? = null
     private var currentPassthroughMode: Boolean = initialSettings.preferAudioPassthrough
@@ -396,6 +397,7 @@ class SlatePlayerManager(
             settings = newSettings
 
             val existing = exoPlayer
+            existing?.matchFrameRate(newSettings.matchFrameRate)
             if (existing != null) {
                 if (passthroughChanged) {
                     val resumeRequest = currentRequest
@@ -802,6 +804,7 @@ class SlatePlayerManager(
             )
         }
         showTransientStatus(bannerMessage)
+        vlcEngine.subtitleOptions = vlcSubtitleOptions(settings.subtitleSize, settings.subtitleStyle)
         vlcEngine.play(source.streamUrl, startPositionMs, playWhenReady)
     }
 
@@ -1043,7 +1046,8 @@ class SlatePlayerManager(
     fun releaseForBackground() {
         runOnMain {
             val request = currentRequest ?: return@runOnMain
-            if (inBackground) return@runOnMain
+            val nothingOpen = exoPlayer == null && !_uiState.value.usingVlcFallback && zapJob?.isActive != true
+            if (inBackground || nothingOpen) return@runOnMain
             inBackground = true
             zapJob?.cancel()
             zapJob = null
@@ -1118,6 +1122,41 @@ class SlatePlayerManager(
         }
     }
 
+    /** The playing video's frame rate, or null while it can't be told. */
+    fun videoFrameRate(): Float? =
+        if (_uiState.value.usingVlcFallback) {
+            vlcEngine.videoFrameRate()
+        } else {
+            exoPlayer?.videoFormat?.frameRate?.takeIf { it > 0f } ?: frameRate.estimate()
+        }
+
+    /** With frame rate matching on, the window picks the display mode; Media3 must not also ask. */
+    private fun ExoPlayer.matchFrameRate(on: Boolean) {
+        videoChangeFrameRateStrategy = if (on) {
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+        } else {
+            C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
+        }
+    }
+
+    /**
+     * Closes the stream and the provider connection while the player stays on screen. Unlike
+     * [stopAndRelease], speed, picture size and subtitle timing are kept for when [play] is called again.
+     */
+    fun releaseStream() {
+        runOnMain {
+            inBackground = false
+            zapJob?.cancel()
+            reconnectJob?.cancel()
+            statusBannerJob?.cancel()
+            subtitleJob?.cancel()
+            stopPositionTicker()
+            vlcEngine.stopAndRelease()
+            teardownPlayerSync()
+            _uiState.value = sessionState()
+        }
+    }
+
     private fun ensurePlayer(): ExoPlayer {
         val existing = exoPlayer
         if (existing != null) return existing
@@ -1175,6 +1214,8 @@ class SlatePlayerManager(
             .build()
             .also { created ->
                 applyTrackLanguagePreferences(created, settings)
+                created.matchFrameRate(settings.matchFrameRate)
+                created.setVideoFrameMetadataListener { presentationTimeUs, _, _, _ -> frameRate.add(presentationTimeUs) }
                 created.addListener(playerListener)
                 exoPlayer = created
                 _playerFlow.value = created
@@ -1210,6 +1251,7 @@ class SlatePlayerManager(
             .setMediaId(source.sourceId)
             .build()
 
+        frameRate.reset()
         player.setMediaItem(mediaItem)
         player.setPlaybackSpeed(speed)
         if (startPositionMs > 0L && currentRequest?.let { it.mediaType != MediaType.LIVE_TV || it.isCatchUp } == true) {

@@ -50,6 +50,10 @@ import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.domain.PlaybackSettings
 import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
+import com.slate.tv.domain.SubtitleSize
+import com.slate.tv.domain.SubtitleStyle
+import com.slate.tv.player.SubtitlePreview
+import com.slate.tv.player.hasSeveralRefreshRates
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.SlateChoice
 import com.slate.tv.ui.components.SlateChoiceList
@@ -139,6 +143,7 @@ fun SettingsScreen(
     val update = updateChecker?.available?.collectAsState()?.value
     val context = LocalContext.current
     val deviceName = remember(context) { tvName(context) }
+    val canMatchFrameRate = remember(context) { context.hasSeveralRefreshRates() }
     var catalogCount by remember { mutableIntStateOf(0) }
     var catalogUpdatedMs by remember { mutableLongStateOf(0L) }
     var openRowKey by remember { mutableStateOf<String?>(null) }
@@ -344,6 +349,22 @@ fun SettingsScreen(
             )
             add(
                 choice(
+                    "still_watching", "Still watching?",
+                    "Asks after 3 episodes, or 4 hours of live TV, with nothing pressed.",
+                    listOf(true to "On", false to "Off"), s.askStillWatching,
+                ) { save(s.copy(askStillWatching = it)) },
+            )
+            if (canMatchFrameRate) {
+                add(
+                    choice(
+                        "frame_rate", "Match frame rate",
+                        "Smoother motion. The screen may go black for a second when a video starts.",
+                        listOf(false to "Off", true to "On"), s.matchFrameRate,
+                    ) { save(s.copy(matchFrameRate = it)) },
+                )
+            }
+            add(
+                choice(
                     "audio_out", "Audio output", "Pass through only if your receiver or soundbar decodes surround sound.",
                     listOf(false to "Decode on this TV", true to "Pass through"), s.preferAudioPassthrough,
                 ) { save(s.copy(preferAudioPassthrough = it)) },
@@ -377,6 +398,18 @@ fun SettingsScreen(
                     "subtitle_language", "Subtitles", "Turned on when playback starts, if the stream has them.",
                     SubtitleLanguages, s.preferredSubtitleLanguage.lowercase(Locale.US),
                 ) { save(s.copy(preferredSubtitleLanguage = it)) },
+            )
+            add(
+                choice(
+                    "subtitle_size", "Subtitle size", "Picture subtitles keep their own size.",
+                    SubtitleSize.entries.map { it to it.label }, s.subtitleSize,
+                ) { save(s.copy(subtitleSize = it)) },
+            )
+            add(
+                choice(
+                    "subtitle_style", "Subtitle style", "Standard follows this TV's caption settings.",
+                    SubtitleStyle.entries.map { it to it.label }, s.subtitleStyle,
+                ) { save(s.copy(subtitleStyle = it)) },
             )
         }
 
@@ -521,6 +554,13 @@ fun SettingsScreen(
                         if (section == SettingsSection.ACCOUNT && (accountState as? AccountState.SignedOut)?.removedRemotely == true) {
                             SettingHelp("This TV was removed from your account. Everything on it is still here.")
                         }
+                    }
+                    if (section == SettingsSection.SUBTITLES) {
+                        SubtitlePreview(
+                            size = s.subtitleSize,
+                            style = s.subtitleStyle,
+                            modifier = Modifier.fillMaxWidth().height(96.dp),
+                        )
                     }
                 }
             }

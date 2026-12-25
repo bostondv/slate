@@ -292,7 +292,25 @@ data class PlaybackSettings(
     /** Default to the LibVLC engine instead of Media3 for every stream. */
     val preferVlcEngine: Boolean = false,
     val offerSkipIntro: Boolean = true,
+    val askStillWatching: Boolean = true,
+    /** Switch the screen's refresh rate to suit the video. About this TV, so never synced or backed up. */
+    val matchFrameRate: Boolean = false,
+    val subtitleSize: SubtitleSize = SubtitleSize.MEDIUM,
+    val subtitleStyle: SubtitleStyle = SubtitleStyle.STANDARD,
 )
+
+enum class SubtitleSize(val label: String) {
+    SMALL("Small"), MEDIUM("Medium"), LARGE("Large"), EXTRA_LARGE("Extra large")
+}
+
+/** [STANDARD] is the TV's caption style, or the player's own look when that isn't set. */
+enum class SubtitleStyle(val label: String) {
+    STANDARD("Standard"), OUTLINE("White outline"), BOX("White on black"), YELLOW("Yellow outline")
+}
+
+/** A stored enum name, or [fallback] for one this version does not know. */
+inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
+    enumValues<T>().firstOrNull { it.name == name } ?: fallback
 
 /** Channel groups that read the same, for example one per playlist, are one row and are hidden together. */
 data class ChannelGroupModel(val label: String, val names: Set<String>, val channels: Int, val hidden: Boolean)

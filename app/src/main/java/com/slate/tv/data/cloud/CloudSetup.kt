@@ -7,6 +7,7 @@ import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.repo.SlateRepository
 import com.slate.tv.data.sync.SyncActions
+import com.slate.tv.domain.enumOr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -33,6 +34,9 @@ private class RepositorySyncActions(
             "audio_language" to it.preferredAudioLanguage,
             "subtitle_language" to it.preferredSubtitleLanguage,
             "loudness_normalization" to it.enableLoudnessNormalization.toString(),
+            "ask_still_watching" to it.askStillWatching.toString(),
+            "subtitle_size" to it.subtitleSize.name,
+            "subtitle_style" to it.subtitleStyle.name,
         )
     }
 
@@ -43,6 +47,9 @@ private class RepositorySyncActions(
             "audio_language" -> current.copy(preferredAudioLanguage = value)
             "subtitle_language" -> current.copy(preferredSubtitleLanguage = value)
             "loudness_normalization" -> current.copy(enableLoudnessNormalization = value.toBoolean())
+            "ask_still_watching" -> current.copy(askStillWatching = value.toBoolean())
+            "subtitle_size" -> current.copy(subtitleSize = enumOr(value, current.subtitleSize))
+            "subtitle_style" -> current.copy(subtitleStyle = enumOr(value, current.subtitleStyle))
             else -> return
         }
         if (next != current) repository.updatePlaybackSettings(next)

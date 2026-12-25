@@ -47,8 +47,8 @@ class PlayerPanelModelTest {
         val live = columns(withSubtitles, PlayerKind.LIVE, canSleepToEnd = false)
         assertEquals(
             listOf(
-                PanelColumn.SUBTITLES, PanelColumn.AUDIO, PanelColumn.SOURCE,
-                PanelColumn.PICTURE_SIZE, PanelColumn.SLEEP_TIMER,
+                PanelColumn.SUBTITLES, PanelColumn.SUBTITLE_SIZE, PanelColumn.SUBTITLE_STYLE,
+                PanelColumn.AUDIO, PanelColumn.SOURCE, PanelColumn.PICTURE_SIZE, PanelColumn.SLEEP_TIMER,
             ),
             live.map { it.column },
         )
@@ -97,5 +97,18 @@ class PlayerPanelModelTest {
         assertFalse(shown(16f / 9f))
         assertTrue(shown(2.39f))
         assertTrue(shown(4f / 3f))
+    }
+
+    @Test
+    fun `subtitle size and style sit beside subtitles and only while they show`() {
+        val shown = columns(withSubtitles)
+        assertEquals(
+            listOf(PanelColumn.SUBTITLES, PanelColumn.SUBTITLE_SIZE, PanelColumn.SUBTITLE_STYLE),
+            shown.take(3).map { it.column },
+        )
+        assertTrue(columns(withSubtitles.copy(subtitlesEnabled = false)).none { it.column == PanelColumn.SUBTITLE_SIZE })
+        // LibVLC can't restyle a playing video, and the column says so
+        assertEquals(null, shown[1].note)
+        assertEquals("Applies from the next video", columns(withSubtitles.copy(usingVlcFallback = true))[1].note)
     }
 }

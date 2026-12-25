@@ -12,6 +12,10 @@
             </intent-filter>
         </receiver>
         <receiver
+            android:name="com.slate.tv.debug.StillWatchingHookReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+        <receiver
             android:name="com.slate.tv.perf.PerfHookReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />

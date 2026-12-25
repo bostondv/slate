@@ -22,7 +22,7 @@ enum class PlayerControl {
 enum class LiveSegment { PREVIOUS, NOW, NEXT }
 
 /** Declaration order is the panel's column order. */
-enum class PanelColumn { SUBTITLES, AUDIO, SOURCE, SPEED, PICTURE_SIZE, SLEEP_TIMER, SUBTITLE_TIMING }
+enum class PanelColumn { SUBTITLES, SUBTITLE_SIZE, SUBTITLE_STYLE, AUDIO, SOURCE, SPEED, PICTURE_SIZE, SLEEP_TIMER, SUBTITLE_TIMING }
 
 data class PanelColumnInfo(val column: PanelColumn, val rows: Int, val selected: Int)
 
