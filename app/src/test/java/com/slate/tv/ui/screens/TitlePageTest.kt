@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.util.Locale
+import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
@@ -48,9 +48,10 @@ class TitlePageTest {
 
     @Test
     fun `a coming title names the day in English`() {
-        assertEquals("Coming Friday 18 December 2026", comingLine("2026-12-18", Locale.UK).replace(",", ""))
-        assertEquals(comingLine("2026-12-18", Locale.US), comingLine("2026-12-18", Locale.GERMANY))
-        assertEquals("Coming soon", comingLine("soon", Locale.UK))
+        val today = LocalDate.of(2026, 12, 18)
+        assertEquals("Coming Friday, December 18, 2026", comingLine("2026-12-18", today))
+        assertEquals("Not in your playlist yet", comingLine("2026-12-17", today))
+        assertEquals("Coming soon", comingLine("soon", today))
     }
 
     @Test

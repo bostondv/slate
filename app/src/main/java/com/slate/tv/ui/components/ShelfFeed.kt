@@ -88,7 +88,9 @@ fun CaptionLine(card: State<MediaCardModel?>, modifier: Modifier = Modifier) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            MetaLine(text = cardMeta(focused), rating = focused.rating)
+            // On a shelf of dates the date is already under the poster
+            val meta = if (focused.dateLabel.isBlank()) focused else focused.copy(dateLabel = "", year = 0)
+            MetaLine(text = cardMeta(meta), rating = focused.rating)
         }
     }
 }
@@ -135,6 +137,13 @@ fun ShelfRowSection(
         }
     }
     val captioned = row.cardStyle == ShelfCardStyle.POSTER_2_3
+    val dateLines = remember(row.vodItems) {
+        when {
+            !captioned || row.vodItems.all { it.dateLabel.isBlank() } -> 0
+            row.vodItems.any { " · " in it.dateLabel } -> 2
+            else -> 1
+        }
+    }
     val focusedCard = remember { mutableStateOf<MediaCardModel?>(null) }
     // Only a provider's own shelf carries its colour block
     val providerAccent = remember(row.title, row.accentHex) {
@@ -170,7 +179,8 @@ fun ShelfRowSection(
                 start = startPadding,
                 end = SlateSize.edgeEnd,
                 top = SlateSpace.s10,
-                bottom = SlateSpace.s8,
+                // The dates make the shelf taller, so it gives back a little here to clear the screen's edge
+                bottom = if (dateLines > 0) SlateSpace.s4 else SlateSpace.s8,
             ),
             horizontalArrangement = Arrangement.spacedBy(SlateSize.posterGap),
         ) {
@@ -230,6 +240,7 @@ fun ShelfRowSection(
                                 }
                             },
                             modifier = cardModifier,
+                            dateLines = dateLines,
                         )
                     }
                 }

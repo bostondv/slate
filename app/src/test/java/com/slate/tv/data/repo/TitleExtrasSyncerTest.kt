@@ -2,6 +2,7 @@ package com.slate.tv.data.repo
 
 import android.app.Application
 import com.slate.tv.data.db.NextEpisodeEntity
+import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.TitlePersonEntity
 import com.slate.tv.data.db.TitlePersonRow
 import com.slate.tv.data.remote.TmdbSnapshotClient
@@ -103,6 +104,16 @@ class TitleExtrasSyncerTest {
         )
         assertEquals(NextEpisodeEntity(1396, 6, 1, "2027-01-08", 1_799_438_400_000, "Back"), dao.getNextEpisode(1396))
         assertEquals(0L, dao.getNextEpisode(12)?.airsAtMs)
+    }
+
+    @Test
+    fun `a saved coming title outlives the daily list it was on`() = runBlocking {
+        host()
+        syncer().refresh(force = false)
+        h.database.savedItemDao().insert(SavedItemEntity(1, "MOVIE:tmdb:99", "MOVIE", 1))
+        host(extrasText = extras.substringBefore(",\n         \"soon\"") + "}")
+        syncer().refresh(force = true)
+        assertEquals(99, dao.getUpcoming("MOVIE", "2026-12-24").single().tmdbId)
     }
 
     @Test

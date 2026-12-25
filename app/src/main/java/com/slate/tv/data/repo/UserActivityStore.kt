@@ -76,6 +76,7 @@ internal class UserActivityStore(
     private val savedItemDao = database.savedItemDao()
     private val userAffinityDao = database.userAffinityDao()
     private val channelPrefsDao = database.channelPrefsDao()
+    private val upcoming = UpcomingReads(database)
 
     private val profileId: Long get() = activeProfileId()
 
@@ -94,7 +95,8 @@ internal class UserActivityStore(
                         savedAtMs = System.currentTimeMillis(),
                     ),
                 )
-                vodDao.getItem(itemKey)?.let { bumpVodAffinities(it, delta = 1.5f) }
+                val item = vodDao.getItem(itemKey)
+                if (item != null) bumpVodAffinities(item, delta = 1.5f) else upcoming.rememberByName(itemKey)
                 true
             }
         }

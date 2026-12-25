@@ -25,7 +25,7 @@ object TitleExtrasParser {
         dao.clearPeople()
         dao.clearTitlePeople()
         dao.clearTrailers()
-        dao.clearUpcoming()
+        dao.clearUnsavedUpcoming()
 
         val people = Batch<PersonEntity> { dao.insertPeople(it) }
         val credits = Batch<TitlePersonEntity> { dao.insertTitlePeople(it) }

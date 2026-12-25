@@ -69,6 +69,7 @@ import com.slate.tv.domain.StreamingProvider
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.domain.TitleNormalizer
+import com.slate.tv.domain.UpcomingShelves
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +131,7 @@ class SlateRepository(
     private val kidsLiveAllowDao = database.kidsLiveAllowDao()
     private val titles = TitleLinks(database)
     private val titleExtras = TitleExtrasStore(database)
+    private val upcoming = UpcomingReads(database)
     private val kidsAllowGeneration = AtomicInteger()
 
     private val prefs: SharedPreferences =
@@ -731,7 +733,8 @@ class SlateRepository(
         return screenRead<Pair<HeroStageModel?, List<ShelfRowModel>>>(
             name = "discover_$mediaType",
             maxAgeMs = CATALOGUE_MAX_AGE_MS,
-            inputs = listOf(genreId, providerBit, categoryId),
+            // The day too: "Coming soon" counts from today
+            inputs = listOf(genreId, providerBit, categoryId, upcoming.today()),
             build = { readCatalogSectionFeed(mediaType, subTab, genreId, providerBit, categoryId) },
         ).value.also { if (it.second.isNotEmpty()) discoverFeeds[mediaType] = it.second }
     }
@@ -765,6 +768,9 @@ class SlateRepository(
         val historyD = async { watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80) }
         val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
         val affinitiesD = async { userAffinityDao.getAll(profileId).associate { it.tagKey to it.score } }
+        val comingSoonD = async {
+            if (subTab == CatalogSubTab.DISCOVER && !isKids) upcoming.comingSoon(mediaType) else null
+        }
         var categories = categoriesD.await()
         // `categoryId` is a category key (one playlist) or a bare provider id (any playlist)
         val (keyPlaylistId, keyCategoryId) = categoryId?.let(CategoryKey::parse) ?: (0L to null)
@@ -856,7 +862,9 @@ class SlateRepository(
             providerBit = providerBit,
             categoryId = effectiveFolderCatId,
             nowEpochMs = nowMs,
-        ).also {
+        ).let { (hero, rows) ->
+            hero to UpcomingShelves.placeComingSoon(rows, comingSoonD.await())
+        }.also {
             // As with Home: a build that raced a profile switch or allowlist edit must not be shown later
             if (subTab == CatalogSubTab.DISCOVER && it.second.isNotEmpty() &&
                 builtFor == profileId && generation == kidsAllowGeneration.get()
@@ -912,8 +920,10 @@ class SlateRepository(
             val isKids = isKidsProfileActive()
             var history = watchHistoryDao.getAllHistory(profileId, limit = 80)
             var saved = savedItemDao.getAll(profileId)
+            val followed = if (subTab == LibrarySubTab.CONTINUE) upcoming.followedSeries(profileId) else emptyList()
             val neededKeys = when (subTab) {
-                LibrarySubTab.CONTINUE, LibrarySubTab.HISTORY -> history.map { it.itemKey }.distinct()
+                LibrarySubTab.CONTINUE -> (history.map { it.itemKey } + followed).distinct()
+                LibrarySubTab.HISTORY -> history.map { it.itemKey }.distinct()
                 LibrarySubTab.SAVED -> saved.map { it.itemKey }.distinct()
                 LibrarySubTab.FAV_CHANNELS -> emptyList()
             }
@@ -949,7 +959,15 @@ class SlateRepository(
                 watchHistory = history,
                 savedItems = saved,
                 nowEpochMs = nowMs,
-            )
+            ) + when (subTab) {
+                LibrarySubTab.CONTINUE -> {
+                    val keys = followed.toHashSet()
+                    listOfNotNull(upcoming.comingUp(series.filter { it.itemKey in keys }))
+                }
+                LibrarySubTab.SAVED ->
+                    if (isKids) emptyList() else upcoming.waiting(profileId, neededItems.mapTo(HashSet()) { it.itemKey })
+                else -> emptyList()
+            }
         }
 
     /** Saved lists are unbounded; SQLite on older TVs caps one statement at 999 parameters. */
@@ -1135,8 +1153,9 @@ class SlateRepository(
 
     private suspend fun loadTitle(itemKey: String): TitleDetailModel? =
         withContext(Dispatchers.IO) {
-            val vod = vodDao.getItem(itemKey) ?: return@withContext null
             val isKids = isKidsProfileActive()
+            val vod = vodDao.getItem(itemKey)
+                ?: return@withContext if (isKids) null else upcoming.detail(itemKey, profileId, GENRE_NAMES::get)
             if (isKids && !KidsFilter.isSafeForKids(vod)) return@withContext null
 
             val sources = vodDao.getSourcesForItem(itemKey)
@@ -1238,6 +1257,8 @@ class SlateRepository(
                 relatedPlayable = relatedPlayable,
                 resumePositionMs = if (history != null && !history.completed) history.positionMs else 0L,
                 resumeEpisodeId = history?.resumeEpisodeId().orEmpty(),
+                nextEpisodeLabel = vod.tmdbId?.takeIf { vod.mediaType == "SERIES" }
+                    ?.let { upcoming.nextEpisodeLabel(it) }.orEmpty(),
                 // The catalogue's own rating, not the playlist's standing in for a missing one
                 ratingNote = if (vod.mediaType == "MOVIE" && catalog != null && catalog.voteAverage > 0f) {
                     CatalogSource.current.filmRatingNote

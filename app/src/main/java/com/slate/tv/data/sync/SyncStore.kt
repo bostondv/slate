@@ -148,6 +148,8 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         // The other TVs may use another catalogue, so the record also says what it is
         val moved = linkDao.getMoved().associateBy { it.itemKey }
         fun JSONObject.named(key: String) = apply { moved[key]?.let { put("name", it.name).put("year", it.releaseYear) } }
+        // Saved before the playlist had them: the other TVs need the name to find them when theirs does
+        val waiting = linkDao.getLost().associateBy { it.itemKey }
 
         val rawItems = HashMap<String, Long?>()
         suspend fun itemKey(key: String) = accountKey(moved[key]?.titleKey ?: key, ids, rawItems)
@@ -193,14 +195,13 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             )
         }
         for (s in savedDao.getAllEntries()) {
-            add(
-                Collections.SAVED,
-                s.profileId,
-                itemKey(s.itemKey),
-                "${s.profileId}|${s.itemKey}",
-                JSONObject().put("mediaType", s.mediaType).put("savedAt", s.savedAtMs).named(s.itemKey),
-                s.savedAtMs,
-            )
+            val content = JSONObject().put("mediaType", s.mediaType).put("savedAt", s.savedAtMs).named(s.itemKey)
+            val sent = records.size
+            add(Collections.SAVED, s.profileId, itemKey(s.itemKey), "${s.profileId}|${s.itemKey}", content, s.savedAtMs)
+            // Added after the record took its hash: the title arriving here is not a change that could undo
+            // an unsave made on another TV
+            val link = waiting[s.itemKey]?.takeIf { s.itemKey !in moved }
+            if (link != null && records.size > sent) content.put("name", link.name).put("year", link.releaseYear)
         }
         for (c in prefsDao.getAllEntries().filter { it.isFavorite }) {
             add(

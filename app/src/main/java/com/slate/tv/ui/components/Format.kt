@@ -53,7 +53,8 @@ fun cleanEpisodeLabel(raw: String): String {
 
 /** Year, length and episode of a card, without the rating (it is drawn in its own colour). */
 fun cardMeta(card: MediaCardModel): String = listOfNotNull(
-    card.year.takeIf { it > 0 }?.toString(),
+    // A dated card says its date; the year beside it would only repeat it
+    card.dateLabel.ifBlank { card.year.takeIf { it > 0 }?.toString() },
     cleanEpisodeLabel(card.episodeLabel).ifBlank {
         if (card.mediaType == MediaType.MOVIE) formatRuntime(card.runtime) else ""
     }.ifBlank { null },

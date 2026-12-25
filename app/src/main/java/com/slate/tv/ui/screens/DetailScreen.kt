@@ -88,7 +88,6 @@ import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
-import android.text.format.DateFormat
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -395,12 +394,11 @@ private fun DetailPicture(url: String, listState: LazyListState) {
     )
 }
 
-/** "Coming Friday 18 December 2026", in the device's order when it speaks English like the rest of Slate. */
-internal fun comingLine(releaseDate: String, device: Locale = Locale.getDefault()): String {
+/** "Coming Friday, December 18, 2026", or that a title already out isn't in the playlist. */
+internal fun comingLine(releaseDate: String, today: LocalDate = LocalDate.now()): String {
     val date = runCatching { LocalDate.parse(releaseDate) }.getOrNull() ?: return "Coming soon"
-    val locale = device.takeIf { it.language == "en" } ?: Locale.US
-    val pattern = DateFormat.getBestDateTimePattern(locale, "EEEEdMMMMyyyy")
-    return "Coming " + date.format(DateTimeFormatter.ofPattern(pattern, locale))
+    if (date.isBefore(today)) return "Not in your playlist yet"
+    return "Coming " + date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
 }
 
 /** Minutes left in what Play would resume, or 0 when it can't be told. */
