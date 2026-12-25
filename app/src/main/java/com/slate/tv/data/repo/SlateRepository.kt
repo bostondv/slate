@@ -65,6 +65,9 @@ import com.slate.tv.domain.SearchResultsModel
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SourceOption
+import com.slate.tv.domain.SubtitleSize
+import com.slate.tv.domain.SubtitleStyle
+import com.slate.tv.domain.enumOr
 import com.slate.tv.domain.StreamingProvider
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.domain.TitleDetailModel
@@ -1729,6 +1732,10 @@ class SlateRepository(
             .putBoolean(KEY_LOUDNESS_NORMALIZATION, settings.enableLoudnessNormalization)
             .putBoolean(KEY_PREFER_VLC_ENGINE, settings.preferVlcEngine)
             .putBoolean(KEY_SKIP_INTRO, settings.offerSkipIntro)
+            .putBoolean(KEY_STILL_WATCHING, settings.askStillWatching)
+            .putBoolean(KEY_MATCH_FRAME_RATE, settings.matchFrameRate)
+            .putString(KEY_SUBTITLE_SIZE, settings.subtitleSize.name)
+            .putString(KEY_SUBTITLE_STYLE, settings.subtitleStyle.name)
             .apply()
     }
 
@@ -2033,6 +2040,9 @@ class SlateRepository(
                         put("enableLoudnessNormalization", settings.enableLoudnessNormalization)
                         put("offerSkipIntro", settings.offerSkipIntro)
                         put("preferVlcEngine", settings.preferVlcEngine)
+                        put("askStillWatching", settings.askStillWatching)
+                        put("subtitleSize", settings.subtitleSize.name)
+                        put("subtitleStyle", settings.subtitleStyle.name)
                     },
                 )
                 put(
@@ -2366,6 +2376,10 @@ class SlateRepository(
                         offerSkipIntro = ps.optBoolean("offerSkipIntro", true),
                         enableLoudnessNormalization = ps.optBoolean("enableLoudnessNormalization", false),
                         preferVlcEngine = ps.optBoolean("preferVlcEngine", false),
+                        askStillWatching = ps.optBoolean("askStillWatching", true),
+                        matchFrameRate = _playbackSettings.value.matchFrameRate,
+                        subtitleSize = enumOr(ps.optString("subtitleSize"), SubtitleSize.MEDIUM),
+                        subtitleStyle = enumOr(ps.optString("subtitleStyle"), SubtitleStyle.STANDARD),
                     ),
                 )
             }
@@ -2502,6 +2516,10 @@ class SlateRepository(
             enableLoudnessNormalization = prefs.getBoolean(KEY_LOUDNESS_NORMALIZATION, false),
             offerSkipIntro = prefs.getBoolean(KEY_SKIP_INTRO, true),
             preferVlcEngine = prefs.getBoolean(KEY_PREFER_VLC_ENGINE, false),
+            askStillWatching = prefs.getBoolean(KEY_STILL_WATCHING, true),
+            matchFrameRate = prefs.getBoolean(KEY_MATCH_FRAME_RATE, false),
+            subtitleSize = enumOr(prefs.getString(KEY_SUBTITLE_SIZE, null), SubtitleSize.MEDIUM),
+            subtitleStyle = enumOr(prefs.getString(KEY_SUBTITLE_STYLE, null), SubtitleStyle.STANDARD),
         )
     }
 
@@ -2537,6 +2555,10 @@ class SlateRepository(
         private const val KEY_AUDIO_PASSTHROUGH = "audio_passthrough"
         private const val KEY_ZAP_DEBOUNCE_MS = "zap_debounce_ms"
         private const val KEY_PREFERRED_LANG = "preferred_language"
+        private const val KEY_STILL_WATCHING = "ask_still_watching"
+        private const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
+        private const val KEY_SUBTITLE_SIZE = "subtitle_size"
+        private const val KEY_SUBTITLE_STYLE = "subtitle_style"
         private const val KEY_PREFERRED_AUDIO_LANG = "preferred_audio_language"
         private const val KEY_PREFERRED_SUBTITLE_LANG = "preferred_subtitle_language"
         private const val KEY_LOUDNESS_NORMALIZATION = "loudness_normalization"

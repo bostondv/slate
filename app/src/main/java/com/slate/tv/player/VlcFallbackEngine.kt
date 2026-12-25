@@ -39,6 +39,9 @@ class VlcFallbackEngine(
     private var wantedScale: MediaPlayer.ScaleType = MediaPlayer.ScaleType.SURFACE_BEST_FIT
     private var subtitleDelayMs: Long = 0L
 
+    /** Read when LibVLC is next created, which is at the next video. */
+    var subtitleOptions: List<String> = emptyList()
+
     fun attachLayout(layout: VLCVideoLayout) {
         if (attachedLayout === layout) return
         detachLayout()
@@ -104,6 +107,13 @@ class VlcFallbackEngine(
         mp.media = media
         media.release()
         mp.play()
+    }
+
+    /** The frame rate the current video declares, or null. */
+    fun videoFrameRate(): Float? {
+        val track = runCatching { mediaPlayer?.currentVideoTrack }.getOrNull() ?: return null
+        if (track.frameRateNum <= 0 || track.frameRateDen <= 0) return null
+        return track.frameRateNum.toFloat() / track.frameRateDen
     }
 
     fun togglePlayPause() {
@@ -199,6 +209,7 @@ class VlcFallbackEngine(
             "--http-reconnect",
             "--no-stats",
         )
+        options.addAll(subtitleOptions)
         val vlc = LibVLC(appContext, options)
         val mp = MediaPlayer(vlc).apply {
             setEventListener { event ->

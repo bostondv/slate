@@ -3,7 +3,9 @@
 ## What exists
 - Fullscreen playback for Movies, Series and Live TV on Media3 (with FFmpeg audio decode), with LibVLC fallback and a `VLC` label while it is in use.
 - **Player line:** title and timeline (live: previous, current and next show). Under it a controls row: `Start over`, `-10s`, `Play`/`Pause`, `+10s`, previous/next episode and `Episodes` for movies and series; `Guide`, `Channels`, last channel, favorite and `Start over` for live (replays with catch-up, otherwise plays the on-demand match from the start); `Subtitles`, `Audio` and `Source` on the right. Buttons that would do nothing are left out.
-- **Settings panel:** columns for Subtitles (embedded, off, and online search with its OpenSubtitles.com credit; the search is absent in builds without an OpenSubtitles key), Audio, Source (with engine switch), Speed, Picture size, Sleep timer and Subtitle timing. A column the current engine or stream cannot honour is hidden. Speed, picture size and sleep timer reset with each playback session.
+- **Settings panel:** columns for Subtitles (embedded, off, and online search with its OpenSubtitles.com credit; the search is absent in builds without an OpenSubtitles key), Audio, Source (with engine switch), Speed, Picture size, Sleep timer and Subtitle timing. A column the current engine or stream cannot honour is hidden. Speed, picture size and sleep timer reset with each playback session. While subtitles show, `Subtitle size` and `Subtitle style` sit beside `Subtitles`; they are saved settings (also in Settings → Subtitles and audio). The standard player changes at once; VLC applies them from the next video and the column says so.
+- **Still watching?** (Settings → Playback, on by default): after 3 episodes have started by themselves with nothing pressed, the 4th is not opened and the question shows; live TV and catch-up ask after 4 hours without a press. `Keep watching` has focus; `Stop` and `BACK` close the player. Live keeps playing behind it for 2 minutes, then the stream is released, the screen may sleep and the question stays; `Keep watching` reopens it. Never asked for movies or while paused.
+- **Match frame rate** (Settings → Playback, off by default, this TV only; the row is hidden when the display has one refresh rate): after a video has played 3 seconds, the window asks for a mode of the same resolution at a multiple of its frame rate, once per video; leaving the player gives the old mode back.
 - **Rows and overlays:** episode row by season, channel row by group, the guide over live playback, `Up Next` countdown, error card, and a large pause icon while paused.
 - **Interruptions:** Home or an app switch saves progress and releases the stream; movies and episodes return paused at the same place, live and catch-up reopen once. Dialogs and the voice panel do not release. A live stream that ends cleanly reconnects a few times, then shows the error card.
 
@@ -20,9 +22,11 @@
 - **`BACK`:** closes one level and returns to the control that opened it; from a clean screen it dismisses `Up Next`, then exits.
 - **Background:** press Home mid-playback, confirm in logcat that the player released, then return and check position and paused state.
 - **Errors:** unreachable streams show the error card with working retry, engine switch and exit, and no focus trap.
+- **Still watching (debug build):** shorten the limits first, then open the player: `am broadcast -a com.slate.tv.STILL_WATCHING -n com.slate.tv/.debug.StillWatchingHookReceiver --ei episodes 1 --el live_ms 20000 --el answer_ms 15000`. Run the mock with `--max-connections 1 --log` and confirm a `close` once the wait ends, and no `open` for the next episode while the series question waits.
 - **Kids:** channels and titles reachable from the channel row, guide and episode row follow the profile's limits.
 
 ## What usually lies
 - Controls that appear or vanish as tracks and programme data load can leave focus dead; check the focused node after async changes and after closing an overlay.
 - Single-connection providers stall if the previous player is not fully released before the next opens; check logcat on zaps, engine switches and returns from Home.
+- The emulator has one display mode, so real refresh rate switching and the Match frame rate row can't be seen there; it needs a TV.
 - Subtitle timing changed while paused shows on screen only once playback resumes.

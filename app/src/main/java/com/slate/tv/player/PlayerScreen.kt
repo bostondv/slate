@@ -2,6 +2,7 @@ package com.slate.tv.player
 
 import com.slate.tv.domain.ChannelListRef
 import com.slate.tv.domain.SkipSegment
+import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -119,6 +120,7 @@ fun PlayerScreen(
 ) {
     val uiState by playerManager.uiState.collectAsState()
     val exoPlayer by playerManager.playerFlow.collectAsState()
+    val settings by repository.playbackSettings.collectAsState()
     val reducedMotion = SlateTheme.isReducedMotion
 
     val latestState by rememberUpdatedState(uiState)
@@ -148,6 +150,8 @@ fun PlayerScreen(
     val groupChannels = remember { mutableStateMapOf<Int, List<LiveCardModel>>() }
     var sleepEndsAtMs by remember { mutableLongStateOf(0L) }
     var typed by remember { mutableStateOf("") }
+    val stillWatching = remember { StillWatching(SystemClock::elapsedRealtime) }
+    var stillAsk by remember { mutableStateOf<StillWatchingAsk?>(null) }
     var skipSegments by remember { mutableStateOf<List<SkipSegment>>(emptyList()) }
     var skipOffer by remember { mutableStateOf<SkipSegment?>(null) }
     var typedChannel by remember { mutableStateOf<String?>(null) }
@@ -211,6 +215,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(streamTriggerKey) {
+        stillAsk = null
         // A channel change shows what's on; a new episode shows its title; the first VOD open stays clean
         remote = when {
             request.mediaType == MediaType.LIVE_TV -> RemoteState(level = PlayerLevel.LINE, zapBanner = true)
@@ -254,7 +259,12 @@ fun PlayerScreen(
                     }
                     playerManager.releaseForBackground()
                 }
-                Lifecycle.Event.ON_START -> playerManager.reopenAfterBackground()
+                Lifecycle.Event.ON_START -> {
+                    // Coming back is as good as an answer, unless the question already closed the stream
+                    stillWatching.pressed()
+                    if (stillAsk?.released == false) stillAsk = null
+                    playerManager.reopenAfterBackground()
+                }
                 else -> Unit
             }
         }
@@ -350,9 +360,21 @@ fun PlayerScreen(
             postEndCountdownSec = 0
             return@LaunchedEffect
         }
+        // Nothing may be streaming while the question waits, so ask before the next episode opens
+        fun advance() {
+            if (settings.askStillWatching && stillWatching.askBeforeNextEpisode()) {
+                val state = latestState
+                if (state.durationMs > 0L) latestOnSave(state.durationMs, state.durationMs)
+                stillAsk = StillWatchingAsk(released = true)
+                remote = RemoteState()
+                playerManager.releaseStream()
+            } else {
+                triggerPlayNextEpisode(next)
+            }
+        }
         if (hadPreEndPrompt) {
             postEndCountdownSec = 0
-            triggerPlayNextEpisode(next)
+            advance()
         } else {
             for (sec in POST_END_NEXT_COUNTDOWN_SEC downTo 1) {
                 postEndCountdownSec = sec
@@ -364,8 +386,44 @@ fun PlayerScreen(
             }
             postEndCountdownSec = 0
             if (!nextEpisodeCancelled) {
-                triggerPlayNextEpisode(next)
+                advance()
             }
+        }
+    }
+
+    // Live TV and catch-up left on for hours
+    val timed = request.mediaType == MediaType.LIVE_TV || request.isCatchUp
+    LaunchedEffect(timed, settings.askStillWatching, stillAsk == null) {
+        if (!timed || !settings.askStillWatching || stillAsk != null) return@LaunchedEffect
+        while (isActive) {
+            delay(stillWatching.liveRemainingMs().coerceAtLeast(1_000L))
+            val state = latestState
+            if (stillWatching.liveRemainingMs() == 0L && !state.isPaused && state.errorMessage == null) break
+        }
+        remote = RemoteState()
+        stillAsk = StillWatchingAsk(released = false)
+    }
+    // Unanswered: give the provider its connection back and leave the question up
+    LaunchedEffect(stillAsk) {
+        val ask = stillAsk ?: return@LaunchedEffect
+        if (ask.released) return@LaunchedEffect
+        delay(stillWatching.limits.answerMs)
+        stillAsk = StillWatchingAsk(released = true, resumeAtMs = latestState.positionMs)
+        playerManager.releaseStream()
+    }
+    // With nothing playing, the screen may sleep
+    LaunchedEffect(stillAsk?.released) { view.keepScreenOn = stillAsk?.released != true }
+
+    fun keepWatching() {
+        val ask = stillAsk ?: return
+        stillAsk = null
+        stillWatching.pressed()
+        if (!ask.released) return
+        val next = request.nextEpisode
+        if (request.mediaType == MediaType.SERIES && next != null) {
+            triggerPlayNextEpisode(next)
+        } else {
+            playerManager.play(if (request.isCatchUp) request.copy(startPositionMs = ask.resumeAtMs) else request)
         }
     }
 
@@ -377,7 +435,7 @@ fun PlayerScreen(
     val error = uiState.errorMessage
     val level = remote.level
     val activeNextEpisode: EpisodeModel? = request.nextEpisode?.takeIf {
-        !nextEpisodeCancelled && !sleepAtEnd &&
+        !nextEpisodeCancelled && !sleepAtEnd && stillAsk == null &&
             (uiState.showNextEpisodePrompt || (uiState.episodeEnded && postEndCountdownSec > 0)) &&
             (level == PlayerLevel.WATCHING || level == PlayerLevel.LINE || level == PlayerLevel.CONTROLS) &&
             error == null
@@ -435,6 +493,8 @@ fun PlayerScreen(
         sleep.option,
         canSleepToEnd = kind != PlayerKind.LIVE || programmes.current != null,
         onlineSearch = OpenSubtitlesAccount.current?.available == true,
+        subtitleSize = settings.subtitleSize,
+        subtitleStyle = settings.subtitleStyle,
     )
 
     fun choose(choice: PanelChoice) {
@@ -450,6 +510,12 @@ fun PlayerScreen(
                 if (remote.returnTo == PlayerLevel.WATCHING) remote = remote.copy(level = PlayerLevel.WATCHING)
             }
             PanelChoice.SwitchEngine -> playerManager.togglePlaybackEngine()
+            is PanelChoice.SubtitleSizeChoice -> scope.launch {
+                repository.updatePlaybackSettings(settings.copy(subtitleSize = choice.size))
+            }
+            is PanelChoice.SubtitleStyleChoice -> scope.launch {
+                repository.updatePlaybackSettings(settings.copy(subtitleStyle = choice.style))
+            }
             is PanelChoice.Speed -> playerManager.setSpeed(choice.speed)
             is PanelChoice.Picture -> playerManager.setPictureSize(choice.size)
             is PanelChoice.Sleep -> {
@@ -630,7 +696,9 @@ fun PlayerScreen(
     }
 
     BackHandler(enabled = true) {
+        stillWatching.pressed()
         when {
+            stillAsk != null -> performCleanExit()
             typed.isNotEmpty() -> typed = ""
             error != null && remote.level == PlayerLevel.WATCHING -> performCleanExit()
             else -> dispatch(RemoteKey.BACK)
@@ -638,6 +706,25 @@ fun PlayerScreen(
     }
 
     fun handleKey(keyCode: Int, repeat: Int): Boolean {
+        stillWatching.pressed()
+        if (stillAsk != null) {
+            when (keyCode) {
+                // The buttons and Back take these themselves
+                AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                AndroidKeyEvent.KEYCODE_BACK,
+                -> return false
+                AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, AndroidKeyEvent.KEYCODE_MEDIA_PLAY,
+                AndroidKeyEvent.KEYCODE_MEDIA_PAUSE, AndroidKeyEvent.KEYCODE_SPACE,
+                -> {
+                    if (repeat == 0) keepWatching()
+                    return true
+                }
+                // Changing channel answers the question by itself
+                AndroidKeyEvent.KEYCODE_CHANNEL_UP, AndroidKeyEvent.KEYCODE_CHANNEL_DOWN -> Unit
+                else -> return keyCode !in OkKeys
+            }
+        }
         val digit = when (keyCode) {
             in AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9 -> keyCode - AndroidKeyEvent.KEYCODE_0
             in AndroidKeyEvent.KEYCODE_NUMPAD_0..AndroidKeyEvent.KEYCODE_NUMPAD_9 -> keyCode - AndroidKeyEvent.KEYCODE_NUMPAD_0
@@ -737,7 +824,7 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .focusRequester(canvasFocusRequester)
-                .focusWhen(level == PlayerLevel.WATCHING && !cardFocusWanted && error == null)
+                .focusWhen(level == PlayerLevel.WATCHING && !cardFocusWanted && error == null && stillAsk == null)
                 .focusable(),
         )
 
@@ -774,6 +861,8 @@ fun PlayerScreen(
                     else -> 0.dp
                 }.toPx()
             }
+            val subtitleSize = settings.subtitleSize
+            val subtitleStyle = settings.subtitleStyle
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
@@ -787,6 +876,7 @@ fun PlayerScreen(
                     }
                 },
                 update = { playerView ->
+                    playerView.subtitleView?.applyLook(subtitleSize, subtitleStyle)
                     playerView.resizeMode = resize
                     playerView.subtitleView?.translationY = -subtitleLift
                     if (playerView.player !== exoPlayer) {
@@ -1017,6 +1107,18 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
             )
         }
+
+        stillAsk?.let { ask ->
+            StillWatchingPrompt(
+                title = request.title,
+                pictureBehind = !ask.released,
+                onKeepWatching = ::keepWatching,
+                onStop = ::performCleanExit,
+            )
+        }
     }
+    }
+    if (settings.matchFrameRate) {
+        MatchFrameRate(playerManager, "$streamTriggerKey:${uiState.activeSourceIndex}:${uiState.usingVlcFallback}")
     }
 }

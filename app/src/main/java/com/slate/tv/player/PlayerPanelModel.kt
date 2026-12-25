@@ -2,6 +2,8 @@ package com.slate.tv.player
 
 import com.slate.tv.data.remote.ExternalSubtitleResult
 import com.slate.tv.domain.SourceOption
+import com.slate.tv.domain.SubtitleSize
+import com.slate.tv.domain.SubtitleStyle
 
 // What the settings panel offers. A column or row appears only when choosing it changes something.
 
@@ -29,6 +31,8 @@ sealed interface PanelChoice {
     data class Audio(val groupIndex: Int, val trackIndex: Int) : PanelChoice
     data class Source(val index: Int) : PanelChoice
     data object SwitchEngine : PanelChoice
+    data class SubtitleSizeChoice(val size: SubtitleSize) : PanelChoice
+    data class SubtitleStyleChoice(val style: SubtitleStyle) : PanelChoice
     data class Speed(val speed: Float) : PanelChoice
     data class Picture(val size: PictureSize) : PanelChoice
     data class Sleep(val option: SleepOption) : PanelChoice
@@ -71,6 +75,8 @@ fun panelColumns(
     sleep: SleepOption,
     canSleepToEnd: Boolean,
     onlineSearch: Boolean,
+    subtitleSize: SubtitleSize = SubtitleSize.MEDIUM,
+    subtitleStyle: SubtitleStyle = SubtitleStyle.STANDARD,
 ): List<PanelColumnUi> = buildList {
     val external = ui.activeExternalSubtitleLabel?.takeIf { ui.subtitlesEnabled }
     // A loaded online subtitle shows up as a track too; it is listed once, as the search result
@@ -115,6 +121,19 @@ fun panelColumns(
             }
         }
         add(PanelColumnUi(PanelColumn.SUBTITLES, "Subtitles", rows, OPENSUBTITLES_CREDIT.takeIf { offersOnline }))
+    }
+
+    if (subtitlesShowing) {
+        // LibVLC reads the look only when a video starts
+        val note = "Applies from the next video".takeIf { ui.usingVlcFallback }
+        val sizes = SubtitleSize.entries.map {
+            PanelRow(it.label, "", it == subtitleSize, PanelChoice.SubtitleSizeChoice(it))
+        }
+        add(PanelColumnUi(PanelColumn.SUBTITLE_SIZE, "Subtitle size", sizes, note))
+        val styles = SubtitleStyle.entries.map {
+            PanelRow(it.label, "", it == subtitleStyle, PanelChoice.SubtitleStyleChoice(it))
+        }
+        add(PanelColumnUi(PanelColumn.SUBTITLE_STYLE, "Subtitle style", styles, note))
     }
 
     if (ui.audioTracks.isNotEmpty()) {

@@ -6,6 +6,7 @@
 
 - **Account and TVs:** signed out: `Link this TV` (plus a note if this TV was removed from the account page). Linking: full-screen QR, typed address, code and check number; `Back` or `Cancel` cancels. Linked: email hint, plan, `Sync now`, TV list, `Add another TV` (QR only, never text), `Rename this TV` (room names), `Unlink this TV` (confirm). `Rename this TV` opens on five suggested names with the keyboard closed; `UP` goes to the name to type any other. A link that fails after the phone approved it gives its place on the account back.
 - **Limit prompts** (bottom panel, never over playback): another TV active offers `Use it on this TV` / `Not now`; playlist limit explains itself (also from `Add a playlist`).
+- **Playback** also holds `Still watching?` (On/Off) and, only on a display with several refresh rates, `Match frame rate` (Off/On). **Subtitles and audio** holds `Subtitle size` (Small, Medium, Large, Extra large) and `Subtitle style` (Standard, White outline, White on black, Yellow outline) with a sample line under the rows drawn by the player's own subtitle view.
 - **About:** `Details and artwork from` names the catalogue source with its required credit (`TheTVDB`, or `TMDB` with `-Pslate.catalogue=tmdb`; no row with `none`). TheTVDB builds also show `Ratings from` with the credit for TVmaze (series ratings and episode dates) and Wikidata. Direct builds show `Update available` with where to get it; nothing is downloaded. Store builds never do.
 - Verify accounts with a debug build and `-Pslate.cloud=staging`.
 
@@ -15,7 +16,7 @@
 ## D-pad & runtime checks
 - **Sections:** focusing a section on the left shows its rows; `DPAD_LEFT` from the rows returns to that section; `BACK` closes a choice list back onto its row.
 - **Playlists sync:** `Update now` / `Update all now` progress shows bottom-left without stealing focus.
-- **Persistence & effect:** every choice (audio, subtitles, player, audio output, loudness, source language, channel change delay) persists across restarts and takes effect on the next playback.
+- **Persistence & effect:** every choice (audio, subtitles, player, audio output, loudness, source language, channel change delay, still watching, frame rate, subtitle size and style) persists across restarts and takes effect on the next playback.
 - **Backup:** `Back up or restore` opens the QR screen with `Close` focused and dismisses back.
 
 ## What usually lies
