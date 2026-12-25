@@ -56,6 +56,8 @@ internal class TitleExtrasSyncer(
     var isImporting = false
         private set
 
+    suspend fun hasRows(): Boolean = dao.countPeople() > 0
+
     /** True when any table changed. */
     suspend fun refresh(force: Boolean): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {

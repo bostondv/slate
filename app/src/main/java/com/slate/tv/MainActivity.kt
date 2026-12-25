@@ -27,6 +27,12 @@ class MainActivity : ComponentActivity() {
         if (!hasFocus) HeldScroll.reset()
     }
 
+    /** Every key press, so that updates in the background wait for a pause in browsing. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        (application as SlateApp).repository.markBusy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 

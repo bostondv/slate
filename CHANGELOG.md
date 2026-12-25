@@ -2,6 +2,22 @@
 
 What changed in each release of Slate, newest first. Adding a heading here is what makes a release: see [Release](README.md#release).
 
+## v2026.12.24.4 - 2026-12-24
+
+**New**
+- Watch trailers in Slate, from a film or show's page.
+- See the cast on every title, and open an actor, director or creator to find everything of theirs in your playlist.
+- Coming soon in Movies and Series: the big releases of the next year, with trailers. Choose Remind me and it waits in Library until your playlist has it.
+- Coming up in Library: when the next episode of your shows airs.
+- Hold OK on any film or show to play it, save it, mark it watched, or give it a thumbs up or down. Thumbs shape what Slate suggests.
+- Take something off Continue Watching without finishing it, and mark episodes watched or not watched.
+- Put your favorite channels in the order you like, and make your own channel groups. Both sync to your other TVs.
+- Choose the size and style of subtitles, with a sample to look at.
+- Match frame rate, for smoother motion on TVs that support it. Turn it on in Settings, Playback.
+
+**Changed**
+- Slate asks if you're still watching after three episodes or four hours of live TV, so it doesn't hold your provider's connection all night. Turn it off in Settings, Playback.
+
 ## v2026.12.24.3 - 2026-12-24
 
 - The guide moves more smoothly, up and down and sideways

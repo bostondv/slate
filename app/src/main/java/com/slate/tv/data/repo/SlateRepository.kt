@@ -179,7 +179,11 @@ class SlateRepository(
     /** Cast, trailers and coming titles follow the catalogue, on their own, after the sync that asked. */
     private fun refreshExtras(force: Boolean) {
         val syncer = extras ?: return
-        scope.launch { if (syncer.refresh(force)) forgetScreenReads() }
+        scope.launch {
+            // Writes wait while the rows are replaced, so a TV that already has them does it when nobody is browsing
+            if (!force && syncer.hasRows()) awaitIdle()
+            if (syncer.refresh(force)) forgetScreenReads()
+        }
     }
 
     private val _activePlaylist = MutableStateFlow<PlaylistConfigEntity?>(null)
@@ -289,7 +293,7 @@ class SlateRepository(
         playlist.lastSyncEpochMs == 0L ||
             (liveDao.countChannels(playlist.id) == 0 && vodDao.countTotalVod(playlist.id) == 0)
 
-    /** Waits until nothing has been read or saved for a while, so a refresh never competes with browsing. */
+    /** Waits until no key has been pressed and nothing read or saved for a while, so a refresh never competes with browsing. */
     private suspend fun awaitIdle() {
         val started = System.currentTimeMillis()
         delay(STARTUP_SYNC_DELAY_MS)
@@ -301,7 +305,7 @@ class SlateRepository(
         }
     }
 
-    private fun markBusy() {
+    fun markBusy() {
         lastBusyMs = System.currentTimeMillis()
     }
 
