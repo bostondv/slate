@@ -57,6 +57,8 @@ class TitlePageTest {
     fun `only a YouTube video id goes into the trailer page`() {
         assertTrue(trailerPage("1bq0qff4iF8")!!.contains("videoId:'1bq0qff4iF8'"))
         assertTrue(trailerPage("1bq0qff4iF8")!!.contains("origin:'https://com.slate.tv'"))
+        assertTrue(!trailerPage("1bq0qff4iF8")!!.contains("cc_load_policy"))
+        assertTrue(trailerPage("1bq0qff4iF8", captions = true)!!.contains("cc_load_policy:1"))
         assertNull(trailerPage(""))
         assertNull(trailerPage("x'});alert(1)//"))
     }

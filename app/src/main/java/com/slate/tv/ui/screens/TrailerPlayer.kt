@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
+import android.view.accessibility.CaptioningManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -74,9 +75,9 @@ private val VideoId = Regex("""[A-Za-z0-9_-]{6,20}""")
 
 /**
  * Our page around YouTube's IFrame player; null when [videoId] isn't one. Its own control bar is off:
- * a remote can't reach the buttons on it.
+ * a remote can't reach the buttons on it. [captions] follows the TV's own accessibility setting.
  */
-internal fun trailerPage(videoId: String): String? {
+internal fun trailerPage(videoId: String, captions: Boolean = false): String? {
     if (!VideoId.matches(videoId)) return null
     return """
         <!DOCTYPE html><html><head>
@@ -88,13 +89,13 @@ internal fun trailerPage(videoId: String): String? {
         function onYouTubeIframeAPIReady(){ Slate.ready(); }
         function start(){
           P = new YT.Player('player', {width:'100%', height:'100%', videoId:'$videoId',
-            playerVars:{autoplay:1, controls:0, disablekb:1, fs:0, rel:0, iv_load_policy:3, playsinline:1,
+            playerVars:{autoplay:1, controls:0, disablekb:1, fs:0, rel:0, iv_load_policy:3, playsinline:1,${if (captions) " cc_load_policy:1," else ""}
               origin:'$ORIGIN', widget_referrer:'$ORIGIN'},
             events:{
               onReady:function(e){ e.target.playVideo(); },
               onStateChange:function(e){ Slate.state(e.data); },
-              // Captions start off; YouTube loads them on its own for some videos
-              onApiChange:function(){ if (P.unloadModule) P.unloadModule('captions'); },
+              // YouTube turns captions on by itself for some videos
+              onApiChange:function(){ if (!$captions && P.unloadModule) P.unloadModule('captions'); },
               onError:function(e){ Slate.failed(); }
             }});
         }
@@ -127,6 +128,9 @@ internal fun youTubeAppIntent(context: Context, videoId: String): Intent? =
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         .firstOrNull { it.resolveActivity(context.packageManager) != null }
+
+private fun captionsWanted(context: Context): Boolean =
+    context.getSystemService(CaptioningManager::class.java)?.isEnabled == true
 
 private interface TrailerEvents {
     fun onReady()
@@ -237,7 +241,7 @@ private fun TrailerScreen(videoId: String, lifecycle: Lifecycle?, onClose: () ->
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
-        val view = trailerPage(videoId)?.let { trailerWebView(context, it, colors.canvas.toArgb()) { events } }
+        val view = trailerPage(videoId, captionsWanted(context))?.let { trailerWebView(context, it, colors.canvas.toArgb()) { events } }
         view?.keepScreenOn = true
         web = view
         if (view == null) step = TrailerStep.FAILED

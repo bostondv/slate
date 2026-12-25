@@ -425,7 +425,7 @@ fun SettingsScreen(
             val source = CatalogSource.current
             if (source != CatalogSource.NONE) {
                 rows += SettingRow("credit", "Details and artwork from", source.label, source.credit)
-                rows += SettingRow("trailers", "Trailers from", "YouTube", "Trailers play in YouTube's own player.")
+                rows += SettingRow("trailers", "Trailers from", "YouTube", "Trailers play in YouTube's own player, under its terms: youtube.com/t/terms")
             }
             if (source.ratingsLabel.isNotEmpty()) {
                 rows += SettingRow("ratings", "Ratings from", source.ratingsLabel, source.ratingsCredit)
