@@ -189,6 +189,11 @@ androidComponents {
             "CLOUD_HOST",
             com.android.build.api.variant.BuildConfigField("String", "\"$host\"", null),
         )
+        // Development builds have no Free limits. Staging keeps them, to test them.
+        variant.buildConfigFields?.put(
+            "IGNORE_LIMITS",
+            com.android.build.api.variant.BuildConfigField("boolean", "${variant.buildType != "release" && !staging}", null),
+        )
     }
 }
 

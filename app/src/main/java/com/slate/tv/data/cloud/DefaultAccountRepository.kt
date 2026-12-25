@@ -33,6 +33,8 @@ data class CloudConfig(
     val versionName: String,
     val deviceModel: String,
     val androidId: String,
+    /** Development builds on the live server: no Free limits, so work never needs Premium. */
+    val ignoreLimits: Boolean = false,
 )
 
 class DefaultAccountRepository(
@@ -140,7 +142,7 @@ class DefaultAccountRepository(
 
     private fun computePlan(): PlanState {
         val server = runCatching { JSONObject(prefs.getString(CONFIG, "{}")!!) }.getOrDefault(JSONObject())
-        val limits = server.optBoolean("limits_enforced", false)
+        val limits = server.optBoolean("limits_enforced", false) && !config.ignoreLimits
         val entitlement = entitlement()
         val price = server.optJSONObject("price")
         fun label(name: String) = price?.let { if (it.isNull(name)) null else it.optString(name).ifBlank { null } }

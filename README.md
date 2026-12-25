@@ -43,6 +43,8 @@ To use TMDB instead, build with `-Pslate.catalogue=tmdb`. Both are described in 
 
 `.env` is ignored by git. Keep it that way.
 
+Debug builds have no playlist limit. To work on accounts and Premium, build with `-Pslate.cloud=staging`: it uses the test server, where the Free limits apply and Stripe takes test cards.
+
 ## Check your change
 
 ```bash

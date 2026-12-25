@@ -69,6 +69,7 @@ fun createAccountRepository(
         versionName = BuildConfig.VERSION_NAME,
         deviceModel = Build.MODEL.orEmpty(),
         androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty(),
+        ignoreLimits = BuildConfig.IGNORE_LIMITS,
     )
     return DefaultAccountRepository(
         config = config,

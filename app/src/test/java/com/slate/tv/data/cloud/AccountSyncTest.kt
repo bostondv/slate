@@ -45,6 +45,7 @@ class AccountSyncTest {
         val name: String,
         var clockError: Long = 0,
         playStore: Boolean = false,
+        ignoreLimits: Boolean = false,
         secrets: SecretStore = MemorySecretStore(),
     ) {
         val db = Room.inMemoryDatabaseBuilder(context, SlateDatabase::class.java).allowMainThreadQueries().build()
@@ -59,7 +60,7 @@ class AccountSyncTest {
             override suspend fun onDataChanged(playlistsChanged: Boolean) = Unit
         }
         val account = DefaultAccountRepository(
-            config = CloudConfig("https://account.example", cloud.publicKeys, playStore, "1", "TV", "android-$name"),
+            config = CloudConfig("https://account.example", cloud.publicKeys, playStore, "1", "TV", "android-$name", ignoreLimits),
             transport = cloud.transport(),
             secrets = secrets,
             prefs = context.getSharedPreferences("account_$name", Context.MODE_PRIVATE).also { it.edit().clear().commit() },
@@ -127,8 +128,8 @@ class AccountSyncTest {
         qualityScore = 0f, addedEpochSec = 0,
     )
 
-    private fun tv(name: String, clockError: Long = 0, playStore: Boolean = false) =
-        Tv(name, clockError, playStore).also { tvs += it }
+    private fun tv(name: String, clockError: Long = 0, playStore: Boolean = false, ignoreLimits: Boolean = false) =
+        Tv(name, clockError, playStore, ignoreLimits).also { tvs += it }
 
     private suspend fun seedProfile(tv: Tv, name: String = "Home", id: Long = 1) =
         tv.db.profileDao().upsert(
@@ -444,6 +445,16 @@ class AccountSyncTest {
         assertNull(a.account.refusalFor("tv.example:8080", "right", ""))
         a.addPlaylist("right")
         assertNotNull(a.account.refusalFor("tv.example:8080", "another", ""))
+    }
+
+    @Test
+    fun `a development build ignores the free limits`() = runBlocking<Unit> {
+        cloud.limitsEnforced = true
+        val a = tv("a", ignoreLimits = true)
+        a.addPlaylist("one")
+        a.account.refresh()
+        assertNull(a.account.refusalFor("tv.example:8080", "another", ""))
+        assertTrue(a.account.canAddPlaylist())
     }
 
     @Test
