@@ -89,6 +89,7 @@ interface SlateRepositoryContract {
     ): PlaybackRequest? = null
 
     // Detail, Search & Mutations
+    /** A title in the playlist, or one that isn't out yet ([TitleDetailModel.isUpcoming]). Null when it is neither. */
     suspend fun getTitleDetail(itemKey: String): TitleDetailModel?
     suspend fun buildPlaybackRequestForItem(itemKey: String, sourceIndex: Int = 0, episode: EpisodeModel? = null): PlaybackRequest?
     suspend fun buildPlaybackRequestForLive(channelKey: String): PlaybackRequest?
@@ -102,6 +103,18 @@ interface SlateRepositoryContract {
 
     suspend fun toggleSaved(itemKey: String, mediaType: MediaType): Boolean
     suspend fun toggleFavoriteChannel(channelKey: String): Boolean
+
+    /** Null for an unknown person, and when a Kids profile may see none of their titles. */
+    suspend fun getPerson(personId: Int): PersonDetailModel? = null
+
+    /** 1 up, -1 down, 0 to take it back. */
+    suspend fun setVote(itemKey: String, mediaType: MediaType, vote: Int) {}
+
+    /** Takes a title off Continue Watching until it is watched again. History keeps it. */
+    suspend fun removeFromContinueWatching(itemKey: String) {}
+
+    /** A film, a whole series ([episode] null) or one episode. */
+    suspend fun setWatched(itemKey: String, episode: EpisodeModel?, watched: Boolean) {}
     suspend fun recordVodProgress(
         itemKey: String,
         mediaType: MediaType,

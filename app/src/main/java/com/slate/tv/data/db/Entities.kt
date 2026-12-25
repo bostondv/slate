@@ -260,6 +260,8 @@ data class ChannelPrefsEntity(
     val isFavorite: Boolean = false,
     val lastWatchedAtMs: Long = 0,
     val watchCount: Int = 0,
+    /** Place among the profile's favorites, from 1. 0 is not placed, and comes after those that are. */
+    @ColumnInfo(defaultValue = "0") val favoriteOrder: Int = 0,
 )
 
 @Entity(tableName = "watch_history", primaryKeys = ["profileId", "itemKey"])
@@ -284,6 +286,8 @@ data class WatchHistoryEntity(
     @ColumnInfo(defaultValue = "0") val nextSeasonNumber: Int = 0,
     @ColumnInfo(defaultValue = "0") val nextEpisodeNumber: Int = 0,
     @ColumnInfo(defaultValue = "''") val nextEpisodeTitle: String = "",
+    /** When it was taken off Continue Watching. Watching it again, later than this, puts it back. */
+    @ColumnInfo(defaultValue = "0") val continueHiddenAtMs: Long = 0,
 )
 
 @Entity(tableName = "saved_items", primaryKeys = ["profileId", "itemKey"])

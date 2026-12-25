@@ -61,6 +61,8 @@ data class MediaCardModel(
     val episodeLabel: String = "",
     val hasNewEpisode: Boolean = false,
     val certification: String = "",
+    /** A day to show under the title: when it comes out, or when its next episode airs. "" for most cards. */
+    val dateLabel: String = "",
 )
 
 data class LiveCardModel(
@@ -202,6 +204,40 @@ data class TitleDetailModel(
     val resumeEpisodeId: String = "",
     /** Whose rating it is, when it isn't viewers' own: "critics". */
     val ratingNote: String = "",
+    /** Cast in billing order, then directors or creators. Empty when the catalogue has none. */
+    val people: List<PersonModel> = emptyList(),
+    /** YouTube video id, "" when there is no trailer or the profile may not see it. */
+    val trailerId: String = "",
+    /** YYYY-MM-DD for a title that isn't in the playlist and isn't out yet; it has no sources. "" for all others. */
+    val releaseDate: String = "",
+    /** Studio, network or service. Only filled for a title that isn't out yet. */
+    val company: String = "",
+    /** "S23 E7 · Thursday 7 January", "" when no episode is announced. */
+    val nextEpisodeLabel: String = "",
+    /** 1 thumbs up, -1 thumbs down, 0 neither. */
+    val vote: Int = 0,
+) {
+    val isUpcoming: Boolean get() = releaseDate.isNotEmpty()
+}
+
+enum class PersonRole { CAST, DIRECTOR, CREATOR }
+
+data class PersonModel(
+    val personId: Int,
+    val name: String,
+    val photoUrl: String,
+    val role: PersonRole,
+    /** The part they play, "" when unknown. */
+    val character: String = "",
+)
+
+/** Someone's titles that this playlist has. */
+data class PersonDetailModel(
+    val personId: Int,
+    val name: String,
+    val photoUrl: String,
+    val films: List<MediaCardModel>,
+    val series: List<MediaCardModel>,
 )
 
 /** A recap or intro the viewer can jump past. */

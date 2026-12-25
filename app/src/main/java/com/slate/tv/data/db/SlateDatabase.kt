@@ -29,8 +29,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncMetaEntity::class,
         SyncAliasEntity::class,
         TitleLinkEntity::class,
+        PersonEntity::class,
+        TitlePersonEntity::class,
+        TitleTrailerEntity::class,
+        UpcomingTitleEntity::class,
+        NextEpisodeEntity::class,
+        TitleVoteEntity::class,
+        CustomGroupEntity::class,
+        CustomGroupChannelEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
@@ -39,6 +47,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AutoMigration(from = 4, to = 5),
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 7, to = 8),
     ],
 )
 abstract class SlateDatabase : RoomDatabase() {
@@ -56,6 +65,9 @@ abstract class SlateDatabase : RoomDatabase() {
     abstract fun kidsLiveAllowDao(): KidsLiveAllowDao
     abstract fun syncDao(): SyncDao
     abstract fun titleLinkDao(): TitleLinkDao
+    abstract fun extrasDao(): ExtrasDao
+    abstract fun titleVoteDao(): TitleVoteDao
+    abstract fun customGroupDao(): CustomGroupDao
 
     /**
      * v2 introduces profiles. Existing history/saved/affinity rows default to profile 1,
