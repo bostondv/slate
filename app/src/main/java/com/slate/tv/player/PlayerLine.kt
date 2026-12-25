@@ -25,10 +25,10 @@ import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material.icons.outlined.ViewCarousel
@@ -215,7 +215,7 @@ private fun PlayerControl.icon(paused: Boolean, favorite: Boolean): ImageVector 
     PlayerControl.EPISODES -> Icons.Outlined.ViewCarousel
     PlayerControl.SUBTITLES -> Icons.Outlined.ClosedCaption
     PlayerControl.AUDIO -> Icons.Outlined.GraphicEq
-    PlayerControl.SOURCE -> Icons.Outlined.Layers
+    PlayerControl.SOURCE -> Icons.Outlined.Tune
 }
 
 /** Left group, center group (Play/Pause on the screen's center line) and right group. */

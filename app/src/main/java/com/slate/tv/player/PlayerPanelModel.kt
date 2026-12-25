@@ -78,62 +78,74 @@ fun panelColumns(
     subtitleSize: SubtitleSize = SubtitleSize.MEDIUM,
     subtitleStyle: SubtitleStyle = SubtitleStyle.STANDARD,
 ): List<PanelColumnUi> = buildList {
-    val external = ui.activeExternalSubtitleLabel?.takeIf { ui.subtitlesEnabled }
-    // A loaded online subtitle shows up as a track too; it is listed once, as the search result
-    val embedded = ui.subtitleTracks.filter { ui.externalSubtitles.isEmpty() || it.label != ui.activeExternalSubtitleLabel }
-    val selectedTrack = embedded.firstOrNull { ui.subtitlesEnabled && external == null && it.isSelected }
-    val subtitlesShowing = ui.subtitlesEnabled && (external != null || ui.subtitleTracks.any { it.isSelected })
-
     val offersOnline = onlineSearch && kind != PlayerKind.LIVE
+    val subtitlesShowing = ui.subtitlesEnabled && (ui.activeExternalFileId != null || ui.subtitleTracks.any { it.isSelected })
     // Without online search, a file with no subtitles has nothing to choose
     if (offersOnline || ui.subtitleTracks.isNotEmpty()) {
+        val languages = subtitleLanguages(ui, offersOnline)
+        val current = languages.firstOrNull { language -> language.versions.any { it.selected } }
         val rows = buildList {
             add(PanelRow("Off", "", !subtitlesShowing, PanelChoice.SubtitlesOff))
-            embedded.forEach { track ->
-                val parts = track.label.split(" · ")
-                add(
-                    PanelRow(
-                        label = parts.first(),
-                        detail = parts.drop(1).firstOrNull { it == "Forced" || it == "CC" }.orEmpty(),
-                        selected = track == selectedTrack,
-                        choice = PanelChoice.Subtitle(track.groupIndex, track.trackIndex),
-                    ),
-                )
+            languages.forEach { language ->
+                val version = language.versions.firstOrNull { it.selected } ?: language.versions.first()
+                add(PanelRow(language.name, if (language.inVideo) "" else "Online", language == current, version.choice))
             }
-            if (offersOnline) {
-                ui.externalSubtitles.forEach { result ->
-                    val name = result.releaseName.ifBlank { result.fileName }
-                    add(
-                        PanelRow(
-                            label = name,
-                            detail = result.language.ifBlank { "en" }.uppercase(),
-                            selected = external != null && name.isNotBlank() && external.contains(name.take(20)),
-                            choice = PanelChoice.External(result),
-                        ),
-                    )
-                }
-                val status = when {
-                    ui.isSearchingSubtitles -> "Searching…"
-                    !ui.subtitleSearchError.isNullOrBlank() -> ui.subtitleSearchError
-                    else -> ""
-                }
-                add(PanelRow("Find more online", status, false, PanelChoice.SearchOnline))
+            if (offersOnline && ui.externalSubtitles.isEmpty() && !ui.isSearchingSubtitles &&
+                ui.subtitleSearchError != null && ui.subtitleSearchError != NO_SUBTITLES_ONLINE
+            ) {
+                add(PanelRow("Search again", "", false, PanelChoice.SearchOnline))
             }
         }
-        add(PanelColumnUi(PanelColumn.SUBTITLES, "Subtitles", rows, OPENSUBTITLES_CREDIT.takeIf { offersOnline }))
+        val note = when {
+            !offersOnline -> null
+            ui.isSearchingSubtitles && ui.externalSubtitles.isEmpty() -> "Looking on OpenSubtitles.com…"
+            ui.isSearchingSubtitles -> "Loading from OpenSubtitles.com…"
+            !ui.subtitleSearchError.isNullOrBlank() -> ui.subtitleSearchError
+            else -> OPENSUBTITLES_CREDIT
+        }
+        add(PanelColumnUi(PanelColumn.SUBTITLES, "Subtitles", rows, note))
+        if (current != null && (offersOnline || current.versions.size > 1)) {
+            add(PanelColumnUi(PanelColumn.SUBTITLE_VERSION, "Version", current.versions))
+        }
     }
 
     if (subtitlesShowing) {
         // LibVLC reads the look only when a video starts
-        val note = "Applies from the next video".takeIf { ui.usingVlcFallback }
+        val note = "Size and style apply from the next video".takeIf { ui.usingVlcFallback }
         val sizes = SubtitleSize.entries.map {
             PanelRow(it.label, "", it == subtitleSize, PanelChoice.SubtitleSizeChoice(it))
         }
-        add(PanelColumnUi(PanelColumn.SUBTITLE_SIZE, "Subtitle size", sizes, note))
+        add(PanelColumnUi(PanelColumn.SUBTITLE_SIZE, "Size", sizes, note))
         val styles = SubtitleStyle.entries.map {
             PanelRow(it.label, "", it == subtitleStyle, PanelChoice.SubtitleStyleChoice(it))
         }
-        add(PanelColumnUi(PanelColumn.SUBTITLE_STYLE, "Subtitle style", styles, note))
+        add(PanelColumnUi(PanelColumn.SUBTITLE_STYLE, "Style", styles))
+    }
+
+    if (kind != PlayerKind.LIVE && subtitlesShowing) {
+        val delay = ui.subtitleDelayMs
+        val offset = "%+.1fs".format(java.util.Locale.US, delay / 1_000f).replace('-', '−')
+        add(
+            PanelColumnUi(
+                PanelColumn.SUBTITLE_TIMING,
+                "Timing",
+                listOf(
+                    PanelRow("In sync", "", delay == 0L, PanelChoice.Timing(null)),
+                    PanelRow(
+                        "Earlier",
+                        if (delay < 0L) "now $offset" else "−0.5s",
+                        delay < 0L,
+                        PanelChoice.Timing(-SUBTITLE_DELAY_STEP_MS),
+                    ),
+                    PanelRow(
+                        "Later",
+                        if (delay > 0L) "now $offset" else "+0.5s",
+                        delay > 0L,
+                        PanelChoice.Timing(SUBTITLE_DELAY_STEP_MS),
+                    ),
+                ),
+            ),
+        )
     }
 
     if (ui.audioTracks.isNotEmpty()) {
@@ -185,34 +197,44 @@ fun panelColumns(
                 .map { PanelRow(it.label, "", it == sleep, PanelChoice.Sleep(it)) },
         ),
     )
-
-    if (kind != PlayerKind.LIVE && subtitlesShowing) {
-        val delay = ui.subtitleDelayMs
-        val offset = "%+.1fs".format(java.util.Locale.US, delay / 1_000f).replace('-', '−')
-        add(
-            PanelColumnUi(
-                PanelColumn.SUBTITLE_TIMING,
-                "Subtitle timing",
-                listOf(
-                    PanelRow("In sync", "", delay == 0L, PanelChoice.Timing(null)),
-                    PanelRow(
-                        "Earlier",
-                        if (delay < 0L) "now $offset" else "−0.5s",
-                        delay < 0L,
-                        PanelChoice.Timing(-SUBTITLE_DELAY_STEP_MS),
-                    ),
-                    PanelRow(
-                        "Later",
-                        if (delay > 0L) "now $offset" else "+0.5s",
-                        delay > 0L,
-                        PanelChoice.Timing(SUBTITLE_DELAY_STEP_MS),
-                    ),
-                ),
-            ),
-        )
-    }
 }
 
-/** How far the panel's columns slide left so that the column after the focused one stays in view. */
-fun panelShiftDp(focusedIndex: Int, count: Int): Int =
-    34 - 284 * maxOf(0, minOf(focusedIndex - 1, count - 3))
+/** One subtitle language, however many files it comes in. [versions] is never empty and starts with the best one. */
+private class SubtitleLanguage(val name: String, val inVideo: Boolean, val versions: List<PanelRow>)
+
+private val VLC_LANGUAGE = Regex("\\[([^]]+)]")
+
+private fun TrackOption.languageLabel(): String {
+    val first = label.split(" · ").first()
+    return language.ifBlank { VLC_LANGUAGE.find(first)?.groupValues?.get(1) ?: first }
+}
+
+/** The video's own languages come first and never move, so a finished search only adds rows below. */
+private fun subtitleLanguages(ui: PlayerUiState, offersOnline: Boolean): List<SubtitleLanguage> {
+    val showingOnline = ui.activeExternalFileId.takeIf { ui.subtitlesEnabled }
+    // An attached online subtitle shows up as a track too; it is listed once, as the search result
+    val own = ui.subtitleTracks
+        .filter { track -> ui.externalSubtitleLabel.let { it == null || !track.label.startsWith(it) } }
+        .groupBy { it.languageLabel() }
+    val online = if (offersOnline) ui.externalSubtitles.groupBy { languageName(it.language).ifBlank { "Other" } } else emptyMap()
+    return (own.keys + online.keys).map { name ->
+        val inVideo = own[name].orEmpty().sortedBy { " · Forced" in it.label }.map { track ->
+            val parts = track.label.split(" · ")
+            PanelRow(
+                label = parts.first().takeIf { it != name && VLC_LANGUAGE !in it } ?: "In this video",
+                detail = parts.drop(1).firstOrNull { it == "Forced" || it == "CC" }.orEmpty(),
+                selected = ui.subtitlesEnabled && showingOnline == null && track.isSelected,
+                choice = PanelChoice.Subtitle(track.groupIndex, track.trackIndex),
+            )
+        }
+        val found = online[name].orEmpty().map { result ->
+            PanelRow(
+                label = result.releaseName.ifBlank { result.fileName },
+                detail = if (result.hearingImpaired) "CC" else "",
+                selected = result.fileId == showingOnline,
+                choice = PanelChoice.External(result),
+            )
+        }
+        SubtitleLanguage(name, inVideo.isNotEmpty(), inVideo + found)
+    }
+}

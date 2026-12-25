@@ -108,6 +108,9 @@ class OpenSubtitlesClient(
         if (fileId <= 0) {
             throw IllegalArgumentException("Invalid OpenSubtitles file ID.")
         }
+        // Downloads are counted against a daily limit, so one already here is used again
+        val subtitlesDir = File(cacheDir, "subtitles").apply { mkdirs() }
+        subtitlesDir.listFiles()?.firstOrNull { it.name.startsWith("${fileId}_") && it.length() > 0L }?.let { return@withContext it }
 
         val payload = JSONObject().put("file_id", fileId).toString()
         val postReq = Request.Builder()
@@ -139,7 +142,6 @@ class OpenSubtitlesClient(
             link to remoteName.ifBlank { fileName }
         }
 
-        val subtitlesDir = File(cacheDir, "subtitles").apply { mkdirs() }
         val safeName = sanitizeFileName(fileId, resolvedFileName)
         val targetFile = File(subtitlesDir, safeName)
 
@@ -154,11 +156,14 @@ class OpenSubtitlesClient(
                 throw IOException("Subtitle file download failed (HTTP ${response.code})")
             }
             val body = response.body ?: throw IOException("Empty subtitle file response.")
+            // Under another name until it is whole, so a cut-off download is never reused
+            val partial = File(subtitlesDir, "partial_$safeName")
             body.byteStream().use { input ->
-                targetFile.outputStream().use { output ->
+                partial.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
+            if (!partial.renameTo(targetFile)) throw IOException("The subtitle file could not be saved.")
         }
         targetFile
     }
@@ -166,6 +171,7 @@ class OpenSubtitlesClient(
     companion object {
         private const val SUBTITLES_URL = "https://api.opensubtitles.com/api/v1/subtitles"
         private const val DOWNLOAD_URL = "https://api.opensubtitles.com/api/v1/download"
+        private const val MAX_PER_LANGUAGE = 12
         private const val USER_AGENT = "SLATE-TV v1.0"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val SAFE_NAME_REGEX = Regex("[^a-zA-Z0-9._-]")
@@ -220,7 +226,7 @@ class OpenSubtitlesClient(
                 )
             }
 
-            return results.sortedByDescending { it.downloadCount }.take(20)
+            return results.sortedByDescending { it.downloadCount }.groupBy { it.language }.values.flatMap { it.take(MAX_PER_LANGUAGE) }
         }
 
         internal fun sanitizeFileName(fileId: Int, rawFileName: String): String {

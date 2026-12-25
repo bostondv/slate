@@ -114,12 +114,11 @@ class PlayerRemoteTest {
         assertEquals(PANEL, opened.level)
         assertEquals(PanelColumn.AUDIO, opened.column)
         assertEquals(0, opened.row)
-        val left = press(opened, LEFT).state
-        assertEquals(PanelColumn.SUBTITLES, left.column)
-        assertEquals(1, left.row)
-        assertEquals(2, press(press(left, DOWN).state, DOWN).state.row)
-        assertEquals(PlayerAction.SelectRow(PanelColumn.SUBTITLES, 1), press(left, OK).action)
-        val back = press(left, BACK).state
+        // Audio opens alone: Left doesn't wander into the subtitles
+        assertEquals(PanelColumn.AUDIO, press(opened, LEFT).state.column)
+        assertEquals(1, press(press(opened, DOWN).state, DOWN).state.row)
+        assertEquals(PlayerAction.SelectRow(PanelColumn.AUDIO, 0), press(opened, OK).action)
+        val back = press(opened, BACK).state
         assertEquals(CONTROLS, back.level)
         assertEquals(AUDIO, back.control)
     }

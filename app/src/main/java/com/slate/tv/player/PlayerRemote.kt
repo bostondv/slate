@@ -21,8 +21,22 @@ enum class PlayerControl {
 
 enum class LiveSegment { PREVIOUS, NOW, NEXT }
 
-/** Declaration order is the panel's column order. */
-enum class PanelColumn { SUBTITLES, SUBTITLE_SIZE, SUBTITLE_STYLE, AUDIO, SOURCE, SPEED, PICTURE_SIZE, SLEEP_TIMER, SUBTITLE_TIMING }
+/**
+ * Declaration order is the panel's column order. Each button opens only its own columns, so everything in the panel
+ * fits on the screen at once.
+ */
+enum class PanelColumn(val opener: PlayerControl) {
+    SUBTITLES(PlayerControl.SUBTITLES),
+    SUBTITLE_VERSION(PlayerControl.SUBTITLES),
+    SUBTITLE_SIZE(PlayerControl.SUBTITLES),
+    SUBTITLE_STYLE(PlayerControl.SUBTITLES),
+    SUBTITLE_TIMING(PlayerControl.SUBTITLES),
+    AUDIO(PlayerControl.AUDIO),
+    SOURCE(PlayerControl.SOURCE),
+    SPEED(PlayerControl.SOURCE),
+    PICTURE_SIZE(PlayerControl.SOURCE),
+    SLEEP_TIMER(PlayerControl.SOURCE),
+}
 
 data class PanelColumnInfo(val column: PanelColumn, val rows: Int, val selected: Int)
 
@@ -222,12 +236,13 @@ fun openPanel(state: RemoteState, column: PanelColumn, ctx: PlayerContext, from:
 
 private fun panel(state: RemoteState, key: RemoteKey, ctx: PlayerContext): RemoteOutcome {
     if (key == RemoteKey.BACK) return close(state)
-    if (ctx.columns.isEmpty()) return RemoteOutcome(state)
-    val index = ctx.columns.indexOfFirst { it.column == state.column }.coerceAtLeast(0)
-    val info = ctx.columns[index]
+    val columns = ctx.columns.filter { it.column.opener == state.column.opener }
+    if (columns.isEmpty()) return RemoteOutcome(state)
+    val index = columns.indexOfFirst { it.column == state.column }.coerceAtLeast(0)
+    val info = columns[index]
     val row = state.row.coerceIn(0, (info.rows - 1).coerceAtLeast(0))
     fun moveTo(target: Int): RemoteOutcome {
-        val next = ctx.columns.getOrNull(target) ?: return RemoteOutcome(state.copy(column = info.column, row = row))
+        val next = columns.getOrNull(target) ?: return RemoteOutcome(state.copy(column = info.column, row = row))
         return RemoteOutcome(state.copy(column = next.column, row = next.selected))
     }
     return when (key) {

@@ -486,13 +486,14 @@ fun PlayerScreen(
     fun episodesOn(tab: Int): List<EpisodeModel> =
         seasonNumbers.getOrNull(tab)?.let { seasons[it] }.orEmpty().sortedBy { it.episodeNumber }
 
+    val onlineSubtitles = kind != PlayerKind.LIVE && OpenSubtitlesAccount.current?.available == true
     val panel = panelColumns(
         kind,
         request.sources,
         uiState,
         sleep.option,
         canSleepToEnd = kind != PlayerKind.LIVE || programmes.current != null,
-        onlineSearch = OpenSubtitlesAccount.current?.available == true,
+        onlineSearch = onlineSubtitles,
         subtitleSize = settings.subtitleSize,
         subtitleStyle = settings.subtitleStyle,
     )
@@ -501,7 +502,8 @@ fun PlayerScreen(
         when (choice) {
             PanelChoice.SubtitlesOff -> playerManager.disableSubtitles()
             is PanelChoice.Subtitle -> playerManager.selectSubtitleTrack(choice.groupIndex, choice.trackIndex)
-            is PanelChoice.External -> playerManager.selectExternalSubtitle(choice.result)
+            is PanelChoice.External ->
+                if (uiState.activeExternalFileId != choice.result.fileId) playerManager.selectExternalSubtitle(choice.result)
             PanelChoice.SearchOnline -> if (!uiState.isSearchingSubtitles) playerManager.searchOpenSubtitles()
             is PanelChoice.Audio -> playerManager.selectAudioTrack(choice.groupIndex, choice.trackIndex)
             is PanelChoice.Source -> {
@@ -617,19 +619,11 @@ fun PlayerScreen(
         apply(remoteKey(state, RemoteKey.OK, context()))
     }
 
-    var searching by remember { mutableStateOf(false) }
-    LaunchedEffect(uiState.isSearchingSubtitles) {
-        val finished = searching && !uiState.isSearchingSubtitles
-        searching = uiState.isSearchingSubtitles
-        if (!finished || remote.level != PlayerLevel.PANEL || remote.column != PanelColumn.SUBTITLES) return@LaunchedEffect
-        val rows = panel.firstOrNull { it.column == PanelColumn.SUBTITLES }?.rows.orEmpty()
-        val onSearchRow = rows.getOrNull(remote.row)?.choice !is PanelChoice.External
-        val firstResult = rows.indexOfFirst { it.choice is PanelChoice.External }
-        if (onSearchRow && firstResult >= 0) {
-            remote = remote.copy(row = firstResult)
-        } else if (firstResult < 0) {
-            remote = remote.copy(row = rows.lastIndex.coerceAtLeast(0))
-        }
+    // Online subtitles are looked up as the panel opens; a file is downloaded only when one is chosen
+    val subtitlesOpen = level == PlayerLevel.PANEL && remote.column.opener == PlayerControl.SUBTITLES
+    LaunchedEffect(subtitlesOpen, onlineSubtitles, request) {
+        val untried = uiState.externalSubtitles.isEmpty() && uiState.subtitleSearchError == null && !uiState.isSearchingSubtitles
+        if (subtitlesOpen && onlineSubtitles && untried) playerManager.searchOpenSubtitles()
     }
 
     // The episode list opens on the episode that is playing
@@ -971,7 +965,7 @@ fun PlayerScreen(
                         PlayerControl.EPISODES -> "Episodes"
                         PlayerControl.SUBTITLES -> "Subtitles"
                         PlayerControl.AUDIO -> "Audio"
-                        PlayerControl.SOURCE -> "Source"
+                        PlayerControl.SOURCE -> "Settings"
                         PlayerControl.GUIDE -> "TV guide"
                         PlayerControl.CHANNELS -> "Channels"
                         PlayerControl.LAST_CHANNEL -> "Last: ${lastChannel?.channelName.orEmpty()}"

@@ -1,5 +1,6 @@
 package com.slate.tv.player
 
+import com.slate.tv.data.remote.ExternalSubtitleResult
 import com.slate.tv.domain.SourceOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +28,10 @@ class PlayerPanelModelTest {
     fun onlineSearchAndItsCreditHideWithoutOpenSubtitles() {
         val offered = columns(withSubtitles).first()
         assertEquals(OPENSUBTITLES_CREDIT, offered.note)
-        assertTrue(offered.rows.any { it.choice == PanelChoice.SearchOnline })
+        // The search starts by itself; the row is only for trying again
+        assertTrue(offered.rows.none { it.choice == PanelChoice.SearchOnline })
+        val failed = columns(withSubtitles.copy(subtitleSearchError = "No connection")).first()
+        assertTrue(failed.rows.last().choice == PanelChoice.SearchOnline)
 
         val hidden = columns(withSubtitles, onlineSearch = false).first()
         assertNull(hidden.note)
@@ -47,8 +51,8 @@ class PlayerPanelModelTest {
         val live = columns(withSubtitles, PlayerKind.LIVE, canSleepToEnd = false)
         assertEquals(
             listOf(
-                PanelColumn.SUBTITLES, PanelColumn.SUBTITLE_SIZE, PanelColumn.SUBTITLE_STYLE,
-                PanelColumn.AUDIO, PanelColumn.SOURCE, PanelColumn.PICTURE_SIZE, PanelColumn.SLEEP_TIMER,
+                PanelColumn.SUBTITLES, PanelColumn.SUBTITLE_SIZE, PanelColumn.SUBTITLE_STYLE, PanelColumn.AUDIO,
+                PanelColumn.SOURCE, PanelColumn.PICTURE_SIZE, PanelColumn.SLEEP_TIMER,
             ),
             live.map { it.column },
         )
@@ -70,7 +74,7 @@ class PlayerPanelModelTest {
         val off = withSubtitles.copy(subtitlesEnabled = false)
         assertFalse(columns(off).any { it.column == PanelColumn.SUBTITLE_TIMING })
         assertTrue(columns(off).first().rows.first().selected)
-        val later = columns(withSubtitles.copy(subtitleDelayMs = 1_000L)).last()
+        val later = columns(withSubtitles.copy(subtitleDelayMs = 1_000L)).single { it.column == PanelColumn.SUBTITLE_TIMING }
         assertEquals("now +1.0s", later.rows.single { it.selected }.detail)
     }
 
@@ -82,11 +86,18 @@ class PlayerPanelModelTest {
     }
 
     @Test
-    fun panelSlidesSoTheNextColumnPeeks() {
-        assertEquals(34, panelShiftDp(1, 7))
-        assertEquals(-250, panelShiftDp(2, 7))
-        assertEquals(-1102, panelShiftDp(6, 7))
-        assertEquals(34, panelShiftDp(2, 3))
+    fun subtitlesAreListedOncePerLanguageWithTheirVersionsBeside() {
+        fun online(id: Int, language: String) = ExternalSubtitleResult(id, "$id.srt", language, "Release $id", 10, false, 0f)
+        val ui = withSubtitles.copy(externalSubtitles = listOf(online(1, "en"), online(2, "en"), online(3, "fr")))
+        val (languages, versions) = columns(ui)
+        assertEquals(listOf("Off", "English", "French"), languages.rows.map { it.label })
+        assertEquals(listOf("", "", "Online"), languages.rows.map { it.detail })
+        assertEquals(listOf("In this video", "Release 1", "Release 2"), versions.rows.map { it.label })
+        assertTrue(versions.rows.first().selected)
+
+        val french = columns(ui.copy(activeExternalFileId = 3))
+        assertEquals("French", french[0].rows.single { it.selected }.label)
+        assertEquals("Release 3", french[1].rows.single { it.selected }.label)
     }
 
     @Test
@@ -103,12 +114,12 @@ class PlayerPanelModelTest {
     fun `subtitle size and style sit beside subtitles and only while they show`() {
         val shown = columns(withSubtitles)
         assertEquals(
-            listOf(PanelColumn.SUBTITLES, PanelColumn.SUBTITLE_SIZE, PanelColumn.SUBTITLE_STYLE),
-            shown.take(3).map { it.column },
+            listOf(PanelColumn.SUBTITLES, PanelColumn.SUBTITLE_VERSION, PanelColumn.SUBTITLE_SIZE, PanelColumn.SUBTITLE_STYLE),
+            shown.take(4).map { it.column },
         )
         assertTrue(columns(withSubtitles.copy(subtitlesEnabled = false)).none { it.column == PanelColumn.SUBTITLE_SIZE })
         // LibVLC can't restyle a playing video, and the column says so
-        assertEquals(null, shown[1].note)
-        assertEquals("Applies from the next video", columns(withSubtitles.copy(usingVlcFallback = true))[1].note)
+        assertEquals(null, shown[2].note)
+        assertEquals("Size and style apply from the next video", columns(withSubtitles.copy(usingVlcFallback = true))[2].note)
     }
 }

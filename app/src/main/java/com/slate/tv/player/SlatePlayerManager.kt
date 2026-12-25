@@ -38,7 +38,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +57,16 @@ import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+internal const val NO_SUBTITLES_ONLINE = "No subtitles found online"
+
+/** "en" as "English"; blank when unknown. */
+internal fun languageName(code: String): String {
+    val cleaned = code.trim()
+    if (cleaned.isEmpty() || cleaned.equals("und", ignoreCase = true)) return ""
+    val display = Locale.forLanguageTag(cleaned).getDisplayLanguage(Locale.ENGLISH)
+    return if (display.isNullOrBlank() || display.equals(cleaned, ignoreCase = true)) cleaned.uppercase(Locale.US) else display
+}
 
 /**
  * Selectable audio or subtitle track exposed to the 10-foot OSD.
@@ -99,7 +111,10 @@ data class PlayerUiState(
     val externalSubtitles: List<ExternalSubtitleResult> = emptyList(),
     val isSearchingSubtitles: Boolean = false,
     val subtitleSearchError: String? = null,
-    val activeExternalSubtitleLabel: String? = null,
+    /** The track name of the online subtitle attached to this video, showing or not. */
+    val externalSubtitleLabel: String? = null,
+    /** The online subtitle on screen now. */
+    val activeExternalFileId: Int? = null,
     val speed: Float = 1f,
     val pictureSize: PictureSize = PictureSize.FIT,
     /** Positive shows subtitles later. */
@@ -837,6 +852,7 @@ class SlatePlayerManager(
         runOnMain {
             if (_uiState.value.usingVlcFallback || groupIndex == VlcFallbackEngine.VLC_TRACK_GROUP) {
                 if (trackIndex < 0) vlcEngine.disableSubtitles() else vlcEngine.selectSubtitleTrack(trackIndex)
+                _uiState.update { it.copy(activeExternalFileId = null, subtitlesEnabled = trackIndex >= 0) }
                 return@runOnMain
             }
             if (groupIndex < 0 || trackIndex < 0) {
@@ -855,7 +871,7 @@ class SlatePlayerManager(
                 .addOverride(override)
                 .build()
 
-            _uiState.update { it.copy(subtitlesEnabled = true) }
+            _uiState.update { it.copy(subtitlesEnabled = true, activeExternalFileId = null) }
         }
     }
 
@@ -864,7 +880,7 @@ class SlatePlayerManager(
         runOnMain {
             if (_uiState.value.usingVlcFallback) {
                 vlcEngine.disableSubtitles()
-                _uiState.update { it.copy(activeExternalSubtitleLabel = null, subtitlesEnabled = false) }
+                _uiState.update { it.copy(activeExternalFileId = null, subtitlesEnabled = false) }
                 return@runOnMain
             }
             val player = exoPlayer ?: return@runOnMain
@@ -877,7 +893,7 @@ class SlatePlayerManager(
             _uiState.update { state ->
                 state.copy(
                     subtitlesEnabled = false,
-                    activeExternalSubtitleLabel = null,
+                    activeExternalFileId = null,
                     subtitleTracks = state.subtitleTracks.map { it.copy(isSelected = false) },
                 )
             }
@@ -908,22 +924,27 @@ class SlatePlayerManager(
                 settings.preferredAudioLanguage.ifBlank { "en" }
             }.lowercase(Locale.US)
             subtitleJob = scope.launch {
+                suspend fun search(language: String) = openSubtitlesClient.search(
+                    tmdbId = request.tmdbId,
+                    query = request.title,
+                    mediaType = request.mediaType,
+                    seasonNumber = request.seasonNumber,
+                    episodeNumber = request.episodeNumber,
+                    language = language,
+                )
+                // One search covers the viewer's language in depth, the other finds which languages exist at all
                 val searchResult = runCatching {
-                    openSubtitlesClient.search(
-                        tmdbId = request.tmdbId,
-                        query = request.title,
-                        mediaType = request.mediaType,
-                        seasonNumber = request.seasonNumber,
-                        episodeNumber = request.episodeNumber,
-                        language = lang,
-                    )
+                    coroutineScope {
+                        val every = async { runCatching { search("") }.getOrDefault(emptyList()) }
+                        (search(lang) + every.await()).distinctBy { it.fileId }
+                    }
                 }
                 searchResult.onSuccess { results ->
                     _uiState.update {
                         it.copy(
                             externalSubtitles = results,
                             isSearchingSubtitles = false,
-                            subtitleSearchError = if (results.isEmpty()) "No subtitles found." else null,
+                            subtitleSearchError = if (results.isEmpty()) NO_SUBTITLES_ONLINE else null,
                         )
                     }
                 }.onFailure { err ->
@@ -977,7 +998,7 @@ class SlatePlayerManager(
         result: ExternalSubtitleResult,
         file: File,
     ) {
-        val langName = resolveLanguageName(result.language).ifBlank { result.language.uppercase(Locale.US) }
+        val langName = languageName(result.language).ifBlank { result.language.uppercase(Locale.US) }
         val label = listOf(langName, result.releaseName.ifBlank { result.fileName })
             .filter { it.isNotBlank() }
             .joinToString(" · ")
@@ -990,7 +1011,8 @@ class SlatePlayerManager(
                 it.copy(
                     isSearchingSubtitles = false,
                     subtitlesEnabled = true,
-                    activeExternalSubtitleLabel = label,
+                    externalSubtitleLabel = label,
+                    activeExternalFileId = result.fileId,
                     subtitleSearchError = null,
                 )
             }
@@ -1035,7 +1057,8 @@ class SlatePlayerManager(
             it.copy(
                 isSearchingSubtitles = false,
                 subtitlesEnabled = true,
-                activeExternalSubtitleLabel = label,
+                externalSubtitleLabel = label,
+                activeExternalFileId = result.fileId,
                 subtitleSearchError = null,
             )
         }
@@ -1668,7 +1691,7 @@ class SlatePlayerManager(
         isSubtitle: Boolean,
     ): TrackOption {
         val langCode = format.language.orEmpty()
-        val displayLang = resolveLanguageName(langCode)
+        val displayLang = languageName(langCode)
         val codec = mapCodecLabel(format.sampleMimeType, format.codecs)
         val channels = format.channelCount.takeIf { it > 0 } ?: 0
 
@@ -1792,18 +1815,6 @@ class SlatePlayerManager(
             mime == MimeTypes.TEXT_SSA -> "ASS"
             mime == MimeTypes.APPLICATION_PGS -> "PGS"
             else -> ""
-        }
-    }
-
-    private fun resolveLanguageName(code: String): String {
-        val cleaned = code.trim()
-        if (cleaned.isEmpty() || cleaned.equals("und", ignoreCase = true)) return ""
-        val locale = Locale.forLanguageTag(cleaned)
-        val display = locale.getDisplayLanguage(Locale.ENGLISH)
-        return if (display.isNullOrBlank() || display.equals(cleaned, ignoreCase = true)) {
-            cleaned.uppercase(Locale.US)
-        } else {
-            display
         }
     }
 
