@@ -38,17 +38,23 @@ enum class KidsAvatarCharacter(
     FOX("Fox", 0xFFE5483BL),
     DINO("Dino", 0xFF22C55EL),
     SUNBURST("Sun", 0xFFF2C14EL),
+    CAT("Cat", 0xFFEC4899L),
+    BEAR("Bear", 0xFF06B6D4L),
+    OWL("Owl", 0xFF8B5CF6L),
+    PENGUIN("Penguin", 0xFF3B82F6L),
+    WHALE("Whale", 0xFF06B6D4L),
+    MONSTER("Monster", 0xFFF97316L),
 }
 
-/**
- * Deterministically maps a Kids profile's stored accent hex to one of the 6 preset characters
- * without requiring a Room database schema migration.
- */
-fun kidsCharacterForAccent(accentHex: Long): KidsAvatarCharacter {
-    return KidsAvatarCharacter.entries.firstOrNull { it.defaultAccentHex == accentHex }
-        ?: KidsAvatarCharacter.entries[
-            (accentHex.hashCode() and 0x7fffffff) % KidsAvatarCharacter.entries.size,
-        ]
+/** The character chosen for a kids profile, or for profiles that never chose, the one its colour always gave it. */
+fun kidsCharacter(name: String, accentHex: Long): KidsAvatarCharacter =
+    KidsAvatarCharacter.entries.firstOrNull { it.name == name } ?: kidsCharacterForAccent(accentHex)
+
+/** Fixed to the first six, so adding characters never changes who an existing profile is. */
+private fun kidsCharacterForAccent(accentHex: Long): KidsAvatarCharacter {
+    val original = KidsAvatarCharacter.entries.take(6)
+    return original.firstOrNull { it.defaultAccentHex == accentHex }
+        ?: original[(accentHex.hashCode() and 0x7fffffff) % original.size]
 }
 
 /**
@@ -145,8 +151,145 @@ fun KidsAvatarArt(
                     inkDark = inkDark,
                     coralRed = coralRed,
                 )
+
+                KidsAvatarCharacter.CAT -> Pen(this, scale, ox, oy).cat(inkLight, inkDark, coralRed)
+                KidsAvatarCharacter.BEAR -> Pen(this, scale, ox, oy).bear(inkLight, inkDark, inkMid)
+                KidsAvatarCharacter.OWL -> Pen(this, scale, ox, oy).owl(inkLight, inkDark, inkMid, warmGold)
+                KidsAvatarCharacter.PENGUIN -> Pen(this, scale, ox, oy).penguin(inkLight, inkDark, warmGold)
+                KidsAvatarCharacter.WHALE -> Pen(this, scale, ox, oy).whale(inkLight, inkDark)
+                KidsAvatarCharacter.MONSTER -> Pen(this, scale, ox, oy).monster(inkLight, inkDark, warmGold)
             }
         }
+    }
+}
+
+/** Shapes on the 100 by 100 grid every character is drawn on. */
+private class Pen(private val scope: DrawScope, private val s: Float, private val ox: Float, private val oy: Float) {
+    fun dot(x: Float, y: Float, r: Float, color: Color) = scope.drawCircle(color, r * s, Offset(ox + x * s, oy + y * s))
+
+    /** An oval around its middle. */
+    fun oval(x: Float, y: Float, w: Float, h: Float, color: Color) =
+        scope.drawOval(color, Offset(ox + (x - w / 2f) * s, oy + (y - h / 2f) * s), Size(w * s, h * s))
+
+    fun box(x: Float, y: Float, w: Float, h: Float, corner: Float, color: Color) = scope.drawRoundRect(
+        color,
+        Offset(ox + x * s, oy + y * s),
+        Size(w * s, h * s),
+        CornerRadius(corner * s),
+    )
+
+    /** Straight edges through x, y pairs. */
+    fun shape(color: Color, vararg points: Float) = scope.drawPath(
+        Path().apply {
+            for (i in points.indices step 2) {
+                val x = ox + points[i] * s
+                val y = oy + points[i + 1] * s
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        },
+        color,
+    )
+
+    /** A stroke from one point to another, bent toward a third. */
+    fun curve(x0: Float, y0: Float, bendX: Float, bendY: Float, x1: Float, y1: Float, width: Float, color: Color) = scope.drawPath(
+        Path().apply {
+            moveTo(ox + x0 * s, oy + y0 * s)
+            quadraticTo(ox + bendX * s, oy + bendY * s, ox + x1 * s, oy + y1 * s)
+        },
+        color,
+        style = Stroke(width * s, cap = StrokeCap.Round),
+    )
+
+    fun eye(x: Float, y: Float, r: Float, dark: Color, light: Color) {
+        dot(x, y, r, dark)
+        dot(x - r * 0.3f, y - r * 0.3f, r * 0.34f, light)
+    }
+
+    fun cat(light: Color, dark: Color, red: Color) {
+        shape(light, 24f, 50f, 25f, 19f, 48f, 35f)
+        shape(light, 76f, 50f, 75f, 19f, 52f, 35f)
+        shape(red, 29.5f, 40f, 30f, 27.5f, 40f, 34.5f)
+        shape(red, 70.5f, 40f, 70f, 27.5f, 60f, 34.5f)
+        oval(50f, 56f, 56f, 48f, light)
+        eye(38.5f, 53f, 4.4f, dark, light)
+        eye(61.5f, 53f, 4.4f, dark, light)
+        shape(red, 45.5f, 61f, 54.5f, 61f, 50f, 66f)
+        curve(50f, 66f, 49f, 71.5f, 43f, 70.5f, 2f, dark)
+        curve(50f, 66f, 51f, 71.5f, 57f, 70.5f, 2f, dark)
+        curve(15f, 57f, 23f, 58f, 30f, 61f, 1.8f, dark)
+        curve(16f, 67f, 23f, 65.5f, 30f, 65.5f, 1.8f, dark)
+        curve(85f, 57f, 77f, 58f, 70f, 61f, 1.8f, dark)
+        curve(84f, 67f, 77f, 65.5f, 70f, 65.5f, 1.8f, dark)
+    }
+
+    fun bear(light: Color, dark: Color, mid: Color) {
+        dot(27f, 32f, 12f, mid)
+        dot(73f, 32f, 12f, mid)
+        dot(27f, 32f, 6f, light)
+        dot(73f, 32f, 6f, light)
+        oval(50f, 54f, 62f, 56f, mid)
+        oval(50f, 65f, 32f, 25f, light)
+        eye(37f, 47f, 4f, light, dark)
+        eye(63f, 47f, 4f, light, dark)
+        oval(50f, 59f, 12f, 8f, dark)
+        curve(42f, 68f, 50f, 75f, 58f, 68f, 2.2f, dark)
+    }
+
+    fun owl(light: Color, dark: Color, mid: Color, gold: Color) {
+        shape(mid, 23f, 42f, 24f, 17f, 46f, 30f)
+        shape(mid, 77f, 42f, 76f, 17f, 54f, 30f)
+        box(22f, 27f, 56f, 58f, 26f, mid)
+        oval(50f, 70f, 34f, 27f, light)
+        for ((x, y) in listOf(42f to 67f, 50f to 67f, 58f to 67f, 46f to 74f, 54f to 74f)) {
+            curve(x - 3f, y, x, y + 4f, x + 3f, y, 1.8f, mid)
+        }
+        dot(37.5f, 44f, 13f, light)
+        dot(62.5f, 44f, 13f, light)
+        eye(39f, 45f, 6.4f, dark, light)
+        eye(61f, 45f, 6.4f, dark, light)
+        shape(gold, 44.5f, 50f, 55.5f, 50f, 50f, 60f)
+    }
+
+    fun penguin(light: Color, dark: Color, gold: Color) {
+        oval(38f, 86f, 17f, 7f, gold)
+        oval(62f, 86f, 17f, 7f, gold)
+        oval(21f, 58f, 13f, 32f, dark)
+        oval(79f, 58f, 13f, 32f, dark)
+        box(24f, 15f, 52f, 70f, 26f, dark)
+        dot(41f, 40f, 12.5f, light)
+        dot(59f, 40f, 12.5f, light)
+        oval(50f, 63f, 38f, 40f, light)
+        eye(42f, 38f, 3.8f, dark, light)
+        eye(58f, 38f, 3.8f, dark, light)
+        shape(gold, 43f, 45f, 57f, 45f, 50f, 53f)
+    }
+
+    fun whale(light: Color, dark: Color) {
+        curve(41f, 34f, 41f, 20f, 31f, 21f, 3.4f, light)
+        curve(41f, 34f, 41f, 20f, 51f, 21f, 3.4f, light)
+        // Tail first, so the body covers where it joins
+        shape(light, 70f, 62f, 80f, 38f, 88f, 44f, 80f, 70f)
+        oval(75f, 36f, 18f, 11f, light)
+        oval(90f, 40f, 11f, 16f, light)
+        oval(46f, 59f, 66f, 46f, light)
+        for (x in listOf(27f, 36f, 45f)) curve(x, 74f, x + 2f, 77f, x + 6f, 79f, 1.8f, dark.copy(alpha = 0.45f))
+        eye(28f, 55f, 4.2f, dark, light)
+        curve(16f, 63f, 24f, 70f, 36f, 65f, 2.2f, dark)
+    }
+
+    fun monster(light: Color, dark: Color, gold: Color) {
+        curve(33f, 30f, 25f, 25f, 26f, 15f, 4f, dark)
+        curve(67f, 30f, 75f, 25f, 74f, 15f, 4f, dark)
+        dot(26f, 14f, 5f, gold)
+        dot(74f, 14f, 5f, gold)
+        box(20f, 27f, 60f, 50f, 24f, dark)
+        for (x in listOf(20f, 35f, 50f, 65f)) box(x, 58f, 15f, 28f, 7.5f, dark)
+        dot(50f, 44f, 14f, light)
+        eye(51f, 45f, 7f, dark, light)
+        box(34f, 62f, 32f, 12f, 6f, light)
+        shape(dark, 41f, 62f, 47f, 62f, 44f, 67f)
+        shape(dark, 53f, 62f, 59f, 62f, 56f, 67f)
     }
 }
 

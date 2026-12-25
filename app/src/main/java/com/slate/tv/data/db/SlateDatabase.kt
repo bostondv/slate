@@ -38,7 +38,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CustomGroupEntity::class,
         CustomGroupChannelEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
@@ -48,6 +48,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
         AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 8, to = 9),
     ],
 )
 abstract class SlateDatabase : RoomDatabase() {

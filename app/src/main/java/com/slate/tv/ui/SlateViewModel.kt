@@ -378,9 +378,10 @@ class SlateViewModel(
         isKids: Boolean,
         pin: String?,
         accentHex: Long,
+        character: String,
     ) {
         viewModelScope.launch {
-            val created = repository.createProfile(name, isKids, pin, accentHex)
+            val created = repository.createProfile(name, isKids, pin, accentHex, character)
             _uiState.update {
                 it.copy(
                     bannerMessage = if (created != null) {
@@ -412,6 +413,10 @@ class SlateViewModel(
                 _uiState.update { it.copy(bannerMessage = "Default profile cannot be deleted") }
             }
         }
+    }
+
+    fun setProfileLook(profile: ProfileModel, accentHex: Long, character: String) {
+        viewModelScope.launch { repository.setProfileLook(profile.id, accentHex, character) }
     }
 
     fun renameProfile(profile: ProfileModel, name: String) {

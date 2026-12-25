@@ -242,6 +242,8 @@ data class ProfileEntity(
     val accentHex: Long = 0xFF3B82F6L,
     val createdAtMs: Long = 0,
     @ColumnInfo(defaultValue = "''") val syncId: String = "",
+    /** A kids profile's chosen character, or "" for the one its colour has always given it. */
+    @ColumnInfo(defaultValue = "''") val character: String = "",
 ) {
     companion object {
         /** Seeded by the v1→v2 migration and on fresh installs; owns all pre-profile data. */

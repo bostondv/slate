@@ -1951,6 +1951,7 @@ class SlateRepository(
         isKids: Boolean,
         pin: String?,
         accentHex: Long,
+        character: String,
     ): ProfileModel? = withContext(Dispatchers.IO) {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return@withContext null
@@ -1960,6 +1961,7 @@ class SlateRepository(
             pinHash = pin?.let(PinHash::create).orEmpty(),
             accentHex = accentHex,
             createdAtMs = System.currentTimeMillis(),
+            character = character,
         )
         val id = profileDao.upsert(entity)
         val created = entity.copy(id = id).toProfileModel()
@@ -1972,6 +1974,12 @@ class SlateRepository(
         val existing = profileDao.get(profileId)
         if (cleanName.isEmpty() || existing == null) return@withContext
         profileDao.upsert(existing.copy(name = cleanName))
+        refreshProfiles()
+    }
+
+    override suspend fun setProfileLook(profileId: Long, accentHex: Long, character: String) = withContext(Dispatchers.IO) {
+        val existing = profileDao.get(profileId) ?: return@withContext
+        profileDao.upsert(existing.copy(accentHex = accentHex, character = character))
         refreshProfiles()
     }
 
@@ -2180,6 +2188,7 @@ class SlateRepository(
                                     put("accentHex", pr.accentHex)
                                     put("createdAtMs", pr.createdAtMs)
                                     put("syncId", pr.syncId)
+                                    put("character", pr.character)
                                 },
                             )
                         }
@@ -2323,6 +2332,7 @@ class SlateRepository(
                                     accentHex = obj.optLong("accentHex", 0xFF3B82F6L),
                                     createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
                                     syncId = obj.optString("syncId", ""),
+                                    character = obj.optString("character", ""),
                                 ),
                             )
                         }
@@ -2589,6 +2599,7 @@ class SlateRepository(
         isKids = isKids,
         hasPin = pinHash.isNotEmpty(),
         accentHex = accentHex,
+        character = character,
     )
 
     private suspend fun loadCurrentAndNextEpgMap(nowMs: Long): Map<String, List<EpgProgrammeEntity>> {

@@ -232,7 +232,7 @@ private fun RailAvatar(profile: ProfileModel?) {
     val colors = SlateTheme.colors
     val accent = profile?.accentHex?.let { Color(it) } ?: colors.accentMovie
     if (profile?.isKids == true) {
-        KidsAvatarArt(kidsCharacterForAccent(profile.accentHex), accent, Modifier.size(24.dp).clip(CircleShape))
+        KidsAvatarArt(kidsCharacter(profile.character, profile.accentHex), accent, Modifier.size(24.dp).clip(CircleShape))
         return
     }
     Box(

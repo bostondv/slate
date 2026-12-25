@@ -338,6 +338,8 @@ data class ProfileModel(
     val isKids: Boolean,
     val hasPin: Boolean,
     val accentHex: Long,
+    /** A kids profile's character by name, or "" for the one that goes with its colour. */
+    val character: String = "",
 )
 
 data class TraktStatus(

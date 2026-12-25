@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,6 +58,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -71,7 +75,7 @@ import com.slate.tv.ui.components.SlateActionRow
 import com.slate.tv.ui.components.SlateConfirmPanel
 import com.slate.tv.ui.components.SlateRow
 import com.slate.tv.ui.components.SlateTab
-import com.slate.tv.ui.components.kidsCharacterForAccent
+import com.slate.tv.ui.components.kidsCharacter
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -83,6 +87,8 @@ private val ProfileAccentPresets = listOf(
     0xFFF2C14EL to "Gold",
     0xFF8B5CF6L to "Violet",
     0xFF06B6D4L to "Cyan",
+    0xFFEC4899L to "Pink",
+    0xFFF97316L to "Orange",
     0xFFF4F2ECL to "Bone",
 )
 
@@ -108,7 +114,8 @@ fun ProfilesScreen(
     profiles: List<ProfileModel>,
     activeProfile: ProfileModel?,
     onSelectProfile: (ProfileModel) -> Unit,
-    onCreateProfile: (name: String, isKids: Boolean, pin: String?, accentHex: Long) -> Unit = { _, _, _, _ -> },
+    onCreateProfile: (name: String, isKids: Boolean, pin: String?, accentHex: Long, character: String) -> Unit = { _, _, _, _, _ -> },
+    onChangeProfileLook: (ProfileModel, accentHex: Long, character: String) -> Unit = { _, _, _ -> },
     onDeleteProfile: (ProfileModel) -> Unit = {},
     onUpdateProfilePin: (ProfileModel, String?) -> Unit = { _, _ -> },
     onRenameProfile: (ProfileModel, String) -> Unit = { _, _ -> },
@@ -185,6 +192,7 @@ fun ProfilesScreen(
                         profile = profile,
                         onUpdatePin = onUpdateProfilePin,
                         onRename = onRenameProfile,
+                        onChangeLook = onChangeProfileLook,
                         onEditKidsLive = onEditKidsLive,
                         onDelete = {
                             lastTile = DEFAULT_PROFILE_ID
@@ -199,8 +207,8 @@ fun ProfilesScreen(
 
             Stage.Create -> CreateProfile(
                 defaultName = "Profile ${profiles.size + 1}",
-                onCreate = { name, isKids, pin, accent ->
-                    onCreateProfile(name, isKids, pin, accent)
+                onCreate = { name, isKids, pin, accent, character ->
+                    onCreateProfile(name, isKids, pin, accent, character)
                     stage = Stage.Watch
                 },
                 onCancel = { stage = Stage.Watch },
@@ -248,7 +256,7 @@ private fun ProfileRow(
                     locked = profile.hasPin,
                     editing = managing,
                 ) {
-                    ProfileAvatar(profile.name, profile.isKids, profile.accentHex, 40)
+                    ProfileAvatar(profile.name, profile.isKids, profile.accentHex, profile.character, 40)
                 }
             }
             if (canManage && !managing) {
@@ -283,6 +291,90 @@ private fun ProfileRow(
     }
 }
 
+private fun Modifier.roundFocusRing(focused: Boolean, color: Color) = drawWithContent {
+    drawContent()
+    if (focused) {
+        val stroke = SlateSize.focusBorder.toPx()
+        drawCircle(color, radius = size.minDimension / 2f + SlateSize.focusGap.toPx() + stroke / 2f, style = Stroke(stroke))
+    }
+}
+
+/** One colour or character to pick: a circle, with a tick on the one in use. */
+@Composable
+private fun LookChoice(
+    label: String,
+    selected: Boolean,
+    size: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    picture: @Composable () -> Unit,
+) {
+    val colors = SlateTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        modifier = modifier
+            .size(size)
+            .roundFocusRing(focused, colors.focusBorder)
+            .semantics {
+                contentDescription = label
+                this.selected = selected
+            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxSize().clip(CircleShape)) { picture() }
+        if (selected) {
+            Box(
+                modifier = Modifier.align(Alignment.BottomEnd).size(16.dp).background(colors.ctaPrimaryBg, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.ctaPrimaryInk, modifier = Modifier.size(12.dp))
+            }
+        }
+    }
+}
+
+/** A colour for everyone, and for kids a character too. The two are chosen separately. */
+@Composable
+private fun LookPicker(
+    isKids: Boolean,
+    accentHex: Long,
+    character: String,
+    onChange: (accentHex: Long, character: String) -> Unit,
+    selectedColor: FocusRequester? = null,
+) {
+    val current = kidsCharacter(character, accentHex)
+    Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s14)) {
+        if (isKids) {
+            KidsAvatarCharacter.entries.chunked(6).forEach { line ->
+                Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14)) {
+                    line.forEach { option ->
+                        LookChoice(option.label, option == current, 52.dp, onClick = { onChange(accentHex, option.name) }) {
+                            KidsAvatarArt(option, Color(accentHex), Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            }
+        }
+        val inUse = ProfileAccentPresets.firstOrNull { it.first == accentHex } ?: ProfileAccentPresets.first()
+        Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14)) {
+            ProfileAccentPresets.forEach { preset ->
+                val (hex, label) = preset
+                LookChoice(
+                    label = label,
+                    selected = hex == accentHex,
+                    size = 32.dp,
+                    // The character stays as it is, also when it came with the old colour
+                    onClick = { onChange(hex, if (isKids) current.name else character) },
+                    modifier = if (selectedColor != null && preset == inUse) Modifier.focusRequester(selectedColor) else Modifier,
+                ) {
+                    Box(Modifier.fillMaxSize().background(Color(hex)))
+                }
+            }
+        }
+    }
+}
+
 /** A large round avatar with its name under it. Focus is a white ring outside the picture. */
 @Composable
 private fun ProfileTile(
@@ -311,17 +403,7 @@ private fun ProfileTile(
                     scaleX = scale.value
                     scaleY = scale.value
                 }
-                .drawWithContent {
-                    drawContent()
-                    if (focused) {
-                        val stroke = SlateSize.focusBorder.toPx()
-                        drawCircle(
-                            colors.focusBorder,
-                            radius = size.minDimension / 2f + SlateSize.focusGap.toPx() + stroke / 2f,
-                            style = Stroke(stroke),
-                        )
-                    }
-                }
+                .roundFocusRing(focused, colors.focusBorder)
                 .clip(CircleShape)
                 .focusRequester(requester)
                 .onFocusChanged { if (it.isFocused) onFocused() }
@@ -359,12 +441,12 @@ private fun ProfileTile(
 }
 
 @Composable
-private fun ProfileAvatar(name: String, isKids: Boolean, accentHex: Long, initialsSp: Int) {
+private fun ProfileAvatar(name: String, isKids: Boolean, accentHex: Long, character: String, initialsSp: Int) {
     val colors = SlateTheme.colors
     val accent = Color(accentHex)
     if (isKids) {
         KidsAvatarArt(
-            character = kidsCharacterForAccent(accentHex),
+            character = kidsCharacter(character, accentHex),
             backgroundColor = accent,
             modifier = Modifier.fillMaxSize(),
         )
@@ -387,6 +469,7 @@ private fun ProfileColumns(
     name: String,
     isKids: Boolean,
     accentHex: Long,
+    character: String,
     previewSize: Dp = 200.dp,
     choices: @Composable () -> Unit,
 ) {
@@ -414,7 +497,7 @@ private fun ProfileColumns(
             verticalArrangement = Arrangement.Center,
         ) {
             Box(Modifier.size(previewSize).clip(CircleShape)) {
-                ProfileAvatar(name, isKids, accentHex, 72)
+                ProfileAvatar(name, isKids, accentHex, character, 72)
             }
             Spacer(Modifier.height(SlateSpace.s20))
             Text(
@@ -439,6 +522,7 @@ private fun EditProfile(
     profile: ProfileModel,
     onUpdatePin: (ProfileModel, String?) -> Unit,
     onRename: (ProfileModel, String) -> Unit,
+    onChangeLook: (ProfileModel, Long, String) -> Unit,
     onEditKidsLive: (ProfileModel) -> Unit,
     onDelete: (ProfileModel) -> Unit,
     onDone: () -> Unit,
@@ -447,26 +531,38 @@ private fun EditProfile(
     var settingPin by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    val color = remember { FocusRequester() }
     val first = remember { FocusRequester() }
+    var opened by remember { mutableStateOf(false) }
     LaunchedEffect(profile.id, profile.hasPin, settingPin, confirmingDelete, renaming, isTopMostModal) {
         if (settingPin || confirmingDelete || renaming || !isTopMostModal) return@LaunchedEffect
         repeat(4) {
             withFrameNanos { }
-            if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
+            // Opens on the look; after a PIN, a new name or a question, back among the rows
+            if (runCatching { (if (opened) first else color).requestFocus() }.isSuccess) {
+                opened = true
+                return@LaunchedEffect
+            }
         }
     }
 
-    ProfileColumns(profile.name, profile.name, profile.isKids, profile.accentHex) {
-        var taken = false
-        fun initial(): Modifier = if (taken) Modifier else Modifier.focusRequester(first).also { taken = true }
-        Column(Modifier.width(360.dp).focusGroup()) {
+    ProfileColumns(profile.name, profile.name, profile.isKids, profile.accentHex, profile.character) {
+        LookPicker(
+            isKids = profile.isKids,
+            accentHex = profile.accentHex,
+            character = profile.character,
+            onChange = { accent, character -> onChangeLook(profile, accent, character) },
+            selectedColor = color,
+        )
+        Spacer(Modifier.height(SlateSpace.s20))
+        Column(Modifier.offset(x = -SlateSpace.s14).width(360.dp).focusGroup()) {
             if (profile.isKids) {
-                SlateRow("Live TV channels", onClick = { onEditKidsLive(profile) }, modifier = initial())
+                SlateRow("Live TV channels", onClick = { onEditKidsLive(profile) }, modifier = Modifier.focusRequester(first))
             } else {
                 SlateRow(
                     label = if (profile.hasPin) "Change PIN" else "Set a PIN",
                     onClick = { settingPin = true },
-                    modifier = initial(),
+                    modifier = Modifier.focusRequester(first),
                 )
                 if (profile.hasPin) SlateRow("Remove PIN", onClick = { onUpdatePin(profile, null) })
             }
@@ -513,7 +609,7 @@ private fun EditProfile(
 @Composable
 private fun CreateProfile(
     defaultName: String,
-    onCreate: (name: String, isKids: Boolean, pin: String?, accentHex: Long) -> Unit,
+    onCreate: (name: String, isKids: Boolean, pin: String?, accentHex: Long, character: String) -> Unit,
     onCancel: () -> Unit,
 ) {
     val colors = SlateTheme.colors
@@ -545,15 +641,11 @@ private fun CreateProfile(
         keyboard?.hide()
         if (runCatching { presetRequester.requestFocus() }.isFailure) focusManager.moveFocus(FocusDirection.Down)
     }
-    val chooseKids: () -> Unit = {
-        isKids = true
-        if (KidsAvatarCharacter.entries.none { it.defaultAccentHex == accent }) {
-            accent = KidsAvatarCharacter.ROCKET.defaultAccentHex
-        }
-    }
+    var character by remember { mutableStateOf(KidsAvatarCharacter.ROCKET.name) }
+    val chooseKids: () -> Unit = { isKids = true }
     val resolvedName = name.trim().ifEmpty { if (isKids) "Kids" else defaultName }
 
-    ProfileColumns("Add a profile", resolvedName, isKids, accent, previewSize = 160.dp) {
+    ProfileColumns("Add a profile", resolvedName, isKids, accent, character, previewSize = 160.dp) {
         Column(
             modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
@@ -585,23 +677,9 @@ private fun CreateProfile(
                     onClick = chooseKids,
                 )
             }
-            LazyRow(
-                modifier = Modifier.offset(x = -SlateSpace.s12).focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
-            ) {
-                if (isKids) {
-                    itemsIndexed(KidsAvatarCharacter.entries.toList(), key = { _, it -> it.name }) { _, character ->
-                        SlateTab(
-                            label = character.label,
-                            selected = character == kidsCharacterForAccent(accent),
-                            onClick = { accent = character.defaultAccentHex },
-                        )
-                    }
-                } else {
-                    itemsIndexed(ProfileAccentPresets, key = { _, it -> it.first }) { _, (hex, label) ->
-                        SlateTab(label = label, selected = accent == hex, onClick = { accent = hex })
-                    }
-                }
+            // Room for the focus ring, which the scrolling column would cut off
+            Box(Modifier.padding(vertical = SlateSpace.s4)) {
+                LookPicker(isKids, accent, character, onChange = { hex, name -> accent = hex; character = name })
             }
             Column(Modifier.offset(x = -SlateSpace.s14).width(360.dp).focusGroup()) {
                 // The row is wide, so "down" would otherwise pick Cancel
@@ -616,7 +694,7 @@ private fun CreateProfile(
             }
             SlateActionRow {
                 SlateActionButton(
-                    onClick = { onCreate(resolvedName, isKids, pin, accent) },
+                    onClick = { onCreate(resolvedName, isKids, pin, accent, if (isKids) character else "") },
                     modifier = Modifier.focusRequester(createRequester),
                 ) { ink ->
                     ActionLabel("Create profile", ink, Icons.Outlined.Add)

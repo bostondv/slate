@@ -139,7 +139,9 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                     .put("kids", p.isKids)
                     .put("avatar", p.accentHex)
                     .put("pin", p.pinHash)
-                    .put("order", p.createdAtMs),
+                    .put("order", p.createdAtMs)
+                    // Left out when unset, so profiles from before characters could be chosen don't all sync again
+                    .apply { if (p.character.isNotEmpty()) put("character", p.character) },
                 null,
             )
         }
@@ -565,6 +567,8 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             accentHex = json.optLong("avatar"),
             createdAtMs = json.optLong("order"),
             syncId = syncId,
+            // A TV on an older version sends none; that doesn't undo the choice made here
+            character = json.optString("character", existing?.character.orEmpty()),
         )
         if (existing != null && existing.syncId == syncId) {
             val next = incoming.copy(id = existing.id)

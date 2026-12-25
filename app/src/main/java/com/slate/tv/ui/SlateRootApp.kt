@@ -478,6 +478,7 @@ fun SlateRootApp(
                     onDeleteProfile = viewModel::deleteProfile,
                     onUpdateProfilePin = viewModel::updateProfilePin,
                     onRenameProfile = viewModel::renameProfile,
+                    onChangeProfileLook = viewModel::setProfileLook,
                     onEditKidsLive = viewModel::requestEditKidsLive,
                     isTopMostModal = profilesTopMost,
                     onBack = viewModel::closeProfiles,
