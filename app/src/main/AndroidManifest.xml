@@ -12,6 +12,12 @@
         android:name="android.software.leanback"
         android:required="true" />
 
+    <!-- So a trailer that can't play here can be offered to the YouTube app -->
+    <queries>
+        <package android:name="com.google.android.youtube.tv" />
+        <package android:name="com.google.android.youtube" />
+    </queries>
+
     <application
         android:name=".SlateApp"
         android:allowBackup="false"

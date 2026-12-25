@@ -13,7 +13,7 @@
 - **Sidebar enter/exit:** `DPAD_LEFT` from the leftmost column on any top-level screen expands the rail onto the active destination; `DPAD_RIGHT` collapses the rail and restores content focus without clipping the first column.
 - **`BACK` from top-level content:** On any top-level destination (`Home`, `Search`, `Live TV`, `Movies`, `Series`, `Streaming`, `Library`, `Settings`) with no open modal or Detail screen, pressing `BACK` opens the left sidebar rail focused on the current destination.
 - **Sub-nav active-tab entry:** From content on any non-first tab (e.g. `Live TV → All`, `Movies → Genres`, `Series → All`), pressing `DPAD_UP` focuses the currently active tab — confirm by pressing `DPAD_CENTER` that the screen stays on that tab.
-- **Detail history stack:** Open Detail A → related title Detail B → related title Detail C → `BACK` pops C → B (focus restored) → `BACK` pops B → A → `BACK` returns to the origin screen.
+- **Detail history stack:** Open Detail A → related title Detail B → related title Detail C → `BACK` pops C → B (focus restored) → `BACK` pops B → A → `BACK` returns to the origin screen. Person pages are entries on the same stack (A → face → title B → `BACK` → `BACK` lands on that face on A).
 - **Modal focus trapping:** When any modal sits over another screen or overlay (e.g. PIN over Profiles, drawer over player OSD), only the topmost modal accepts D-pad input.
 
 ## What usually lies

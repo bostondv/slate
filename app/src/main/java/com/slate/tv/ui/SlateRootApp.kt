@@ -34,6 +34,7 @@ import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
+import com.slate.tv.domain.PersonKey
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.player.PlayerScreen
 import com.slate.tv.player.SlatePlayerManager
@@ -50,6 +51,7 @@ import com.slate.tv.ui.screens.HomeScreen
 import com.slate.tv.ui.screens.LibraryScreen
 import com.slate.tv.ui.screens.KidsLiveEditorScreen
 import com.slate.tv.ui.screens.LiveTvScreen
+import com.slate.tv.ui.screens.PersonScreen
 import com.slate.tv.ui.screens.PinDialog
 import com.slate.tv.ui.screens.ProfilesScreen
 import com.slate.tv.ui.screens.ProvidersScreen
@@ -405,33 +407,48 @@ fun SlateRootApp(
             // Full-bleed Title Detail view (sits cleanly over main shell when open)
             if (activeDetailKey != null) {
                 CompositionLocalProvider(LocalFocusMemory provides detailFocus) {
-                    DetailScreen(
-                        itemKey = activeDetailKey,
-                        repository = repository,
-                        refreshNonce = uiState.refreshNonce,
-                        onBack = popDetail,
-                        restoreRelatedKey = restoreRelatedKey,
-                        onStartOver = { key, sourceIndex -> viewModel.playVodFromBeginning(key, sourceIndex) },
-                        onPlayItem = { key, sourceIndex, episode ->
-                            viewModel.playVod(key, sourceIndex, episode)
-                        },
-                        onSavedChanged = viewModel::onSavedChanged,
-                        onOpenRelated = { key ->
-                            restoreRelatedKey = null
-                            viewModel.openDetail(key)
-                        },
-                        modifier = if (
-                            activePlayback == null &&
-                            !uiState.showProfiles &&
-                            uiState.kidsLiveEditor == null &&
-                            !uiState.showQrSetup &&
-                            uiState.pinPrompt == null
-                        ) {
-                            Modifier.trapFocus()
-                        } else {
-                            Modifier
-                        },
-                    )
+                    val trapped = if (
+                        activePlayback == null &&
+                        !uiState.showProfiles &&
+                        uiState.kidsLiveEditor == null &&
+                        !uiState.showQrSetup &&
+                        uiState.pinPrompt == null
+                    ) {
+                        Modifier.trapFocus()
+                    } else {
+                        Modifier
+                    }
+                    val openFromDetail: (String) -> Unit = { key ->
+                        restoreRelatedKey = null
+                        viewModel.openDetail(key)
+                    }
+                    val personId = PersonKey.personId(activeDetailKey)
+                    if (personId != null) {
+                        PersonScreen(
+                            personId = personId,
+                            repository = repository,
+                            refreshNonce = uiState.refreshNonce,
+                            onBack = popDetail,
+                            onOpenTitle = openFromDetail,
+                            restoreKey = restoreRelatedKey,
+                            modifier = trapped,
+                        )
+                    } else {
+                        DetailScreen(
+                            itemKey = activeDetailKey,
+                            repository = repository,
+                            refreshNonce = uiState.refreshNonce,
+                            onBack = popDetail,
+                            restoreRelatedKey = restoreRelatedKey,
+                            onStartOver = { key, sourceIndex -> viewModel.playVodFromBeginning(key, sourceIndex) },
+                            onPlayItem = { key, sourceIndex, episode ->
+                                viewModel.playVod(key, sourceIndex, episode)
+                            },
+                            onSavedChanged = viewModel::onSavedChanged,
+                            onOpenRelated = openFromDetail,
+                            modifier = trapped,
+                        )
+                    }
                 }
             }
 

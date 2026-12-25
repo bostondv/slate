@@ -1,7 +1,10 @@
 package com.slate.tv.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,10 +27,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.PersonKey
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
@@ -80,20 +88,25 @@ import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+import android.text.format.DateFormat
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Detail covers the rail, so its left edge includes the rail's width. */
 private val DetailEdge = SlateSize.railCollapsed + SlateSize.edgeStart
 private val MovieHeaderHeight = 460.dp
 private val SeriesHeaderHeight = 312.dp
-private val BELOW_HEADER = listOf(false, true)
+/** What follows the header, a frame apart: nothing, the cast, More like this. */
+private val BELOW_HEADER = listOf(0, 1, 2)
 
 /**
- * A title: full-bleed picture, words and actions on it, then episodes (series) and More like this.
+ * A title: full-bleed picture, words and actions on it, then episodes (series), cast and More like this.
+ * One that isn't out yet has a date and "Remind me" in place of playing.
  * Technical source detail lives only in More sources.
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun DetailScreen(
     itemKey: String,
@@ -103,7 +116,7 @@ fun DetailScreen(
     onPlayItem: (itemKey: String, sourceIndex: Int, episode: EpisodeModel?) -> Unit,
     onOpenRelated: (String) -> Unit,
     modifier: Modifier = Modifier,
-    /** When unwinding from a "More like this" title, the related card (by item key) that launched it. */
+    /** Coming back from a title or person opened here: its key on the Detail stack, to focus its card again. */
     restoreRelatedKey: String? = null,
     onStartOver: ((itemKey: String, sourceIndex: Int) -> Unit)? = null,
     onSavedChanged: () -> Unit = {},
@@ -115,8 +128,13 @@ fun DetailScreen(
     val relatedRestoreRequester = remember { FocusRequester() }
     val seasonRequester = remember { FocusRequester() }
     val episodeRequester = remember { FocusRequester() }
+    val trailerRequester = remember { FocusRequester() }
     val relatedRowState = remember(itemKey) { LazyListState() }
+    val castRowState = remember(itemKey) { LazyListState() }
+    var showTrailer by remember(itemKey) { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val headerFocus = remember { booleanArrayOf(false) }
+    val scrollSpec = rememberTopHeldScrollSpec(listState, headerFocus)
 
     var isLoading by remember(itemKey) { mutableStateOf(true) }
     var detail by remember(itemKey) { mutableStateOf<TitleDetailModel?>(null) }
@@ -143,6 +161,16 @@ fun DetailScreen(
     LaunchedEffect(detail?.card?.itemKey) {
         if (detail == null) return@LaunchedEffect
         withFrameNanos { }
+        val restorePerson = PersonKey.personId(restoreRelatedKey)
+        val faceIdx = castFaces(detail?.people.orEmpty()).indexOfFirst { it.personId == restorePerson }
+        if (faceIdx >= 0) {
+            listState.scrollToItem(if (detail?.seasons.isNullOrEmpty()) 1 else 2) // the item after header and episodes
+            castRowState.scrollToItem(faceIdx)
+            repeat(6) {
+                withFrameNanos { }
+                if (runCatching { relatedRestoreRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+            }
+        }
         val restoreIdx = detail?.relatedPlayable.orEmpty().indexOfFirst { it.itemKey == restoreRelatedKey }
         if (restoreRelatedKey != null && restoreIdx >= 0) {
             // Unwinding More like this: land on the card that launched the child title
@@ -181,80 +209,105 @@ fun DetailScreen(
 
                 DetailPicture(card.backdropUrl.ifBlank { card.posterUrl }, listState)
 
-                // The words and buttons first, then the shelf that peeks in below them
-                val showRelated = BELOW_HEADER.arriving(key = itemKey, whole = restoreRelatedKey != null).last()
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
-                    verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                ) {
-                    item(key = "header", contentType = "header") {
-                        DetailHeader(
-                            model = model,
-                            resumeEpisode = resumeEpisode,
-                            playRequester = playRequester,
-                            sourcesRequester = sourcesRequester,
-                            modifier = Modifier
-                                .height(if (isSeries) SeriesHeaderHeight else MovieHeaderHeight)
-                                .onFocusChanged { state ->
-                                    if (state.hasFocus &&
-                                        (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
-                                    ) {
-                                        scope.launch { listState.animateScrollToItem(0) }
+                // The words and buttons first, then the shelves below them
+                val below = BELOW_HEADER.arriving(key = itemKey, whole = restoreRelatedKey != null).last()
+                val faces = remember(model.people) { castFaces(model.people) }
+                CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+                        verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                    ) {
+                        item(key = "header", contentType = "header") {
+                            DetailHeader(
+                                model = model,
+                                resumeEpisode = resumeEpisode,
+                                playRequester = playRequester,
+                                sourcesRequester = sourcesRequester,
+                                trailerRequester = trailerRequester,
+                                onShowTrailer = { showTrailer = true },
+                                modifier = Modifier
+                                    .height(if (isSeries) SeriesHeaderHeight else MovieHeaderHeight)
+                                    .onFocusChanged { headerFocus[0] = it.hasFocus },
+                                onPlay = { onPlayItem(card.itemKey, sourceIndex, resumeEpisode) },
+                                onStartOver = onStartOver?.let { startOver -> { startOver(card.itemKey, sourceIndex) } },
+                                onToggleSave = {
+                                    scope.launch {
+                                        val saved = repository.toggleSaved(card.itemKey, card.mediaType)
+                                        detail = model.copy(isSaved = saved)
+                                        onSavedChanged()
                                     }
                                 },
-                            onPlay = { onPlayItem(card.itemKey, sourceIndex, resumeEpisode) },
-                            onStartOver = onStartOver?.let { startOver -> { startOver(card.itemKey, sourceIndex) } },
-                            onToggleSave = {
-                                scope.launch {
-                                    val saved = repository.toggleSaved(card.itemKey, card.mediaType)
-                                    detail = model.copy(isSaved = saved)
-                                    onSavedChanged()
-                                }
-                            },
-                            onShowSources = { showSources = true },
-                        )
-                    }
-
-                    if (isSeries) {
-                        item(key = "episodes", contentType = "episodes") {
-                            EpisodeBrowser(
-                                model = model,
-                                selectedSeason = selectedSeason,
-                                onSelectSeason = { selectedSeason = it },
-                                seasonRequester = seasonRequester,
-                                episodeRequester = episodeRequester,
-                                onPlay = { onPlayItem(card.itemKey, sourceIndex, it) },
+                                onShowSources = { showSources = true },
                             )
                         }
-                    }
 
-                    if (showRelated && model.relatedPlayable.isNotEmpty()) {
-                        item(key = "more_like_this", contentType = "related") {
-                            val row = remember(model.relatedPlayable) {
-                                ShelfRowModel(
-                                    id = "related",
-                                    title = "More like this",
-                                    mediaType = card.mediaType,
-                                    accentHex = 0L,
-                                    sortCue = "",
-                                    cardStyle = ShelfCardStyle.POSTER_2_3,
-                                    vodItems = model.relatedPlayable,
+                        if (isSeries) {
+                            item(key = "episodes", contentType = "episodes") {
+                                EpisodeBrowser(
+                                    model = model,
+                                    selectedSeason = selectedSeason,
+                                    onSelectSeason = { selectedSeason = it },
+                                    seasonRequester = seasonRequester,
+                                    episodeRequester = episodeRequester,
+                                    onPlay = { onPlayItem(card.itemKey, sourceIndex, it) },
                                 )
                             }
-                            ShelfRowSection(
-                                row = row,
-                                onVodClick = { onOpenRelated(it.itemKey) },
-                                onLiveClick = {},
-                                rowListState = relatedRowState,
-                                cardFocusRequesterForKey = { key ->
-                                    relatedRestoreRequester.takeIf { key == restoreRelatedKey }
-                                },
-                                startPadding = DetailEdge,
-                            )
+                        }
+
+                        if (below >= 1 && faces.isNotEmpty()) {
+                            item(key = "cast", contentType = "cast") {
+                                CastShelf(
+                                    faces = faces,
+                                    onOpen = { onOpenRelated(PersonKey.of(it)) },
+                                    rowState = castRowState,
+                                    restoreId = PersonKey.personId(restoreRelatedKey),
+                                    restoreRequester = relatedRestoreRequester,
+                                    startPadding = DetailEdge,
+                                )
+                            }
+                        }
+
+                        if (below >= 2 && model.relatedPlayable.isNotEmpty()) {
+                            item(key = "more_like_this", contentType = "related") {
+                                val row = remember(model.relatedPlayable) {
+                                    ShelfRowModel(
+                                        id = "related",
+                                        title = "More like this",
+                                        mediaType = card.mediaType,
+                                        accentHex = 0L,
+                                        sortCue = "",
+                                        cardStyle = ShelfCardStyle.POSTER_2_3,
+                                        vodItems = model.relatedPlayable,
+                                    )
+                                }
+                                ShelfRowSection(
+                                    row = row,
+                                    onVodClick = { onOpenRelated(it.itemKey) },
+                                    onLiveClick = {},
+                                    rowListState = relatedRowState,
+                                    cardFocusRequesterForKey = { key ->
+                                        relatedRestoreRequester.takeIf { key == restoreRelatedKey }
+                                    },
+                                    startPadding = DetailEdge,
+                                )
+                            }
                         }
                     }
+                }
+
+                if (showTrailer) {
+                    TrailerPlayer(
+                        videoId = model.trailerId,
+                        onClose = {
+                            showTrailer = false
+                            scope.launch {
+                                withFrameNanos { }
+                                runCatching { trailerRequester.requestFocus() }
+                            }
+                        },
+                    )
                 }
 
                 if (showSources) {
@@ -275,6 +328,25 @@ fun DetailScreen(
                         },
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * While a header button has focus the page sits at the top. The TV default would scroll each focused
+ * button up to its pivot, taking the title off the screen.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun rememberTopHeldScrollSpec(listState: LazyListState, headerFocus: BooleanArray): BringIntoViewSpec {
+    val pivot = LocalBringIntoViewSpec.current
+    return remember(pivot, listState, headerFocus) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
+                !headerFocus[0] -> pivot.calculateScrollDistance(offset, size, containerSize)
+                listState.firstVisibleItemIndex > 0 -> -containerSize
+                else -> -listState.firstVisibleItemScrollOffset.toFloat()
             }
         }
     }
@@ -323,6 +395,14 @@ private fun DetailPicture(url: String, listState: LazyListState) {
     )
 }
 
+/** "Coming Friday 18 December 2026", in the device's order when it speaks English like the rest of Slate. */
+internal fun comingLine(releaseDate: String, device: Locale = Locale.getDefault()): String {
+    val date = runCatching { LocalDate.parse(releaseDate) }.getOrNull() ?: return "Coming soon"
+    val locale = device.takeIf { it.language == "en" } ?: Locale.US
+    val pattern = DateFormat.getBestDateTimePattern(locale, "EEEEdMMMMyyyy")
+    return "Coming " + date.format(DateTimeFormatter.ofPattern(pattern, locale))
+}
+
 /** Minutes left in what Play would resume, or 0 when it can't be told. */
 private fun minutesLeft(model: TitleDetailModel, episode: EpisodeModel?): Pair<Int, Float> {
     val watchedMin = model.resumePositionMs / 60_000f
@@ -340,6 +420,8 @@ private fun DetailHeader(
     resumeEpisode: EpisodeModel?,
     playRequester: FocusRequester,
     sourcesRequester: FocusRequester,
+    trailerRequester: FocusRequester,
+    onShowTrailer: () -> Unit,
     onPlay: () -> Unit,
     onStartOver: (() -> Unit)?,
     onToggleSave: () -> Unit,
@@ -367,6 +449,7 @@ private fun DetailHeader(
         },
         model.certification,
         model.genres.take(3).joinToString(", "),
+        model.company,
     ).filter { it.isNotBlank() }.joinToString(" · ")
 
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
@@ -384,6 +467,23 @@ private fun DetailHeader(
             )
             Spacer(Modifier.height(SlateSpace.s8))
             MetaLine(text = meta, rating = card.rating, ratingNote = model.ratingNote)
+            if (model.isUpcoming) {
+                Spacer(Modifier.height(SlateSpace.s8))
+                Text(
+                    text = remember(model.releaseDate) { comingLine(model.releaseDate) },
+                    style = SlateTheme.typography.rowHeading,
+                    color = colors.inkPrimary,
+                )
+            } else if (model.nextEpisodeLabel.isNotBlank()) {
+                Spacer(Modifier.height(SlateSpace.s8))
+                Text(
+                    text = "Next episode: ${model.nextEpisodeLabel}",
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             val synopsis = cleanSynopsis(model.overview.ifBlank { card.synopsis })
             if (synopsis.isNotBlank()) {
                 Spacer(Modifier.height(SlateSpace.s8))
@@ -391,11 +491,13 @@ private fun DetailHeader(
                     text = synopsis,
                     style = SlateTheme.typography.bodySynopsis,
                     color = colors.inkSecondary,
-                    maxLines = 3,
+                    // The series header is short; the next episode takes one of its lines
+                    maxLines = if (model.nextEpisodeLabel.isNotBlank() && model.seasons.isNotEmpty()) 2 else 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (model.cast.isNotEmpty()) {
+            // The cast shelf below says it better when the catalogue knows the people
+            if (model.people.isEmpty() && model.cast.isNotEmpty()) {
                 Spacer(Modifier.height(SlateSpace.s8))
                 Text(
                     text = model.cast.take(6).joinToString(" · "),
@@ -405,8 +507,35 @@ private fun DetailHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (model.isUpcoming) {
+                Spacer(Modifier.height(SlateSpace.s8))
+                Text(
+                    text = "It will appear in Library when your playlist adds it.",
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkMuted,
+                )
+            }
             Spacer(Modifier.height(SlateSpace.s16))
+            val trailerButton: @Composable () -> Unit = {
+                if (model.trailerId.isNotBlank()) {
+                    SlateActionButton(onClick = onShowTrailer, modifier = Modifier.focusRequester(trailerRequester)) { ink ->
+                        ActionLabel("Trailer", ink, Icons.Outlined.Movie)
+                    }
+                }
+            }
             SlateActionRow(modifier = Modifier.focusGroup()) {
+                if (model.isUpcoming) {
+                    // Takes the first focus, where Play would
+                    SlateActionButton(onClick = onToggleSave, modifier = Modifier.focusRequester(playRequester)) { ink ->
+                        ActionLabel(
+                            if (model.isSaved) "Reminder set" else "Remind me",
+                            ink,
+                            if (model.isSaved) Icons.Outlined.NotificationsActive else Icons.Outlined.Notifications,
+                        )
+                    }
+                    trailerButton()
+                    return@SlateActionRow
+                }
                 SlateActionButton(
                     onClick = onPlay,
                     modifier = Modifier
@@ -424,6 +553,7 @@ private fun DetailHeader(
                 if (resuming && onStartOver != null) {
                     SlateActionButton(onClick = onStartOver) { ink -> ActionLabel("Start over", ink, Icons.Outlined.Replay) }
                 }
+                trailerButton()
                 SlateActionButton(onClick = onToggleSave) { ink ->
                     ActionLabel(
                         if (model.isSaved) "Saved" else "Save",
