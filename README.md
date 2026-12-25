@@ -9,7 +9,9 @@ Slate is a player. It comes with no channels, playlists or content.
 - **Private:** your library lives on the TV. Sync between TVs is optional and encrypted before it leaves the device
 - **One connection:** Slate opens one stream at a time and never tests streams in the background
 
-Website: [getslate.fyi](https://www.getslate.fyi)
+Website: [getslate.fyi](https://www.getslate.fyi) · [Releases](https://github.com/bostondv/slate/releases) · [What's new](CHANGELOG.md)
+
+![Slate's Home screen, with invented titles](.github/screenshots/home.jpg)
 
 ## Build it
 
@@ -48,9 +50,15 @@ To use TMDB instead, build with `-Pslate.catalogue=tmdb`. Both are described in 
 cd snapshot-builder && python3 -m unittest
 ```
 
+## Contribute
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a vulnerability privately, as in [SECURITY.md](SECURITY.md).
+
 ## Release
 
-`tools/release/build.sh` builds the signed APKs into `dist/`. The version is the newest heading in [CHANGELOG.md](CHANGELOG.md). The signing key lives outside the repo; without it, release builds are signed with your local debug key.
+Add a `## vYYYY.MM.DD - YYYY-MM-DD` heading with its notes at the top of [CHANGELOG.md](CHANGELOG.md) and push it to `main`. The [Release workflow](.github/workflows/release.yml) runs the checks, builds and signs the app, and publishes a GitHub release with those notes, the APK and its checksum. The heading is also the app's version.
+
+To do it by hand, run `tools/release/build.sh`, then `tools/release/publish.sh`. The signing key is never in the repo. Without it you can still build the app, signed with your local debug key.
 
 ## Find your way around
 
@@ -62,6 +70,8 @@ cd snapshot-builder && python3 -m unittest
 ## Licence
 
 Slate is free software under the [GNU General Public License](LICENSE), version 3 or later. You can use, study, change and share it, and anything you distribute that's built from it must be under the same terms.
+
+The whole app is here, including the code that talks to Slate Premium. Premium pays for an optional service, account sync between TVs, that runs on our server. The server's code is not in this repo.
 
 The Slate name, wordmark and symbol in `brand/` are not covered by that licence. Give your own version a different name and logo.
 

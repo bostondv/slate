@@ -47,7 +47,9 @@ Before you say a change is done, fixed, ready or passing, and before you commit,
 - Report each command and whether it passed.
 - A check that fails or cannot run means the work is **not done**, even if the failure predates your change: say so and show the error. Never skip, disable or weaken a check or test to get a pass.
 
-Agents run these themselves; there is no hook or CI that will do it for you.
+Agents run these themselves. CI repeats them on pull requests and before a release; it does not replace running them.
+
+A push to `main` that adds a version heading to `CHANGELOG.md` publishes a release (see the README). Never add one unless you were asked to cut a release. Write its notes for viewers, in plain words: what they will notice, not commit titles.
 
 Required for every code or build change:
 ```bash
