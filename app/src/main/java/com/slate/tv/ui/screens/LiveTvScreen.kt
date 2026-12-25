@@ -1,5 +1,6 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.ui.components.holdsSideways
 import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.progressLine
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -315,7 +316,7 @@ fun LiveTvScreen(
             RowScroll { LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusGroup(),
+                    .holdsSideways(),
                 // Same left edge and spacing as the tabs above
                 contentPadding = PaddingValues(start = SlateSpace.s24, end = SlateSize.edgeEnd, bottom = SlateSpace.s12),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),

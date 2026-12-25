@@ -269,7 +269,7 @@ fun SlateConfirmPanel(
 @Composable
 fun SlateActionRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
-        modifier = modifier.offset(x = -SlateSpace.s14),
+        modifier = modifier.offset(x = -SlateSpace.s14).holdsSideways(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
         content = content,

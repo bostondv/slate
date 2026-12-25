@@ -108,7 +108,7 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 | Row, choice list, bottom panel, confirm, tab, group heading, meta line, empty, loading | `LineKit.kt` | `SlateRow`, `SlateChoiceList`, `SlateBottomPanel`, `SlateConfirmPanel`, `SlateTab`, `GroupHeading`, `MetaLine`, `SlateEmptyState`, `SlateLoadingState`, `SlateSpinner` |
 | Buttons and focusable cards | `SlateFocusable.kt` | `SlateActionButton`, `SlateFocusableCard` |
 | Screen header with tabs | `SubNavBar.kt` | Uppercase name, quiet count, text tabs |
-| Page scrolling | `CalmScroll.kt` | A page moves only when the focused thing isn't fully in view, and only that far. `RowScroll` gives a sideways row the TV's usual motion back |
+| Page scrolling | `CalmScroll.kt` | A page moves only when the focused thing isn't fully in view, and only that far. `RowScroll` gives a sideways row the TV's usual motion back; `holdsSideways` (`SlateFocusable.kt`) keeps Right at the end of a row from jumping to another one |
 | Shelf and its caption line | `ShelfFeed.kt` | One line names the focused card, starting at that card's left edge; its space is always there. Cards carry no text or badges |
 | Cards | `MediaCards.kt` | Poster `112dp` `2:3`; channel card `208dp` `16:9` with logo tile, number and `3dp` red progress; `SizedImage` decodes at card size |
 | Picture with words | `HeroStage.kt` | `heroScrim` draws left and bottom scrims in one pass |

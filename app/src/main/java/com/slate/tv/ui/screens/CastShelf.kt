@@ -1,7 +1,6 @@
 package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.PersonModel
 import com.slate.tv.domain.PersonRole
+import com.slate.tv.ui.components.holdsSideways
 import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.GroupHeading
 import com.slate.tv.ui.components.SizedImage
@@ -109,7 +109,7 @@ internal fun CastShelf(
             .fillMaxWidth()
             .bringIntoViewResponder(wholeShelf)
             .onSizeChanged { shelfSize = it }
-            .focusGroup(),
+            .holdsSideways(),
     ) {
         GroupHeading(title = "Cast", modifier = Modifier.padding(start = startPadding))
         RowScroll { LazyRow(

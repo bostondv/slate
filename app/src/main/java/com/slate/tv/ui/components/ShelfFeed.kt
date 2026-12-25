@@ -3,7 +3,6 @@ package com.slate.tv.ui.components
 import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -222,7 +221,7 @@ fun ShelfRowSection(
                     keeper.onShelfLostFocus()
                 }
             }
-            .focusGroup(),
+            .holdsSideways(),
     ) {
         GroupHeading(
             title = title,

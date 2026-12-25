@@ -2,7 +2,6 @@ package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +72,8 @@ import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.TitleDetailModel
+import com.slate.tv.ui.components.holdsSideways
+import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.IconActionButton
@@ -237,7 +238,7 @@ fun DetailScreen(
                 // The words and buttons first, then the shelves below them
                 val below = BELOW_HEADER.arriving(key = itemKey, whole = restoreRelatedKey != null).last()
                 val faces = remember(model.people) { castFaces(model.people) }
-                CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec) {
+                CompositionLocalProvider(LocalBringIntoViewSpec provides scrollSpec, LocalRailFocusRequester provides null) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
@@ -596,7 +597,7 @@ private fun DetailHeader(
                 }
             }
             // Wider than the words above it
-            SlateActionRow(modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).focusGroup()) {
+            SlateActionRow(modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true)) {
                 if (model.isUpcoming) {
                     // Takes the first focus, where Play would
                     SlateActionButton(onClick = onToggleSave, modifier = Modifier.focusRequester(playRequester)) { ink ->
@@ -677,7 +678,7 @@ private fun EpisodeBrowser(
             state = seasonState,
             modifier = Modifier
                 .focusProperties { enter = { seasonRequester } }
-                .focusGroup(),
+                .holdsSideways(),
             contentPadding = PaddingValues(start = DetailEdge - SlateSpace.s12, end = SlateSize.edgeEnd),
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
         ) {
@@ -699,7 +700,7 @@ private fun EpisodeBrowser(
                         if (it == FocusDirection.Down || it == FocusDirection.Up) episodeRequester else FocusRequester.Default
                     }
                 }
-                .focusGroup(),
+                .holdsSideways(),
             contentPadding = PaddingValues(
                 start = DetailEdge,
                 end = SlateSize.edgeEnd,

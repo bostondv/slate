@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -98,6 +99,22 @@ fun Modifier.rememberAsLastFocused(): Modifier {
 fun Modifier.trapFocus(): Modifier = this
     .focusProperties { exit = { FocusRequester.Cancel } }
     .focusGroup()
+
+/**
+ * For a sideways row. Right at its end stays there; otherwise focus jumps to whatever sits further right, a shelf or
+ * two away, and the page moves with it. Left does the same where there is no rail to open.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun Modifier.holdsSideways(): Modifier {
+    val hasRail = LocalRailFocusRequester.current != null
+    return focusProperties {
+        exit = {
+            val held = it == FocusDirection.Right || (it == FocusDirection.Left && !hasRail)
+            if (held) FocusRequester.Cancel else FocusRequester.Default
+        }
+    }.focusGroup()
+}
 
 /**
  * Held D-pad OK (foundation 1.7 clickables only see short presses). Fires once, as soon as the key repeats; the

@@ -2,6 +2,28 @@
 
 What changed in each release of Slate, newest first. Adding a heading here is what makes a release: see [Release](README.md#release).
 
+## v2026.12.25 - 2026-12-25
+
+**New**
+- Pick a color for any profile, and one of 12 characters for kids.
+- A Featured title on Home, Movies and Series: well rated, recent, and not one you've started. It changes through the day and scrolls away with the page.
+- Subtitles found online appear by themselves when you open Subtitles, sorted by language.
+
+**Changed**
+- Pages hold still when you move left and right, and scroll only when they need to.
+- A title now sits right under the poster you're on, in rows and grids.
+- Continue Watching uses the same posters as everything else, with a bar for how far you got.
+- Smaller, calmer text in the player, Search and lists.
+- Each button in the player opens only its own settings, so nothing hides off to the side.
+- A new tab opens at once, with a spinner while its titles load.
+- Streaming moved into Movies and Series, where each service shows everything your playlist has.
+- A bolder Slate logo, and titles in the same lettering as the website.
+
+**Fixed**
+- Choosing a tab in Movies or Series no longer opens the side menu.
+- The first row of posters is no longer cut off at the top.
+- Rows in Search move smoothly in both directions.
+
 ## v2026.12.24.4 - 2026-12-24
 
 **New**

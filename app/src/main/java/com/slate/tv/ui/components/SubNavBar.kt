@@ -1,6 +1,5 @@
 package com.slate.tv.ui.components
 
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -81,7 +80,7 @@ fun <T> SubNavBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusProperties { enter = { activeTabFocusRequester } }
-                    .focusGroup(),
+                    .holdsSideways(),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
                 // Tabs carry 12dp of their own padding, so their words sit on the left edge
                 contentPadding = PaddingValues(start = SlateSpace.s24, end = SlateSize.edgeEnd),

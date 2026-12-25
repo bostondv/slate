@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.slate.tv.domain.ProfileModel
+import com.slate.tv.ui.components.holdsSideways
 import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.KidsAvatarArt
@@ -250,7 +251,7 @@ private fun ProfileRow(
         SlateRgbBar(Modifier.padding(top = SlateSpace.s14).size(width = 96.dp, height = 4.dp))
         Spacer(Modifier.height(SlateSpace.s32))
         RowScroll { LazyRow(
-            modifier = Modifier.fillMaxWidth().focusGroup(),
+            modifier = Modifier.fillMaxWidth().holdsSideways(),
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s32, Alignment.CenterHorizontally),
             contentPadding = PaddingValues(horizontal = SlateSize.edgeEnd, vertical = SlateSpace.s12),
         ) {
