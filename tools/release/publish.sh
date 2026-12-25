@@ -1,6 +1,6 @@
 #!/bin/bash
 # Puts the files in dist/<version>/ on GitHub as release v<version>, with its notes from CHANGELOG.md.
-# The Release workflow does this for every new version. By hand, it needs the commit to be on main at GitHub.
+# The Release workflow runs this. By hand, it needs the commit to be on main at GitHub.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 VERSION=$(tools/release/notes.sh)

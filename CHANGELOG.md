@@ -1,10 +1,6 @@
 # Changelog
 
-## v2026.12.25.2 - 2026-12-25
-
-- Design rules match the new logo and where red, green and blue go
-
-What changed in each release of Slate, newest first. Adding a heading here is what makes a release: see [Release](README.md#release).
+What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
 ## v2026.12.25 - 2026-12-25
 

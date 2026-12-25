@@ -60,9 +60,15 @@ Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## Release
 
-Add a `## vYYYY.MM.DD - YYYY-MM-DD` heading with its notes at the top of [CHANGELOG.md](CHANGELOG.md) and push it to `main`. The [Release workflow](.github/workflows/release.yml) runs the checks, builds and signs the app, and publishes a GitHub release with those notes, the APK and its checksum. The heading is also the app's version.
+Add a `## vYYYY.MM.DD - YYYY-MM-DD` heading with its notes at the top of [CHANGELOG.md](CHANGELOG.md) and push it to `main`. The heading is also the app's version. Nothing is released until you run:
 
-To do it by hand, run `tools/release/build.sh`, then `tools/release/publish.sh`. The signing key is never in the repo. Without it you can still build the app, signed with your local debug key.
+```bash
+tools/release/release.sh
+```
+
+It shows the notes and asks first. Then the [Release workflow](.github/workflows/release.yml) runs the checks, builds and signs the app, and publishes a GitHub release with those notes, the APK and its checksum. Add `--check` to only see whether it's ready.
+
+To build and publish from your own machine instead, run `tools/release/build.sh`, then `tools/release/publish.sh`. The signing key is never in the repo. Without it you can still build the app, signed with your local debug key.
 
 ## Find your way around
 

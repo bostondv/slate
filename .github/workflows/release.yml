@@ -1,11 +1,9 @@
 name: Release
 
-# A new version heading in CHANGELOG.md on main becomes a GitHub release: checked, built, signed and published
-# with its notes. Run it by hand to try again; a version that is already released is left alone.
+# Turns the newest version heading in CHANGELOG.md into a GitHub release: checked, built, signed and published
+# with its notes. Runs only when started by hand, with tools/release/release.sh. A version that is already
+# released is left alone.
 on:
-  push:
-    branches: [main]
-    paths: [CHANGELOG.md]
   workflow_dispatch:
 
 permissions:

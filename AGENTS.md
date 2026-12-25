@@ -49,7 +49,7 @@ Before you say a change is done, fixed, ready or passing, and before you commit,
 
 Agents run these themselves. CI repeats them on pull requests and before a release; it does not replace running them.
 
-A push to `main` that adds a version heading to `CHANGELOG.md` publishes a release (see the README). Never add one unless you were asked to cut a release. Write its notes for viewers, in plain words: what they will notice, not commit titles.
+Releases are made by hand with `tools/release/release.sh` (see the README). Never run it, start the Release workflow or add a version heading to `CHANGELOG.md` unless you were asked to cut a release. Write its notes for viewers, in plain words: what they will notice, not commit titles.
 
 Required for every code or build change:
 ```bash
