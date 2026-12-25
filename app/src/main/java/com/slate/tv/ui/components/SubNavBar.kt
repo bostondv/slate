@@ -77,7 +77,7 @@ fun <T> SubNavBar(
         }
         Spacer(modifier = Modifier.height(SlateSpace.s12))
         if (tabs.isNotEmpty()) {
-            LazyRow(
+            RowScroll { LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusProperties { enter = { activeTabFocusRequester } }
@@ -92,11 +92,12 @@ fun <T> SubNavBar(
                         label = tab.label,
                         selected = selected,
                         accentHex = tab.accentHex,
+                        brandLine = true,
                         onClick = { onSelectTab(tab.id) },
                         modifier = if (selected) Modifier.focusRequester(activeTabFocusRequester) else Modifier,
                     )
                 }
-            }
+            } }
         }
         Spacer(modifier = Modifier.height(SlateSpace.s16))
     }

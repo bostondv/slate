@@ -37,7 +37,7 @@ import com.slate.tv.ui.components.bringWhole
 import com.slate.tv.ui.components.HeroStageHeight
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
-import com.slate.tv.ui.components.SlatePlaceholderShelves
+import com.slate.tv.ui.components.SlateSpinner
 import com.slate.tv.ui.components.SlateSyncStatusStrip
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.stateFor
@@ -191,7 +191,7 @@ fun HomeScreen(
     ) {
         when {
             isLoading && rows.isEmpty() -> {
-                SlatePlaceholderShelves(topSpace = 264)
+                SlateSpinner()
             }
 
             rows.isEmpty() -> {

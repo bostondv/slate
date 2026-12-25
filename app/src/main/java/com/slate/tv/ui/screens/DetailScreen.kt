@@ -73,6 +73,7 @@ import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.TitleDetailModel
+import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.IconActionButton
 import com.slate.tv.ui.components.LocalFocusMemory
@@ -672,7 +673,7 @@ private fun EpisodeBrowser(
     val seasonState = remember { LazyListState((seasons.indexOf(selectedSeason) - 2).coerceAtLeast(0)) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        LazyRow(
+        RowScroll { LazyRow(
             state = seasonState,
             modifier = Modifier
                 .focusProperties { enter = { seasonRequester } }
@@ -688,8 +689,8 @@ private fun EpisodeBrowser(
                     modifier = if (season == selectedSeason) Modifier.focusRequester(seasonRequester) else Modifier,
                 )
             }
-        }
-        LazyRow(
+        } }
+        RowScroll { LazyRow(
             state = rowState,
             modifier = Modifier
                 // Only for arriving by D-pad: a closing menu returns to the card it came from
@@ -719,7 +720,7 @@ private fun EpisodeBrowser(
                     },
                 )
             }
-        }
+        } }
     }
 }
 

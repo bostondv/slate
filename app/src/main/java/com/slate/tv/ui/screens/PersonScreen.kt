@@ -35,6 +35,7 @@ import com.slate.tv.domain.PersonDetailModel
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
+import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateLoadingState
@@ -145,7 +146,7 @@ private fun PersonShelves(
         return
     }
 
-    LazyColumn(
+    CalmScroll(after = SlateSpace.s18) { LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
@@ -166,7 +167,7 @@ private fun PersonShelves(
                 )
             }
         }
-    }
+    } }
 }
 
 @Composable

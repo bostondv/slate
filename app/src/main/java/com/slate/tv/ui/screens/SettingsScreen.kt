@@ -481,7 +481,7 @@ fun SettingsScreen(
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Text(
-                text = "Settings",
+                text = "SETTINGS",
                 style = SlateTheme.typography.screenTitle,
                 color = colors.inkPrimary,
                 modifier = Modifier.padding(start = SlateSize.edgeStart, top = SlateSize.edgeTop),

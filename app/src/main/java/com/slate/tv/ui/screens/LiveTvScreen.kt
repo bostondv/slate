@@ -1,5 +1,6 @@
 package com.slate.tv.ui.screens
 
+import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.progressLine
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.offset
@@ -311,7 +312,7 @@ fun LiveTvScreen(
         )
 
         if (selectedSubTab == LiveSubTab.CATEGORIES && categories.isNotEmpty()) {
-            LazyRow(
+            RowScroll { LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusGroup(),
@@ -335,7 +336,7 @@ fun LiveTvScreen(
                         },
                     )
                 }
-            }
+            } }
         }
 
         val kidsEmptyTitle = "No Channels Yet"

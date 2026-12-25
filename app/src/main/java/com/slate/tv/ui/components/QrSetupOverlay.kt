@@ -85,8 +85,9 @@ fun QrSetupOverlay(
         }
     }
 
+    Box(modifier) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
             .onFocusChanged { overlayHasFocus = it.hasFocus }
@@ -116,7 +117,7 @@ fun QrSetupOverlay(
                     resetPinOf != null -> "Reset $resetPinOf's PIN"
                     isBackupMode -> "Back up or restore"
                     else -> "Add your playlist"
-                },
+                }.uppercase(),
                 style = SlateTheme.typography.displayHero,
                 color = colors.inkPrimary,
             )
@@ -187,6 +188,9 @@ fun QrSetupOverlay(
                 }
             }
         }
+    }
+    // The first thing a new viewer sees: the colours across the top, as on the TV's own app banner
+    SlateRgbBar(Modifier.fillMaxWidth().height(5.dp))
     }
 }
 

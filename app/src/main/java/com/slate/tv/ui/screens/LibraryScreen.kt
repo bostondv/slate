@@ -22,9 +22,10 @@ import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
+import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
-import com.slate.tv.ui.components.SlatePlaceholderShelves
+import com.slate.tv.ui.components.SlateSpinner
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.formatCount
@@ -112,14 +113,14 @@ fun LibraryScreen(
 
         val loaded = shelves
         when {
-            loaded == null -> SlatePlaceholderShelves()
+            loaded == null -> SlateSpinner()
             loaded.isEmpty() -> SlateEmptyState(
                 title = "Nothing saved yet",
                 subtitle = "What you start, save or mark as a favorite channel shows up here.",
             )
             else -> {
                 val opened = loaded.arriving(key = Unit, whole = lastPlayedKey != null)
-                LazyColumn(
+                CalmScroll(after = SlateSpace.s18) { LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
@@ -140,7 +141,7 @@ fun LibraryScreen(
                             topMargin = SlateSpace.s4,
                         )
                     }
-                }
+                } }
             }
         }
     }

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,18 +68,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.slate.tv.domain.ProfileModel
+import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.KidsAvatarArt
 import com.slate.tv.ui.components.KidsAvatarCharacter
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateActionRow
 import com.slate.tv.ui.components.SlateConfirmPanel
+import com.slate.tv.ui.components.SlateRgbBar
 import com.slate.tv.ui.components.SlateRow
 import com.slate.tv.ui.components.SlateTab
 import com.slate.tv.ui.components.kidsCharacter
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+
+/** Most characters are drawn in this colour, so it isn't offered behind them. */
+private const val BONE = 0xFFF4F2ECL
 
 private val ProfileAccentPresets = listOf(
     0xFF3B82F6L to "Blue",
@@ -89,7 +95,7 @@ private val ProfileAccentPresets = listOf(
     0xFF06B6D4L to "Cyan",
     0xFFEC4899L to "Pink",
     0xFFF97316L to "Orange",
-    0xFFF4F2ECL to "Bone",
+    BONE to "Bone",
 )
 
 private const val PROFILE_NAME_MAX = 24
@@ -237,12 +243,13 @@ private fun ProfileRow(
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = if (managing) "Manage profiles" else "Who's watching?",
+            text = if (managing) "MANAGE PROFILES" else "WHO’S WATCHING?",
             style = SlateTheme.typography.displayHero,
             color = colors.inkPrimary,
         )
+        SlateRgbBar(Modifier.padding(top = SlateSpace.s14).size(width = 96.dp, height = 4.dp))
         Spacer(Modifier.height(SlateSpace.s32))
-        LazyRow(
+        RowScroll { LazyRow(
             modifier = Modifier.fillMaxWidth().focusGroup(),
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s32, Alignment.CenterHorizontally),
             contentPadding = PaddingValues(horizontal = SlateSize.edgeEnd, vertical = SlateSpace.s12),
@@ -276,7 +283,7 @@ private fun ProfileRow(
                     }
                 }
             }
-        }
+        } }
         Spacer(Modifier.height(SlateSpace.s32))
         Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8)) {
             if (canManage) {
@@ -325,10 +332,14 @@ private fun LookChoice(
         Box(Modifier.fillMaxSize().clip(CircleShape)) { picture() }
         if (selected) {
             Box(
-                modifier = Modifier.align(Alignment.BottomEnd).size(16.dp).background(colors.ctaPrimaryBg, CircleShape),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(16.dp)
+                    .background(colors.ctaPrimaryBg, CircleShape)
+                    .border(SlateSize.focusGap, colors.canvas, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.ctaPrimaryInk, modifier = Modifier.size(12.dp))
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.ctaPrimaryInk, modifier = Modifier.size(11.dp))
             }
         }
     }
@@ -356,9 +367,10 @@ private fun LookPicker(
                 }
             }
         }
-        val inUse = ProfileAccentPresets.firstOrNull { it.first == accentHex } ?: ProfileAccentPresets.first()
+        val offered = ProfileAccentPresets.filterNot { isKids && it.first == BONE }
+        val inUse = offered.firstOrNull { it.first == accentHex } ?: offered.first()
         Row(Modifier.focusGroup(), horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14)) {
-            ProfileAccentPresets.forEach { preset ->
+            offered.forEach { preset ->
                 val (hex, label) = preset
                 LookChoice(
                     label = label,
@@ -642,7 +654,10 @@ private fun CreateProfile(
         if (runCatching { presetRequester.requestFocus() }.isFailure) focusManager.moveFocus(FocusDirection.Down)
     }
     var character by remember { mutableStateOf(KidsAvatarCharacter.ROCKET.name) }
-    val chooseKids: () -> Unit = { isKids = true }
+    val chooseKids: () -> Unit = {
+        isKids = true
+        if (accent == BONE) accent = ProfileAccentPresets.first().first
+    }
     val resolvedName = name.trim().ifEmpty { if (isKids) "Kids" else defaultName }
 
     ProfileColumns("Add a profile", resolvedName, isKids, accent, character, previewSize = 160.dp) {

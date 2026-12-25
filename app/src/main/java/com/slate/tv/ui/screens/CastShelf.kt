@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.PersonModel
 import com.slate.tv.domain.PersonRole
+import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.GroupHeading
 import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.SlateFocusableCard
@@ -111,7 +112,7 @@ internal fun CastShelf(
             .focusGroup(),
     ) {
         GroupHeading(title = "Cast", modifier = Modifier.padding(start = startPadding))
-        LazyRow(
+        RowScroll { LazyRow(
             state = rowState,
             contentPadding = PaddingValues(
                 start = startPadding,
@@ -149,6 +150,6 @@ internal fun CastShelf(
                     )
                 }
             }
-        }
+        } }
     }
 }

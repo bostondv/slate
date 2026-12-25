@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.slate.tv.domain.EpisodeModel
+import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
@@ -54,10 +55,13 @@ internal fun <T> PlayerRail(
         if (state.tab >= 0) tabState.scrollToItem((state.tab - 2).coerceAtLeast(0))
     }
     LaunchedEffect(state.tab, state.item, cards.size) {
-        if (state.item >= 0) cardState.scrollToItem((state.item - 1).coerceAtLeast(0))
+        // Focus brings the row along smoothly. Only a card too far off to exist yet needs a jump.
+        if (state.item >= 0 && cardState.layoutInfo.visibleItemsInfo.none { it.index == state.item }) {
+            cardState.scrollToItem((state.item - 1).coerceAtLeast(0))
+        }
     }
     Column(modifier = modifier.padding(bottom = SlateSpace.s36)) {
-        LazyRow(
+        RowScroll { LazyRow(
             state = tabState,
             contentPadding = PaddingValues(horizontal = SlateSpace.s36),
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
@@ -70,8 +74,8 @@ internal fun <T> PlayerRail(
                     onClick = { onTab(index) },
                 )
             }
-        }
-        LazyRow(
+        } }
+        RowScroll { LazyRow(
             state = cardState,
             modifier = Modifier.fillMaxWidth().padding(top = SlateSpace.s18),
             contentPadding = PaddingValues(horizontal = SlateSpace.s48),
@@ -88,7 +92,7 @@ internal fun <T> PlayerRail(
                     card(item, focused)
                 }
             }
-        }
+        } }
     }
 }
 

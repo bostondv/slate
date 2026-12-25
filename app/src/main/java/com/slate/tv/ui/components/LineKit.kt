@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -291,6 +292,8 @@ fun SlateTab(
     modifier: Modifier = Modifier,
     accentHex: Long? = null,
     enabled: Boolean = true,
+    /** The line under a page's own tabs carries the brand colours; tabs further in stay plain. */
+    brandLine: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     val interaction = remember { MutableInteractionSource() }
@@ -308,7 +311,14 @@ fun SlateTab(
                 if (selected && !focused) {
                     val y = size.height - 1.dp.toPx()
                     val inset = 12.dp.toPx()
-                    drawLine(colors.inkPrimary, Offset(inset, y), Offset(size.width - inset, y), 2.dp.toPx())
+                    if (brandLine) {
+                        val third = (size.width - inset * 2f) / 3f
+                        listOf(colors.rgbRed, colors.rgbGreen, colors.rgbBlue).forEachIndexed { i, color ->
+                            drawLine(color, Offset(inset + third * i, y), Offset(inset + third * (i + 1), y), 2.dp.toPx())
+                        }
+                    } else {
+                        drawLine(colors.inkPrimary, Offset(inset, y), Offset(size.width - inset, y), 2.dp.toPx())
+                    }
                 }
             }
             .then(if (enabled) Modifier.rememberAsLastFocused() else Modifier)
@@ -452,47 +462,13 @@ fun SlateSpinner(modifier: Modifier = Modifier) {
     }
 }
 
-/** A quiet line at the bottom left while something with no known layout loads. */
+/** The spinner, with [message] read out rather than shown. */
 @Composable
 fun SlateLoadingState(
     message: String = "Loading…",
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(start = SlateSize.edgeStart, bottom = SlateSize.edgeBottom),
-        contentAlignment = Alignment.BottomStart,
-    ) {
-        Text(text = message, style = SlateTheme.typography.metaTabular, color = SlateTheme.colors.inkMuted)
-    }
-}
-
-/** Matte shapes where the shelves will be. No shimmer, no spinner. */
-@Composable
-fun SlatePlaceholderShelves(modifier: Modifier = Modifier, shelves: Int = 2, topSpace: Int = 0) {
-    val fill = SlateTheme.colors.cardElevated
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .drawBehind {
-                val x = SlateSize.edgeStart.toPx()
-                val w = SlateSize.posterWidth.toPx()
-                val h = w * 1.5f
-                val gap = SlateSize.posterGap.toPx()
-                var y = topSpace.dp.toPx()
-                repeat(shelves) {
-                    drawRect(fill, Offset(x, y + 4.dp.toPx()), androidx.compose.ui.geometry.Size(160.dp.toPx(), 14.dp.toPx()))
-                    y += 36.dp.toPx()
-                    var left = x
-                    while (left < size.width) {
-                        drawRect(fill, Offset(left, y), androidx.compose.ui.geometry.Size(w, h))
-                        left += w + gap
-                    }
-                    y += h + 44.dp.toPx()
-                }
-            },
-    ) {}
+    SlateSpinner(modifier.semantics { stateDescription = message })
 }
 
 private val rememberedTabs = mutableMapOf<String, Any>()
