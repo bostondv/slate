@@ -79,7 +79,10 @@ class DefaultAccountRepository(
     /** Watches the database and sends changes shortly after they settle. Call once. */
     fun start(quietMs: Long = 15_000, maxWaitMs: Long = 120_000) {
         val observer = object : InvalidationTracker.Observer(
-            arrayOf("playlists", "profiles", "watch_history", "saved_items", "channel_prefs", "kids_live_allow"),
+            arrayOf(
+                "playlists", "profiles", "watch_history", "saved_items", "channel_prefs", "kids_live_allow",
+                "custom_groups", "custom_group_channels",
+            ),
         ) {
             override fun onInvalidated(tables: Set<String>) = noteLocalChange()
         }

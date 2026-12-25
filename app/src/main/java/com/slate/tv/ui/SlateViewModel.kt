@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.domain.ChannelListRef
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.LiveCardModel
@@ -97,6 +98,9 @@ class SlateViewModel(
     val uiState: StateFlow<SlateUiState> = _uiState.asStateFlow()
 
     private var cachedLiveChannels: List<LiveCardModel> = emptyList()
+    /** The list channel up/down is stepping through. */
+    var channelList = ChannelListRef(LiveSubTab.ALL)
+        private set
     private var progressSaveJob: Job? = null
     private var favoritesChanged = false
 
@@ -260,7 +264,7 @@ class SlateViewModel(
     }
 
     fun closeKidsLiveEditor() {
-        cachedLiveChannels = emptyList()
+        forgetChannelList()
         _uiState.update { it.copy(kidsLiveEditor = null, refreshNonce = it.refreshNonce + 1) }
     }
 
@@ -348,7 +352,7 @@ class SlateViewModel(
     }
 
     private fun applyProfileSwitched(target: ProfileModel) {
-        cachedLiveChannels = emptyList()
+        forgetChannelList()
         _uiState.update { state ->
             val nextDestination = if (target.isKids && state.activeDestination == NavDestination.SETTINGS) {
                 NavDestination.HOME
@@ -396,7 +400,7 @@ class SlateViewModel(
             if (deleted) {
                 if (wasActive) {
                     repository.switchProfile(1L, null)
-                    cachedLiveChannels = emptyList()
+                    forgetChannelList()
                 }
                 _uiState.update {
                     it.copy(
@@ -469,8 +473,30 @@ class SlateViewModel(
         _uiState.update { it.copy(lastPlayedKey = null) }
     }
 
-    fun updateCachedLiveChannels(channels: List<LiveCardModel>) {
+    fun updateCachedLiveChannels(channels: List<LiveCardModel>, list: ChannelListRef = ChannelListRef(LiveSubTab.ALL)) {
         cachedLiveChannels = channels
+        channelList = list
+    }
+
+    private fun forgetChannelList() = updateCachedLiveChannels(emptyList())
+
+    /** The list's channels, or every channel when the list no longer has [channelKey]. */
+    private suspend fun loadChannelList(channelKey: String) {
+        if (cachedLiveChannels.isEmpty()) {
+            cachedLiveChannels = repository.getLiveChannels(channelList.subTab, channelList.categoryKey)
+        }
+        if (channelList.subTab != LiveSubTab.ALL && cachedLiveChannels.none { it.channelKey == channelKey }) {
+            updateCachedLiveChannels(repository.getLiveChannels(LiveSubTab.ALL))
+        }
+    }
+
+    /** A favorite picked outside Live TV: channel up/down then steps through the favorites. */
+    fun playFavorite(channelKey: String) {
+        viewModelScope.launch {
+            val list = ChannelListRef(LiveSubTab.FAVORITES)
+            updateCachedLiveChannels(repository.getLiveChannels(list.subTab), list)
+            playLive(channelKey)
+        }
     }
 
     fun loadDevEnvPlaylist() {
@@ -553,9 +579,7 @@ class SlateViewModel(
 
     fun playLive(channelKey: String) {
         viewModelScope.launch {
-            if (cachedLiveChannels.isEmpty()) {
-                cachedLiveChannels = repository.getLiveChannels(LiveSubTab.ALL)
-            }
+            loadChannelList(channelKey)
             val request = repository.buildPlaybackRequestForLive(channelKey)
             if (request != null) {
                 _uiState.update {
@@ -611,7 +635,7 @@ class SlateViewModel(
         )
     }
 
-    /** Channel up and down follow the last list seen; call when what belongs in it changed. */
+    /** Channel up and down follow the last list seen; call when what belongs in it, or its order, changed. */
     fun forgetChannelOrder() {
         cachedLiveChannels = emptyList()
     }
@@ -620,9 +644,7 @@ class SlateViewModel(
         val current = _uiState.value.activePlayback ?: return
         val currentKey = current.liveChannel?.channelKey ?: current.itemKey
         viewModelScope.launch {
-            if (cachedLiveChannels.isEmpty()) {
-                cachedLiveChannels = repository.getLiveChannels(LiveSubTab.ALL)
-            }
+            if (cachedLiveChannels.isEmpty()) loadChannelList(currentKey)
             if (cachedLiveChannels.isEmpty()) return@launch
             val currentIdx = cachedLiveChannels.indexOfFirst { it.channelKey == currentKey }
             val nextIdx = if (currentIdx < 0) {

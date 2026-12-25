@@ -47,6 +47,10 @@ import com.slate.tv.domain.KidsLiveEditorModel
 import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.LiveCuration
+import com.slate.tv.domain.ChannelPickerModel
+import com.slate.tv.domain.OwnGroupModel
+import com.slate.tv.domain.inChosenOrder
+import com.slate.tv.domain.ownGroupId
 import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
@@ -119,6 +123,7 @@ class SlateRepository(
     private val searchDao = database.searchDao()
     private val profileDao = database.profileDao()
     private val channelPrefsDao = database.channelPrefsDao()
+    private val channelLists = ChannelListStore(database)
     private val kidsLiveAllowDao = database.kidsLiveAllowDao()
     private val titles = TitleLinks(database)
     private val titleExtras = TitleExtrasStore(database)
@@ -682,6 +687,7 @@ class SlateRepository(
                 affinities = affinities,
                 nowEpochMs = nowMs,
                 localHourOfDay = localHour,
+                favoriteOrder = channelLists.favoriteOrder(builtFor),
                 playlistCategories = if (noCatalogue && !isKids) {
                     vodDao.getAllActiveNonEmptyCategories("MOVIE") + vodDao.getAllActiveNonEmptyCategories("SERIES")
                 } else {
@@ -903,7 +909,7 @@ class SlateRepository(
             var movies = neededItems.filter { it.mediaType == "MOVIE" }
             var series = neededItems.filter { it.mediaType == "SERIES" }
             var channels = if (subTab == LibrarySubTab.FAV_CHANNELS) {
-                liveDao.getActiveFavoriteChannels(profileId)
+                channelLists.favoritesInOrder(profileId)
             } else {
                 emptyList()
             }
@@ -960,7 +966,8 @@ class SlateRepository(
             val categories = liveDao.getAllActiveCategories()
             if (!isKidsProfileActive()) {
                 val hidden = hiddenGroups()
-                return@withContext if (hidden.isEmpty()) categories else categories.filterNot { it.name in hidden }
+                val shown = if (hidden.isEmpty()) categories else categories.filterNot { it.name in hidden }
+                return@withContext channelLists.categories(profileId) + shown
             }
             val allowlist = kidsAllowlist()
             val visible = liveDao.getAllActiveChannels(profileId)
@@ -1001,6 +1008,52 @@ class SlateRepository(
             cachedHomeFeed = null
         }
 
+    override suspend fun orderFavorites(channelKeys: List<String>) = withContext(Dispatchers.IO) {
+        if (!isKidsProfileActive()) channelLists.orderFavorites(profileId, channelKeys)
+    }
+
+    override suspend fun getOwnGroups(): List<OwnGroupModel> = withContext(Dispatchers.IO) {
+        if (isKidsProfileActive()) emptyList() else channelLists.groups(profileId)
+    }
+
+    override suspend fun createOwnGroup(name: String): Long? = withContext(Dispatchers.IO) {
+        if (isKidsProfileActive()) null else channelLists.create(profileId, name)
+    }
+
+    override suspend fun renameOwnGroup(groupId: Long, name: String) = withContext(Dispatchers.IO) {
+        if (!isKidsProfileActive()) channelLists.rename(profileId, groupId, name)
+    }
+
+    override suspend fun deleteOwnGroup(groupId: Long) = withContext(Dispatchers.IO) {
+        if (!isKidsProfileActive()) channelLists.delete(profileId, groupId)
+    }
+
+    override suspend fun moveOwnGroup(groupId: Long, up: Boolean) = withContext(Dispatchers.IO) {
+        if (!isKidsProfileActive()) channelLists.move(profileId, groupId, up)
+    }
+
+    override suspend fun setInOwnGroup(groupId: Long, channelKey: String, member: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            !isKidsProfileActive() && channelLists.setMember(profileId, groupId, channelKey, member)
+        }
+
+    override suspend fun orderOwnGroup(groupId: Long, channelKeys: List<String>) = withContext(Dispatchers.IO) {
+        if (!isKidsProfileActive()) channelLists.orderGroup(profileId, groupId, channelKeys)
+    }
+
+    /** Hidden groups are listed too: picking a channel by name says more than hiding its group. */
+    override suspend fun getChannelPicker(): ChannelPickerModel = withContext(Dispatchers.IO) {
+        if (isKidsProfileActive()) return@withContext ChannelPickerModel()
+        val channels = liveDao.getAllActiveChannels(profileId)
+            .filterNot { it.isDead || LiveCuration.isAdult(it.categoryName, it.name) }
+        ChannelPickerModel(
+            categories = pickerCategories(channels),
+            channels = channels.map {
+                KidsLiveChannelModel(KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId), it.toGuideChannel())
+            },
+        )
+    }
+
     override suspend fun getLiveChannels(subTab: LiveSubTab, categoryId: String?): List<LiveCardModel> {
         if (subTab != LiveSubTab.ALL) return readLiveChannels(subTab, categoryId)
         val builtFor = profileId
@@ -1024,11 +1077,14 @@ class SlateRepository(
             val builtFor = profileId
             val generation = kidsAllowGeneration.get()
             val isKids = isKidsProfileActive()
+            val ownGroup = ownGroupId(categoryId).takeIf { subTab == LiveSubTab.CATEGORIES }
             var channels = when (subTab) {
-                LiveSubTab.FAVORITES -> liveDao.getActiveFavoriteChannels(profileId)
+                LiveSubTab.FAVORITES -> channelLists.favoritesInOrder(profileId)
                 LiveSubTab.RECENT -> liveDao.getActiveRecentChannels(profileId, limit = 60)
                 LiveSubTab.CATEGORIES -> {
-                    if (!categoryId.isNullOrBlank()) {
+                    if (ownGroup != null) {
+                        channelLists.channels(profileId, ownGroup)
+                    } else if (!categoryId.isNullOrBlank()) {
                         val (playlistId, id) = CategoryKey.parse(categoryId)
                         liveDao.getActiveChannelsByCategory(profileId, id, playlistId)
                     } else {
@@ -1040,7 +1096,7 @@ class SlateRepository(
             if (isKids) {
                 val allowlist = kidsAllowlist()
                 channels = channels.filter { KidsFilter.isSafeLiveForKids(it, allowlist) }
-            } else if (subTab != LiveSubTab.FAVORITES && subTab != LiveSubTab.RECENT) {
+            } else if (subTab != LiveSubTab.FAVORITES && subTab != LiveSubTab.RECENT && ownGroup == null) {
                 channels = channels.withoutHiddenGroups()
             }
             if (channels.isEmpty()) return@withContext emptyList()
@@ -1367,8 +1423,10 @@ class SlateRepository(
                 }
                 .withoutHiddenGroups()
         }
+        val order = channelLists.favoriteOrder(profileId)
         guideChannels
             .filterNot { LiveCuration.isAdult(it.categoryName, it.name) }
+            .inChosenOrder { if (it.isFavorite) order[it.channelKey] ?: 0 else 0 }
             .map { it.toGuideChannel() }
     }
 
@@ -1681,6 +1739,7 @@ class SlateRepository(
                 liveDao.deleteChannelsForPlaylist(playlistId)
                 liveDao.deleteCategoriesForPlaylist(playlistId)
                 kidsLiveAllowDao.deleteForPlaylist(playlistId)
+                database.customGroupDao().deleteChannelsForPlaylist(playlistId)
                 playlistDao.deleteById(playlistId)
             }
             cachedHomeFeed = null
@@ -1786,6 +1845,8 @@ class SlateRepository(
             database.withTransaction {
                 profileDao.delete(profileId)
                 channelPrefsDao.deleteForProfile(profileId)
+                database.customGroupDao().deleteChannelsForProfile(profileId)
+                database.customGroupDao().deleteGroupsForProfile(profileId)
                 kidsLiveAllowDao.deleteForProfile(profileId)
                 watchHistoryDao.deleteForProfile(profileId)
                 savedItemDao.deleteForProfile(profileId)
@@ -1853,11 +1914,21 @@ class SlateRepository(
         if (profileDao.get(profileId)?.isKids != true) return@withContext KidsLiveEditorModel()
         val channels = liveDao.getAllActiveChannels(profileId)
             .filterNot { it.isDead || LiveCuration.isAdult(it.categoryName, it.name) }
+        KidsLiveEditorModel(
+            categories = pickerCategories(channels),
+            channels = channels.map {
+                KidsLiveChannelModel(KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId), it.toGuideChannel())
+            },
+            allowlist = kidsAllowlist(profileId),
+        )
+    }
+
+    /** Derived from channels so a playlist whose category list failed to sync is still listed. */
+    private suspend fun pickerCategories(channels: List<LiveChannelEntity>): List<KidsLiveCategoryModel> {
         val order = liveDao.getAllActiveCategories()
             .withIndex()
             .associate { (index, c) -> KidsLiveAllowlist.categoryKey(c.playlistId, c.categoryId) to index }
-        // Derived from channels so a playlist whose category list failed to sync is still editable
-        val categories = channels
+        return channels
             .distinctBy { KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId) }
             .map {
                 KidsLiveCategoryModel(
@@ -1868,13 +1939,6 @@ class SlateRepository(
                 )
             }
             .sortedBy { order[it.key] ?: Int.MAX_VALUE }
-        KidsLiveEditorModel(
-            categories = categories,
-            channels = channels.map {
-                KidsLiveChannelModel(KidsLiveAllowlist.categoryKey(it.playlistId, it.categoryId), it.toGuideChannel())
-            },
-            allowlist = kidsAllowlist(profileId),
-        )
     }
 
     private suspend fun setKidsAllow(entry: KidsLiveAllowEntity, approved: Boolean) {
@@ -2037,11 +2101,13 @@ class SlateRepository(
                                     put("isFavorite", cp.isFavorite)
                                     put("lastWatchedAtMs", cp.lastWatchedAtMs)
                                     put("watchCount", cp.watchCount)
+                                    put("favoriteOrder", cp.favoriteOrder)
                                 },
                             )
                         }
                     },
                 )
+                put("customGroups", channelLists.export())
                 put(
                     "kidsLiveAllow",
                     JSONArray().apply {
@@ -2210,9 +2276,15 @@ class SlateRepository(
                                     isFavorite = obj.optBoolean("isFavorite", false),
                                     lastWatchedAtMs = obj.optLong("lastWatchedAtMs", 0L),
                                     watchCount = obj.optInt("watchCount", 0),
+                                    favoriteOrder = obj.optInt("favoriteOrder", 0),
                                 ),
                             )
                         }
+                    }
+
+                    root.optJSONArray("customGroups")?.let { groups ->
+                        val profileIds = (0 until (profilesArr?.length() ?: 0)).map { profilesArr!!.getJSONObject(it).getLong("id") }
+                        channelLists.restore(groups, profileIds, restoredPlaylistIds)
                     }
 
                     val allowArr = root.optJSONArray("kidsLiveAllow")

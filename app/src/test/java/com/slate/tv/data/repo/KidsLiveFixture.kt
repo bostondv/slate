@@ -101,5 +101,11 @@ class KidsLiveFixture {
         )
     }
 
+    /** The provider stops listing a channel. */
+    suspend fun drop(streamId: String) {
+        channels.removeAll { it.first == streamId }
+        sync()
+    }
+
     fun close() = database.close()
 }

@@ -7,6 +7,7 @@
 - Sidebar → `Library`.
 
 ## D-pad & runtime checks
+- **Favorite channels:** follow the order set in Live TV → Favorites; channel up/down from one steps through the favorites in that order.
 - **Profile isolation:** Switching between Adult and Kids profiles isolates `Continue Watching`, `Saved`, `History`, and `Channels` completely.
 - **Direct `Continue Watching` resume:** Clicking a `Continue Watching` item resumes playback immediately at the saved timestamp; exiting playback updates progress and returns focus to that card (the first card if the title finished). Holding OK opens Detail. `History` cards open Detail.
 - **Round-trip persistence:**

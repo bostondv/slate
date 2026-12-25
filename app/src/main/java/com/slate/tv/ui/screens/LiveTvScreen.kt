@@ -24,7 +24,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import com.slate.tv.domain.ChannelListRef
+import com.slate.tv.domain.MAX_GROUP_NAME
+import com.slate.tv.domain.OwnGroupModel
+import com.slate.tv.domain.moved
+import com.slate.tv.domain.ownGroupId
+import com.slate.tv.ui.components.onHeldSelect
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
@@ -98,7 +109,7 @@ fun LiveTvScreen(
     refreshNonce: Int,
     onPlayLive: (String) -> Unit,
     onOpenVod: (String) -> Unit,
-    onChannelsUpdated: (List<LiveCardModel>) -> Unit,
+    onChannelsUpdated: (List<LiveCardModel>, ChannelListRef) -> Unit,
     onPlayRequest: (PlaybackRequest) -> Unit = {},
     /** Opens the parent channel picker (behind the PIN). Null when no one can unlock it from here. */
     onManageKidsChannels: (() -> Unit)? = null,
@@ -132,7 +143,27 @@ fun LiveTvScreen(
 
     var categoriesLoaded by remember { mutableStateOf(false) }
 
+    var ownGroups by remember { mutableStateOf<List<OwnGroupModel>>(emptyList()) }
+    var movingKey by remember { mutableStateOf<String?>(null) }
+    var beforeMove by remember { mutableStateOf<List<LiveCardModel>>(emptyList()) }
+    var menuFor by remember { mutableStateOf<LiveCardModel?>(null) }
+    var groupingFor by remember { mutableStateOf<LiveCardModel?>(null) }
+    var namingGroup by remember { mutableStateOf(false) }
+    var pickingFor by remember { mutableStateOf<Long?>(null) }
+    // Where focus goes once a menu has closed: that channel, "" for whatever the list has
+    var returnTo by remember { mutableStateOf<String?>(null) }
+    val selectedChip = remember { FocusRequester() }
+    val emptyRequester = remember { FocusRequester() }
+
+    val category = selectedCategory(categories, selectedCategoryKey).takeIf { selectedSubTab == LiveSubTab.CATEGORIES }
+    val ownGroup = ownGroupId(category?.key)
+    val currentList = ChannelListRef(selectedSubTab, category?.key)
+    val orderable = !isKidsProfile && currentList.isOwn
+    // Fresh scroll position per list
+    val channelListState = remember(selectedSubTab, selectedCategoryKey) { LazyListState() }
+
     LaunchedEffect(syncProgress.lastSyncMs, refreshNonce) {
+        ownGroups = repository.getOwnGroups()
         val loadedCategories = repository.getLiveCategories()
         categories = loadedCategories
         selectedCategoryKey = selectedCategory(loadedCategories, selectedCategoryKey)?.key
@@ -140,9 +171,13 @@ fun LiveTvScreen(
     }
 
     LaunchedEffect(selectedSubTab, selectedCategoryKey, categoriesLoaded, syncProgress.lastSyncMs, refreshNonce) {
+        movingKey = null
         if (selectedSubTab == LiveSubTab.GUIDE) {
             // Guide zapping steps through every channel, not whichever category was browsed last
-            onChannelsUpdated(repository.getLiveChannels(subTab = LiveSubTab.ALL, categoryId = null))
+            onChannelsUpdated(
+                repository.getLiveChannels(subTab = LiveSubTab.ALL, categoryId = null),
+                ChannelListRef(LiveSubTab.ALL),
+            )
             return@LaunchedEffect
         }
         if (selectedSubTab == LiveSubTab.CATEGORIES && !categoriesLoaded) return@LaunchedEffect
@@ -155,14 +190,97 @@ fun LiveTvScreen(
             categoryId = category?.key,
         )
         channels = loaded
-        onChannelsUpdated(loaded)
+        onChannelsUpdated(loaded, ChannelListRef(selectedSubTab, category?.key))
         selectedChannel = loaded.firstOrNull { it.channelKey == selectedChannel?.channelKey }
             ?: loaded.firstOrNull()
         isLoading = false
     }
 
+    /** Replaces the list, keeping the selection or its neighbour. */
+    fun show(next: List<LiveCardModel>) {
+        val index = channels.indexOfFirst { it.channelKey == selectedChannel?.channelKey }
+        channels = next
+        selectedChannel = next.firstOrNull { it.channelKey == selectedChannel?.channelKey }
+            ?: next.getOrNull(index.coerceIn(0, next.lastIndex.coerceAtLeast(0)))
+        onChannelsUpdated(next, currentList)
+    }
+
+    /** Re-reads the list on screen, for changes to what an own group holds. */
+    suspend fun reload() {
+        ownGroups = repository.getOwnGroups()
+        categories = repository.getLiveCategories()
+        val now = selectedCategory(categories, selectedCategoryKey).takeIf { selectedSubTab == LiveSubTab.CATEGORIES }
+        show(repository.getLiveChannels(selectedSubTab, now?.key))
+    }
+
+    fun toggleFavorite(channel: LiveCardModel) {
+        scope.launch {
+            val favorite = repository.toggleFavoriteChannel(channel.channelKey)
+            // Patched rather than reloaded: the full list runs to thousands
+            show(
+                if (selectedSubTab == LiveSubTab.FAVORITES && !favorite) {
+                    channels.filterNot { it.channelKey == channel.channelKey }
+                } else {
+                    channels.map { if (it.channelKey == channel.channelKey) it.copy(isFavorite = favorite) else it }
+                },
+            )
+            returnTo = selectedChannel?.channelKey.orEmpty()
+        }
+    }
+
+    fun startMove(channel: LiveCardModel) {
+        beforeMove = channels
+        movingKey = channel.channelKey
+        returnTo = channel.channelKey
+    }
+
+    fun step(delta: Int) {
+        val from = channels.indexOfFirst { it.channelKey == movingKey }
+        val next = moved(channels, from, from + delta)
+        if (next === channels) return
+        channelListState.keepInView(from + delta)
+        channels = next
+    }
+
+    fun drop() {
+        movingKey = null
+        if (channels == beforeMove) return
+        val keys = channels.map { it.channelKey }
+        val list = currentList
+        val shown = channels
+        scope.launch {
+            if (ownGroup != null) repository.orderOwnGroup(ownGroup, keys) else repository.orderFavorites(keys)
+            onChannelsUpdated(shown, list)
+        }
+    }
+
+    BackHandler(enabled = movingKey != null) {
+        channels = beforeMove
+        channelListState.keepInView(channels.indexOfFirst { it.channelKey == movingKey })
+        movingKey = null
+    }
+
+    val overlayOpen = menuFor != null || groupingFor != null || namingGroup || pickingFor != null
+    LaunchedEffect(returnTo, overlayOpen) {
+        val key = returnTo ?: return@LaunchedEffect
+        if (overlayOpen) return@LaunchedEffect
+        repeat(8) {
+            withFrameNanos { }
+            val target = channelRequesters[key.ifEmpty { selectedChannel?.channelKey.orEmpty() }]
+                .takeIf { channels.isNotEmpty() }
+                ?: emptyRequester
+            if (runCatching { target.requestFocus() }.isSuccess) {
+                returnTo = null
+                return@LaunchedEffect
+            }
+        }
+        runCatching { selectedChip.requestFocus() }
+        returnTo = null
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas)
             .focusProperties {
@@ -203,9 +321,18 @@ fun LiveTvScreen(
             ) {
                 items(categories, key = { it.key }) { category ->
                     SlateTab(
-                        label = LiveCuration.cleanCategoryName(category.name),
+                        label = if (ownGroupId(category.key) != null) {
+                            category.name
+                        } else {
+                            LiveCuration.cleanCategoryName(category.name)
+                        },
                         selected = selectedCategoryKey == category.key,
                         onClick = { selectedCategoryKey = category.key },
+                        modifier = if (selectedCategoryKey == category.key) {
+                            Modifier.focusRequester(selectedChip)
+                        } else {
+                            Modifier
+                        },
                     )
                 }
             }
@@ -235,6 +362,16 @@ fun LiveTvScreen(
                 SlateLoadingState(message = "Loading Live channels…")
             }
 
+            channels.isEmpty() && ownGroup != null -> {
+                SlateEmptyState(
+                    title = "No channels in this group",
+                    subtitle = "Add the ones you want. A group can mix channels from any part of your playlist.",
+                    actionLabel = "Add channels",
+                    onAction = { pickingFor = ownGroup },
+                    modifier = Modifier.focusRequester(emptyRequester).focusGroup(),
+                )
+            }
+
             channels.isEmpty() -> {
                 val (title, subtitle) = when (selectedSubTab) {
                     LiveSubTab.FAVORITES -> "No Favorite Channels" to "Star any channel in All to pin it to Favorites."
@@ -262,6 +399,7 @@ fun LiveTvScreen(
                         showManage -> onManageKidsChannels
                         else -> null
                     },
+                    modifier = Modifier.focusRequester(emptyRequester).focusGroup(),
                 )
             }
 
@@ -272,14 +410,25 @@ fun LiveTvScreen(
                         .padding(horizontal = SlateSpace.s36, vertical = SlateSpace.s18),
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s24),
                 ) {
-                    // Left: 1D scrollable hairline channel list (fresh scroll position per category)
-                    val channelListState = remember(selectedSubTab, selectedCategoryKey) { LazyListState() }
+                    // Left: 1D scrollable hairline channel list
                     val opened = channels.arriving(key = channelListState, step = 2)
                     LazyColumn(
                         state = channelListState,
                         modifier = Modifier
                             .weight(0.56f)
                             .fillMaxHeight()
+                            // While a channel is lifted the D-pad carries it instead of leaving it
+                            .onPreviewKeyEvent { event ->
+                                if (movingKey == null) return@onPreviewKeyEvent false
+                                val delta = when (event.key) {
+                                    Key.DirectionUp -> -1
+                                    Key.DirectionDown -> 1
+                                    Key.DirectionLeft, Key.DirectionRight -> 0
+                                    else -> return@onPreviewKeyEvent false
+                                }
+                                if (event.type == KeyEventType.KeyDown) step(delta)
+                                true
+                            }
                             .focusGroup(),
                         verticalArrangement = Arrangement.spacedBy(SlateSpace.s0),
                         contentPadding = PaddingValues(bottom = SlateSpace.s24),
@@ -292,7 +441,17 @@ fun LiveTvScreen(
                                 channel = channel,
                                 isSelected = channel.channelKey == selectedChannel?.channelKey,
                                 focusRequester = rowRequester,
-                                onClick = { onPlayLive(channel.channelKey) },
+                                isMoving = channel.channelKey == movingKey,
+                                isDimmed = movingKey != null && channel.channelKey != movingKey,
+                                onClick = { if (movingKey != null) drop() else onPlayLive(channel.channelKey) },
+                                onHold = when {
+                                    isKidsProfile -> null
+                                    movingKey != null -> ::drop
+                                    else -> {
+                                        { menuFor = channel }
+                                    }
+                                },
+                                modifier = if (movingKey != null && !SlateTheme.isReducedMotion) Modifier.animateItem() else Modifier,
                                 onFocus = {
                                     selectedChannel = channel
                                     lastChannelRequester = rowRequester
@@ -305,22 +464,12 @@ fun LiveTvScreen(
                     val active = selectedChannel ?: channels.first()
                     LiveChannelDetailPanel(
                         channel = active,
+                        isKids = isKidsProfile,
+                        isMoving = movingKey != null,
                         onWatchFullscreen = { onPlayLive(active.channelKey) },
-                        onToggleFavorite = {
-                            scope.launch {
-                                val nextFav = repository.toggleFavoriteChannel(active.channelKey)
-                                val updated = active.copy(isFavorite = nextFav)
-                                selectedChannel = updated
-                                channels = if (selectedSubTab == LiveSubTab.FAVORITES && !nextFav) {
-                                    channels.filterNot { it.channelKey == active.channelKey }.also { remaining ->
-                                        if (remaining.isNotEmpty()) selectedChannel = remaining.first()
-                                    }
-                                } else {
-                                    channels.map { if (it.channelKey == active.channelKey) updated else it }
-                                }
-                                onChannelsUpdated(channels)
-                            }
-                        },
+                        onMove = if (orderable && channels.size > 1) ({ startMove(active) }) else null,
+                        onAddToGroup = if (currentList.isOwn) null else ({ groupingFor = active }),
+                        onToggleFavorite = { toggleFavorite(active) },
                         onStartFromBeginningVod = { vodKey -> onOpenVod(vodKey) },
                         onReturnToChannel = {
                             val req = selectedChannel?.channelKey?.let { channelRequesters[it] }
@@ -333,6 +482,108 @@ fun LiveTvScreen(
             }
         }
     }
+
+        menuFor?.let { channel ->
+            fun close() {
+                menuFor = null
+                returnTo = channel.channelKey
+            }
+            ChannelMenu(
+                title = channel.channelName,
+                items = buildList {
+                    add(ChannelMenuItem("Watch") { menuFor = null; onPlayLive(channel.channelKey) })
+                    if (orderable && channels.size > 1) {
+                        add(ChannelMenuItem("Move") { menuFor = null; startMove(channel) })
+                    }
+                    add(ChannelMenuItem("Add to group…") { menuFor = null; groupingFor = channel })
+                    add(
+                        ChannelMenuItem(if (channel.isFavorite) "Remove from favorites" else "Add to favorites") {
+                            menuFor = null
+                            toggleFavorite(channel)
+                        },
+                    )
+                    if (ownGroup != null) {
+                        add(
+                            ChannelMenuItem("Remove from group") {
+                                menuFor = null
+                                scope.launch {
+                                    repository.setInOwnGroup(ownGroup, channel.channelKey, false)
+                                    reload()
+                                    returnTo = selectedChannel?.channelKey.orEmpty()
+                                }
+                            },
+                        )
+                    }
+                },
+                onDismiss = ::close,
+            )
+        }
+
+        groupingFor?.takeIf { !namingGroup }?.let { channel ->
+            AddToGroupPanel(
+                channelKey = channel.channelKey,
+                channelName = channel.channelName,
+                groups = ownGroups,
+                onToggle = { group, member ->
+                    scope.launch {
+                        repository.setInOwnGroup(group.id, channel.channelKey, member)
+                        ownGroups = repository.getOwnGroups()
+                    }
+                },
+                onNewGroup = { namingGroup = true },
+                onDismiss = {
+                    scope.launch {
+                        // A new group needs its chip, and the list on screen may be a group that just changed
+                        if (ownGroup != null) reload() else categories = repository.getLiveCategories()
+                        groupingFor = null
+                        returnTo = channel.channelKey.takeIf { key -> channels.any { it.channelKey == key } }.orEmpty()
+                    }
+                },
+            )
+        }
+
+        if (namingGroup) {
+            RenameScreen(
+                title = "New group",
+                current = "",
+                maxLength = MAX_GROUP_NAME,
+                onSave = { name ->
+                    val channel = groupingFor
+                    scope.launch {
+                        val id = repository.createOwnGroup(name) ?: return@launch
+                        channel?.let { repository.setInOwnGroup(id, it.channelKey, true) }
+                        ownGroups = repository.getOwnGroups()
+                    }
+                },
+                onClose = { namingGroup = false },
+            )
+        }
+
+        pickingFor?.let { groupId ->
+            ChannelGroupPickerScreen(groupId, repository) {
+                scope.launch {
+                    reload()
+                    pickingFor = null
+                    returnTo = selectedChannel?.channelKey.orEmpty()
+                }
+            }
+        }
+    }
+}
+
+/** Scrolls so the row at [index] shows with a neighbour either side; the rows are all one height. */
+private fun LazyListState.keepInView(index: Int) {
+    val info = layoutInfo
+    val row = info.visibleItemsInfo.firstOrNull()?.size ?: return
+    if (index < 0 || row <= 0) return
+    val height = info.viewportSize.height - info.afterContentPadding
+    val top = firstVisibleItemIndex * row + firstVisibleItemScrollOffset
+    val wanted = top
+        .coerceAtMost((index - 1) * row)
+        .coerceAtLeast((index + 2) * row - height)
+        .coerceAtLeast(0)
+    // Also pins the position to indexes: a list follows its first row's key, which may be the one that moves
+    requestScrollToItem(wanted / row, wanted % row)
 }
 
 @Composable
@@ -342,6 +593,10 @@ private fun LiveChannelRowItem(
     focusRequester: FocusRequester,
     onClick: () -> Unit,
     onFocus: () -> Unit,
+    isMoving: Boolean,
+    isDimmed: Boolean,
+    onHold: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     var logoFailed by remember(channel.logoUrl) { mutableStateOf(false) }
@@ -360,10 +615,12 @@ private fun LiveChannelRowItem(
     val focusBorderColor = colors.focusBorder
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(72.dp)
             .zIndex(if (isFocused) 1f else 0f)
+            // The lifted row is the one that stays bright
+            .then(if (isDimmed) Modifier.graphicsLayer { alpha = 0.4f } else Modifier)
             .clip(SlateShapes.md)
             .background(backgroundColor)
             .drawWithContent {
@@ -383,6 +640,7 @@ private fun LiveChannelRowItem(
             }
             .focusRequester(focusRequester)
             .rememberAsLastFocused()
+            .then(if (onHold != null) Modifier.onHeldSelect(onHold) else Modifier)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -401,7 +659,16 @@ private fun LiveChannelRowItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
             ) {
-                if (channel.channelNum > 0) {
+                if (isMoving) {
+                    Box(Modifier.width(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.UnfoldMore,
+                            contentDescription = "Moving",
+                            tint = colors.inkPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else if (channel.channelNum > 0) {
                     Text(
                         text = channel.channelNum.toString(),
                         style = SlateTheme.typography.metaTabular,
@@ -486,7 +753,11 @@ private fun LiveChannelRowItem(
 @Composable
 private fun LiveChannelDetailPanel(
     channel: LiveCardModel,
+    isKids: Boolean,
+    isMoving: Boolean,
     onWatchFullscreen: () -> Unit,
+    onMove: (() -> Unit)?,
+    onAddToGroup: (() -> Unit)?,
     onToggleFavorite: () -> Unit,
     onStartFromBeginningVod: (String) -> Unit,
     onReturnToChannel: () -> Boolean,
@@ -570,6 +841,15 @@ private fun LiveChannelDetailPanel(
             )
         }
 
+        if (isMoving) {
+            Text(
+                text = "Up or down to move. OK to drop it, Back to cancel.",
+                style = SlateTheme.typography.bodySynopsis,
+                color = colors.inkPrimary,
+            )
+            return@Column
+        }
+
         Column(
             modifier = Modifier
                 .offset(x = -SlateSpace.s14)
@@ -582,11 +862,15 @@ private fun LiveChannelDetailPanel(
                 },
         ) {
             PanelAction(Icons.Rounded.PlayArrow, "Watch", onWatchFullscreen, primary = true)
-            PanelAction(
-                icon = if (channel.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                label = if (channel.isFavorite) "Remove from favorites" else "Add to favorites",
-                onClick = onToggleFavorite,
-            )
+            onMove?.let { PanelAction(Icons.Rounded.UnfoldMore, "Move", it) }
+            if (!isKids) {
+                PanelAction(
+                    icon = if (channel.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                    label = if (channel.isFavorite) "Remove from favorites" else "Add to favorites",
+                    onClick = onToggleFavorite,
+                )
+                onAddToGroup?.let { PanelAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to group…", it) }
+            }
             channel.matchedVodItemKey?.takeIf { it.isNotBlank() }?.let { key ->
                 PanelAction(Icons.Outlined.Replay, "Start over", { onStartFromBeginningVod(key) })
             }

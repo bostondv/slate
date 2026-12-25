@@ -1,10 +1,7 @@
 package com.slate.tv.ui.screens
 
-import com.slate.tv.ui.components.RequestFocusOnce
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.ChannelGroupModel
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.activity.compose.BackHandler
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.cloud.LinkingState
@@ -144,6 +141,7 @@ fun SettingsScreen(
     var openRowKey by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<PlaylistConfigEntity?>(null) }
     var groups by remember(activeProfile?.id) { mutableStateOf<List<ChannelGroupModel>>(emptyList()) }
+    val ownGroups = remember(activeProfile?.id) { ChannelGroupsState() }
     var focusedKey by remember { mutableStateOf("") }
     var returnKey by remember { mutableStateOf<String?>(null) }
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -152,7 +150,10 @@ fun SettingsScreen(
     LaunchedEffect(section) {
         if (section == SettingsSection.ACCOUNT) account?.refresh()
         if (section == SettingsSection.ABOUT) updateChecker?.checkIfDue()
-        if (section == SettingsSection.LIVE_TV) groups = repository.getChannelGroups()
+        if (section == SettingsSection.LIVE_TV) {
+            groups = repository.getChannelGroups()
+            ownGroups.own = repository.getOwnGroups()
+        }
     }
     // Leaving Settings ends a linking attempt
     DisposableEffect(account) { onDispose { account?.cancelLinking() } }
@@ -168,7 +169,13 @@ fun SettingsScreen(
             .sortedWith(compareByDescending<PlaylistConfigEntity> { it.priority }.thenBy { it.id })
     }
 
+    suspend fun reloadOwnGroups() {
+        ownGroups.own = repository.getOwnGroups()
+        onChannelGroupsChanged()
+    }
+
     fun closeChoice() {
+        ownGroups.close()
         returnKey = openRowKey
         openRowKey = null
     }
@@ -386,13 +393,13 @@ fun SettingsScreen(
                 ChannelChangeDelays.map { it to "${it / 1000f} seconds" }, s.zapDebounceMs,
             ) { save(s.copy(zapDebounceMs = it)) },
         ).also {
-            if (activeProfile?.isKids != true && groups.isNotEmpty()) {
+            if (activeProfile?.isKids != true && (groups.isNotEmpty() || ownGroups.own.isNotEmpty())) {
                 val hidden = groups.count { it.hidden }
                 rows += SettingRow(
                     key = GROUPS_ROW,
                     label = "Channel groups",
                     value = if (hidden == 0) "All shown" else "${formatCount(hidden)} hidden",
-                    help = "Hide the groups you never watch from Live TV, the guide, Home and Search.",
+                    help = "Make your own groups, and hide the playlist's ones you never watch.",
                 ) { openRowKey = GROUPS_ROW }
             }
         }
@@ -436,7 +443,7 @@ fun SettingsScreen(
 
     val open = openRowKey?.let { choices[it] }
     val choosingGroups = openRowKey == GROUPS_ROW
-    BackHandler(enabled = (open != null || choosingGroups) && removing == null) { closeChoice() }
+    BackHandler(enabled = (open != null || choosingGroups) && removing == null && ownGroups.task == null) { closeChoice() }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -478,7 +485,9 @@ fun SettingsScreen(
                         .focusGroup(),
                 ) {
                     if (choosingGroups) {
-                        ChannelGroupsList(
+                        ChannelGroupsPane(
+                            state = ownGroups,
+                            repository = repository,
                             groups = groups,
                             onHide = { changed, hidden ->
                                 scope.launch {
@@ -487,9 +496,10 @@ fun SettingsScreen(
                                     groups = repository.getChannelGroups()
                                 }
                             },
+                            onOwnChanged = { scope.launch { reloadOwnGroups() } },
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        SettingHelp("A check means shown. Favorite channels always stay.")
+                        SettingHelp("A check means shown. Favorites and your own groups always show their channels.")
                     } else if (open != null) {
                         SlateChoiceList(
                             title = open.title,
@@ -574,6 +584,8 @@ fun SettingsScreen(
             }
         }
 
+        if (choosingGroups) ChannelGroupOverlays(ownGroups, repository, ::reloadOwnGroups)
+
         removing?.let { playlist ->
             SlateConfirmPanel(
                 title = "Remove ${playlist.name}?",
@@ -586,41 +598,6 @@ fun SettingsScreen(
                 },
                 onDismiss = { removing = null },
             )
-        }
-    }
-}
-
-/** Many groups can be on or off, so unlike a choice list this one stays open. */
-@Composable
-private fun ChannelGroupsList(
-    groups: List<ChannelGroupModel>,
-    onHide: (List<ChannelGroupModel>, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val first = remember { FocusRequester() }
-    RequestFocusOnce(first, Unit)
-    val allShown = groups.none { it.hidden }
-    Column(modifier) {
-        Text(
-            text = "Channel groups",
-            style = SlateTheme.typography.rowHeading,
-            color = SlateTheme.colors.inkPrimary,
-            modifier = Modifier.padding(start = SlateSpace.s14, bottom = SlateSpace.s8),
-        )
-        SlateRow(
-            label = if (allShown) "Hide every group" else "Show every group",
-            onClick = { onHide(groups, allShown) },
-            modifier = Modifier.focusRequester(first),
-        )
-        LazyColumn {
-            items(groups, key = { it.label }) { group ->
-                SlateRow(
-                    label = group.label,
-                    detail = formatCount(group.channels),
-                    checked = !group.hidden,
-                    onClick = { onHide(listOf(group), !group.hidden) },
-                )
-            }
         }
     }
 }

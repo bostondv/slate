@@ -346,6 +346,8 @@ class SyncEngine(
         if (applied.isEmpty()) return
         val byRow = store.snapshot().associateBy { it.collection to it.localKey }
         for (state in applied) {
+            // Left without a hash, it reads as a local change and goes back out
+            if (store.keptMine.remove(state.collection to state.localKey)) continue
             val record = byRow[state.collection to state.localKey] ?: continue
             if (record.plainKey == state.plainKey) dao.put(state.copy(contentHash = record.hash))
         }
