@@ -125,6 +125,22 @@ internal fun Modifier.onHeldSelect(action: () -> Unit): Modifier {
     }
 }
 
+/** The ring around focused artwork: outside the picture, with a small gap. */
+fun Modifier.focusRing(focused: Boolean, color: Color): Modifier = drawWithContent {
+    drawContent()
+    if (focused) {
+        val stroke = SlateSize.focusBorder.toPx()
+        val out = SlateSize.focusGap.toPx() + stroke / 2f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(-out, -out),
+            size = Size(size.width + out * 2f, size.height + out * 2f),
+            cornerRadius = CornerRadius(SlateRadius.md.toPx() + out),
+            style = Stroke(width = stroke),
+        )
+    }
+}
+
 /**
  * Artwork and channel cards. Focus is a 2dp bone-white ring outside the picture with a 2dp gap and a
  * small scale; no border at rest. Cells that do not scale ([focusScale] 1f, such as guide programmes)
@@ -169,21 +185,7 @@ fun SlateFocusableCard(
                 scaleX = s
                 scaleY = s
             }
-            .drawWithContent {
-                drawContent()
-                if (isFocused) {
-                    val stroke = SlateSize.focusBorder.toPx()
-                    val out = SlateSize.focusGap.toPx() + stroke / 2f
-                    val radius = SlateRadius.md.toPx() + out
-                    drawRoundRect(
-                        color = colors.focusBorder,
-                        topLeft = Offset(-out, -out),
-                        size = Size(size.width + out * 2f, size.height + out * 2f),
-                        cornerRadius = CornerRadius(radius),
-                        style = Stroke(width = stroke),
-                    )
-                }
-            }
+            .focusRing(isFocused, colors.focusBorder)
     }
     Box(
         modifier = modifier

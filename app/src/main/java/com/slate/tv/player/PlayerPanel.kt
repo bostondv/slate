@@ -96,7 +96,7 @@ private fun PanelColumnList(column: PanelColumnUi, focusedRow: Int?, onChoose: (
     Column(modifier = Modifier.width(COLUMN_WIDTH)) {
         Text(
             text = column.title,
-            style = playerText(18, FontWeight.SemiBold),
+            style = playerText(15, FontWeight.SemiBold),
             color = colors.inkPrimary,
             modifier = Modifier.padding(start = SlateSpace.s14, bottom = SlateSpace.s8),
         )
@@ -116,7 +116,7 @@ private fun PanelColumnList(column: PanelColumnUi, focusedRow: Int?, onChoose: (
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .height(38.dp)
                         .clip(SlateShapes.md)
                         .background(if (focused) colors.ctaPrimaryBg else Color.Transparent)
                         .focusWhen(focused)
@@ -125,14 +125,14 @@ private fun PanelColumnList(column: PanelColumnUi, focusedRow: Int?, onChoose: (
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
                 ) {
-                    Box(modifier = Modifier.size(18.dp)) {
+                    Box(modifier = Modifier.size(16.dp)) {
                         if (row.selected) {
                             Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = ink)
                         }
                     }
                     Text(
                         text = row.label,
-                        style = playerText(16),
+                        style = playerText(14),
                         color = ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -141,7 +141,7 @@ private fun PanelColumnList(column: PanelColumnUi, focusedRow: Int?, onChoose: (
                     if (row.detail.isNotBlank()) {
                         Text(
                             text = row.detail,
-                            style = playerText(13, FontWeight.Normal),
+                            style = playerText(12, FontWeight.Normal),
                             color = if (focused) colors.ctaPrimaryInk else colors.inkSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

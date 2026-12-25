@@ -97,7 +97,7 @@ private fun RailTab(text: String, current: Boolean, focused: Boolean, onClick: (
     val colors = SlateTheme.colors
     Text(
         text = text,
-        style = playerText(16, FontWeight.SemiBold),
+        style = playerText(14, FontWeight.SemiBold),
         color = when {
             focused -> colors.ctaPrimaryInk
             current -> colors.inkPrimary
@@ -160,12 +160,12 @@ internal fun EpisodeRail(
                         modifier = Modifier.fillMaxWidth().height(127.dp).padding(SlateSize.focusBorder),
                     )
                 } else {
-                    Text("${episode.episodeNumber}", style = playerText(28, FontWeight.Bold), color = colors.inkMuted)
+                    Text("${episode.episodeNumber}", style = playerText(22, FontWeight.Bold), color = colors.inkMuted)
                 }
             }
             Text(
                 text = "${episode.episodeNumber}. ${episode.title}",
-                style = playerText(17, FontWeight.SemiBold),
+                style = playerText(14, FontWeight.SemiBold),
                 color = colors.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -173,7 +173,7 @@ internal fun EpisodeRail(
             )
             Text(
                 text = if (episode.episodeId == playingId) "Playing now" else shortDuration(episode.durationLabel),
-                style = playerText(15, FontWeight.Normal),
+                style = playerText(13, FontWeight.Normal),
                 color = colors.inkSecondary,
                 maxLines = 1,
             )

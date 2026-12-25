@@ -101,8 +101,8 @@ internal fun captionX(left: Int, width: Int, min: Int, right: Int): Int = left.c
  * row without recomposing.
  */
 @Composable
-private fun ShelfCaption(card: State<MediaCardModel?>, row: LazyListState, startPadding: Dp) {
-    Box(modifier = Modifier.fillMaxWidth().height(CaptionHeight), contentAlignment = Alignment.CenterStart) {
+fun ShelfCaption(card: State<MediaCardModel?>, row: LazyListState, startPadding: Dp, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxWidth().height(CaptionHeight), contentAlignment = Alignment.CenterStart) {
         val focused = card.value ?: return@Box
         CaptionText(
             focused,

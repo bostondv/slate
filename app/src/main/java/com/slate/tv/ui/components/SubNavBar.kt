@@ -57,7 +57,7 @@ fun <T> SubNavBar(
                 .padding(start = SlateSize.edgeStart, end = SlateSize.edgeEnd, top = SlateSize.edgeTop),
         ) {
             Text(
-                text = sectionTitle,
+                text = sectionTitle.uppercase(),
                 style = SlateTheme.typography.screenTitle,
                 color = colors.inkPrimary,
                 maxLines = 1,

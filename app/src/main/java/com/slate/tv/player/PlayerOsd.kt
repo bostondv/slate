@@ -182,7 +182,7 @@ internal fun OsdActionButton(
             text = label,
             style = TextStyle(fontFeatureSettings = "tnum"),
             color = contentColor,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
@@ -211,7 +211,7 @@ internal fun SkipChip(text: String, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
     ) {
         Icon(Icons.Rounded.FastForward, contentDescription = null, tint = colors.ctaPrimaryInk, modifier = Modifier.size(20.dp))
-        Text(text = text, style = playerText(16, FontWeight.Bold), color = colors.ctaPrimaryInk)
+        Text(text = text, style = playerText(14, FontWeight.Bold), color = colors.ctaPrimaryInk)
     }
 }
 
@@ -240,7 +240,7 @@ internal fun PlayerChip(
         }
         Text(
             text = text,
-            style = playerText(if (large) 28 else 16, FontWeight.Bold),
+            style = playerText(if (large) 22 else 14, FontWeight.Bold),
             color = colors.inkPrimary,
         )
     }
@@ -291,7 +291,7 @@ internal fun NextEpisodeCard(
         Text(
             text = episodeHeader,
             color = SlatePlayerColors.InkPrimary,
-            fontSize = 15.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -331,7 +331,7 @@ internal fun NextEpisodeCard(
                 Text(
                     text = "Play Next Now",
                     color = SlatePlayerColors.CtaPrimaryInk,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -358,7 +358,7 @@ internal fun NextEpisodeCard(
                 Text(
                     text = "Cancel",
                     color = SlatePlayerColors.InkPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
@@ -390,14 +390,14 @@ internal fun PlaybackErrorOverlay(
         Text(
             text = "Playback Unavailable",
             color = SlatePlayerColors.InkPrimary,
-            fontSize = 20.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = message,
             color = SlatePlayerColors.InkSecondary,
-            fontSize = 14.sp,
+            fontSize = 12.sp,
             lineHeight = 20.sp,
         )
         Spacer(modifier = Modifier.height(20.dp))

@@ -141,7 +141,7 @@ internal fun LiveLine(
                 Text(
                     text = listOfNotNull(listOfNotNull(number, channel.channelName).joinToString(" "), engine)
                         .joinToString(" · "),
-                    style = playerText(17, FontWeight.Normal),
+                    style = playerText(14, FontWeight.Normal),
                     color = colors.inkSecondary,
                     maxLines = 1,
                 )
@@ -157,7 +157,7 @@ internal fun LiveLine(
         }
         Text(
             text = clock(nowMs),
-            style = playerText(24, FontWeight.Bold),
+            style = playerText(18, FontWeight.Bold),
             color = colors.inkPrimary,
             modifier = Modifier.align(Alignment.Bottom),
         )
@@ -224,7 +224,7 @@ internal fun LiveLine(
                 }
                 Text(
                     text = programme?.let { "${clock(it.startMs)}  ${it.title}" } ?: "No guide information",
-                    style = playerText(17, if (isFocused) FontWeight.Bold else FontWeight.Medium),
+                    style = playerText(14, if (isFocused) FontWeight.Bold else FontWeight.Medium),
                     color = if (isFocused || isNow) colors.inkPrimary else colors.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -250,7 +250,7 @@ internal fun ChannelRail(
         if (channels != null && channels.isEmpty()) {
             Text(
                 text = "No channels in this group",
-                style = playerText(17),
+                style = playerText(14),
                 color = colors.inkSecondary,
                 modifier = Modifier.padding(start = SlateSpace.s36, bottom = SlateSpace.s16),
             )
@@ -273,7 +273,7 @@ internal fun ChannelRail(
                 ChannelLogo(url = channel.logoUrl, size = 42.dp, modifier = Modifier.padding(SlateSpace.s12))
                 Text(
                     text = channel.channelNum.takeIf { it > 0 }?.toString().orEmpty(),
-                    style = playerText(16, FontWeight.SemiBold),
+                    style = playerText(14, FontWeight.SemiBold),
                     color = colors.inkPrimary,
                     modifier = Modifier.align(Alignment.TopEnd).padding(SlateSpace.s12),
                 )
@@ -284,7 +284,7 @@ internal fun ChannelRail(
                 ) {
                     Text(
                         text = if (channel.hasGuide) channel.nowTitle else channel.channelName,
-                        style = playerText(17, FontWeight.SemiBold),
+                        style = playerText(14, FontWeight.SemiBold),
                         color = colors.inkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -345,7 +345,7 @@ internal fun PlayerGuide(
             Column(modifier = Modifier.padding(start = SlateSpace.s48, end = SlateSpace.s48, top = 84.dp)) {
                 Text(
                     text = programme.title,
-                    style = playerText(30, FontWeight.ExtraBold),
+                    style = playerText(24, FontWeight.ExtraBold),
                     color = colors.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -356,7 +356,7 @@ internal fun PlayerGuide(
                         listOfNotNull(number, channel.name).joinToString(" "),
                         hint,
                     ).joinToString(" · "),
-                    style = playerText(16),
+                    style = playerText(14),
                     color = colors.inkSecondary,
                     maxLines = 1,
                 )

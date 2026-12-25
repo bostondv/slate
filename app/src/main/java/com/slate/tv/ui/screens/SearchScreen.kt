@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.slate.tv.domain.GuideProgrammeModel
@@ -74,9 +74,14 @@ import com.slate.tv.ui.components.LocalCardMenu
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.components.rememberAsLastFocused
 import com.slate.tv.ui.theme.SlateShapes
+import com.slate.tv.ui.components.RowScroll
+import com.slate.tv.ui.components.ShelfCaption
+import com.slate.tv.ui.components.SizedImage
+import com.slate.tv.ui.components.focusRing
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+import com.slate.tv.ui.theme.SlateTitleFont
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -383,7 +388,7 @@ private fun Modifier.searchTarget(active: Boolean, onFocused: () -> Unit, onClic
 private fun Hint(text: String) {
     Text(
         text = text,
-        style = searchText(18),
+        style = searchText(15),
         color = SlateTheme.colors.inkSecondary,
         modifier = Modifier.padding(start = SlateSize.edgeStart, top = SlateSpace.s32),
     )
@@ -394,10 +399,10 @@ private fun Header(query: String, listening: Boolean, micActive: Boolean, onMicF
     val colors = SlateTheme.colors
     var micFocused by remember { mutableStateOf(false) }
     val title = TextStyle(
-        fontSize = 44.sp,
-        lineHeight = 56.sp,
+        fontFamily = SlateTitleFont,
+        fontSize = 34.sp,
+        lineHeight = 44.sp,
         fontWeight = FontWeight.ExtraBold,
-        letterSpacing = (-0.03).em,
     )
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = SlateSize.edgeStart, end = SlateSize.edgeEnd, top = SlateSpace.s24),
@@ -453,8 +458,8 @@ private fun KeyRow(focus: SearchFocus, onFocused: (Int) -> Unit, onClick: (Int) 
             val ink = if (focused) colors.ctaPrimaryInk else colors.inkPrimary
             Box(
                 modifier = Modifier
-                    .then(if (key is SearchKey.Letter) Modifier.weight(1f) else Modifier.width(46.dp))
-                    .height(46.dp)
+                    .then(if (key is SearchKey.Letter) Modifier.weight(1f) else Modifier.width(42.dp))
+                    .height(40.dp)
                     .clip(SlateShapes.sm)
                     .background(if (focused) colors.ctaPrimaryBg else Color.Transparent)
                     .onFocusChanged { focused = it.isFocused }
@@ -466,8 +471,8 @@ private fun KeyRow(focus: SearchFocus, onFocused: (Int) -> Unit, onClick: (Int) 
                 contentAlignment = Alignment.Center,
             ) {
                 when (key) {
-                    is SearchKey.Letter -> Text(key.char.toString(), style = searchText(18), color = ink)
-                    SearchKey.Numbers -> Text(if (focus.numbers) "abc" else "123", style = searchText(14), color = ink)
+                    is SearchKey.Letter -> Text(key.char.toString(), style = searchText(15), color = ink)
+                    SearchKey.Numbers -> Text(if (focus.numbers) "abc" else "123", style = searchText(12), color = ink)
                     SearchKey.Space -> Icon(Icons.Outlined.SpaceBar, "Space", Modifier.size(20.dp), tint = ink)
                     SearchKey.Delete ->
                         Icon(Icons.AutoMirrored.Outlined.Backspace, "Delete", Modifier.size(20.dp), tint = ink)
@@ -520,7 +525,7 @@ private fun HistoryRow(
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
-            .height(46.dp)
+            .height(38.dp)
             .clip(SlateShapes.md)
             .background(if (focused) colors.ctaPrimaryBg else Color.Transparent)
             .onFocusChanged { focused = it.isFocused }
@@ -535,12 +540,12 @@ private fun HistoryRow(
                 Icons.Outlined.History,
                 contentDescription = null,
                 tint = if (focused) colors.ctaPrimaryInk else colors.inkSecondary,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
         Text(
             text = text,
-            style = searchText(if (icon) 21 else 16),
+            style = searchText(14),
             color = if (icon || focused) ink else colors.inkSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -572,7 +577,10 @@ private fun Results(
             val visible = if (group is ResultGroup.Channels) 3 else 6
             val rowState = rememberLazyListState()
             LaunchedEffect(item, group.size) {
-                rowState.scrollToItem((item - 1).coerceAtMost(group.size - visible).coerceAtLeast(0))
+                // Focus brings the row along smoothly. Only a card too far off to exist yet needs a jump.
+                if (rowState.layoutInfo.visibleItemsInfo.isNotEmpty() && rowState.layoutInfo.visibleItemsInfo.none { it.index == item }) {
+                    rowState.scrollToItem((item - 1).coerceAtMost(group.size - visible).coerceAtLeast(0))
+                }
             }
             fun active(index: Int) = focus.zone == SearchZone.LIST && isCurrent && index == item
 
@@ -584,13 +592,13 @@ private fun Results(
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Text(group.title, style = searchText(20, FontWeight.Bold), color = colors.inkPrimary)
-                Text("${group.size}", style = searchText(17), color = colors.inkSecondary)
+                Text(group.title, style = searchText(16, FontWeight.Bold), color = colors.inkPrimary)
+                Text("${group.size}", style = searchText(14), color = colors.inkSecondary)
             }
-            LazyRow(
+            RowScroll { LazyRow(
                 state = rowState,
                 contentPadding = PaddingValues(start = SlateSize.edgeStart, end = SlateSize.edgeEnd),
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s16),
+                horizontalArrangement = Arrangement.spacedBy(SlateSize.posterGap),
             ) {
                 when (group) {
                     is ResultGroup.Titles -> itemsIndexed(group.cards, key = { _, card -> card.itemKey }) { index, card ->
@@ -606,9 +614,14 @@ private fun Results(
                         )
                     }
                 }
-            }
-            if (isCurrent && group is ResultGroup.Titles) {
-                group.cards.getOrNull(item)?.let { TitleDetail(it) }
+            } }
+            if (group is ResultGroup.Titles) {
+                ShelfCaption(
+                    card = rememberUpdatedState(group.cards.getOrNull(item).takeIf { isCurrent && focus.zone == SearchZone.LIST }),
+                    row = rowState,
+                    startPadding = SlateSize.edgeStart,
+                    modifier = Modifier.padding(top = SlateSpace.s8),
+                )
             }
             }
         }
@@ -628,10 +641,10 @@ private fun Poster(card: MediaCardModel, active: Boolean, onFocused: () -> Unit,
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .size(width = 120.dp, height = 180.dp)
+            .size(width = SlateSize.posterWidth, height = SlateSize.posterWidth * 1.5f)
+            .focusRing(focused, colors.focusBorder)
             .clip(SlateShapes.md)
             .background(colors.cardElevated)
-            .border(SlateSize.focusBorder, if (focused) colors.focusBorder else Color.Transparent, SlateShapes.md)
             .semantics { contentDescription = card.title }
             .onFocusChanged { focused = it.isFocused }
             .searchTarget(active, onFocused, onClick),
@@ -640,46 +653,15 @@ private fun Poster(card: MediaCardModel, active: Boolean, onFocused: () -> Unit,
         if (card.posterUrl.isBlank()) {
             Text(
                 text = card.title,
-                style = searchText(15),
+                style = searchText(13),
                 color = colors.inkSecondary,
                 textAlign = TextAlign.Center,
                 maxLines = 4,
                 modifier = Modifier.padding(SlateSpace.s8),
             )
         } else {
-            AsyncImage(
-                model = card.posterUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().padding(SlateSize.focusBorder),
-            )
-        }
-    }
-}
-
-@Composable
-private fun TitleDetail(card: MediaCardModel) {
-    val colors = SlateTheme.colors
-    Row(
-        modifier = Modifier.padding(start = SlateSize.edgeStart, end = SlateSize.edgeEnd, top = SlateSpace.s10),
-        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = card.title,
-            style = searchText(18, FontWeight.SemiBold),
-            color = colors.inkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        val facts = listOfNotNull(
-            card.year.takeIf { it > 0 }?.toString(),
-            card.runtime.takeIf { it > 0 && card.mediaType == MediaType.MOVIE }?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
-        ).joinToString(" · ")
-        if (facts.isNotEmpty()) Text(facts, style = searchText(16), color = colors.inkSecondary, maxLines = 1)
-        if (card.rating > 0f) {
-            Text("★ %.1f".format(Locale.US, card.rating), style = searchText(16), color = colors.stateRating)
+            // Decoded at the size it is drawn, like every other poster: full-size ones made the row stutter
+            SizedImage(url = card.posterUrl, widthPx = 232, heightPx = 348, modifier = Modifier.fillMaxSize())
         }
     }
 }
@@ -698,7 +680,7 @@ private fun ChannelResult(
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
-            .size(width = 280.dp, height = 84.dp)
+            .size(width = 240.dp, height = 68.dp)
             .clip(SlateShapes.md)
             .background(colors.cardElevated)
             .border(SlateSize.focusBorder, if (focused) colors.focusBorder else Color.Transparent, SlateShapes.md)
@@ -708,11 +690,11 @@ private fun ChannelResult(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
     ) {
-        ChannelLogo(url = channel.logoUrl, size = 54.dp)
+        ChannelLogo(url = channel.logoUrl, size = 42.dp)
         Column {
             Text(
                 text = programme?.title ?: channel.channelName,
-                style = searchText(17, FontWeight.SemiBold),
+                style = searchText(14, FontWeight.SemiBold),
                 color = colors.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -723,7 +705,7 @@ private fun ChannelResult(
                     listOfNotNull(channel.channelNum.takeIf { it > 0 }?.toString(), channel.channelName)
                         .joinToString(" "),
                 ).joinToString(" · "),
-                style = searchText(15),
+                style = searchText(13),
                 color = colors.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

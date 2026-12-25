@@ -92,7 +92,7 @@ fun SlateRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(40.dp)
             .background(if (focused) colors.ctaPrimaryBg else Color.Transparent, SlateShapes.md)
             .rememberAsLastFocused()
             .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
@@ -302,7 +302,7 @@ fun SlateTab(
     }
     Row(
         modifier = modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = 32.dp)
             .background(if (focused) colors.ctaPrimaryBg else Color.Transparent, SlateShapes.md)
             .drawBehind {
                 if (selected && !focused) {

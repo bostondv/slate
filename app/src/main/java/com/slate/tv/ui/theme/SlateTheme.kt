@@ -9,12 +9,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import com.slate.tv.R
 
 /**
  * Exact SLATE color palette from DESIGN.md (Factory Records / Saville Archival Discipline).
@@ -46,53 +48,54 @@ data class SlateColorTokens(
     val accentSeries: Color = Color(0xFF8B5CF6),
 )
 
+/** Archivo, condensed and heavy, as on getslate.fyi. For screen names and big titles only. */
+val SlateTitleFont = FontFamily(Font(R.font.archivo_condensed, FontWeight.ExtraBold))
+
 @Immutable
 data class SlateTypographyRamp(
     val displayHero: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = SlateTitleFont,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 40.sp,
-        lineHeight = 42.sp,
-        letterSpacing = (-0.03).em,
+        fontSize = 38.sp,
+        lineHeight = 40.sp,
         fontFeatureSettings = "tnum",
     ),
     val screenTitle: TextStyle = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = SlateTitleFont,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 28.sp,
         lineHeight = 32.sp,
-        letterSpacing = (-0.03).em,
         fontFeatureSettings = "tnum",
     ),
     /** Rows, buttons and text tabs. */
     val rowText: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 20.sp,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
         letterSpacing = (-0.005).em,
         fontFeatureSettings = "tnum",
     ),
     val rowHeading: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
         letterSpacing = (-0.015).em,
         fontFeatureSettings = "tnum",
     ),
     val cardTitle: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
+        fontSize = 13.sp,
+        lineHeight = 17.sp,
         letterSpacing = (-0.005).em,
     ),
     val bodySynopsis: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
+        fontSize = 13.sp,
+        lineHeight = 19.sp,
         letterSpacing = 0.em,
     ),
     val metaTabular: TextStyle = TextStyle(

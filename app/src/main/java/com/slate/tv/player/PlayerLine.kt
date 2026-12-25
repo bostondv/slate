@@ -57,21 +57,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+import com.slate.tv.ui.theme.SlateTitleFont
 import java.util.Date
 
 // The Line design: title, one timeline, one row of controls, and the paused badge. Sizes are dp on 960x540.
 
 internal val playerTitleStyle = TextStyle(
-    fontSize = 36.sp,
-    lineHeight = 40.sp,
+    fontFamily = SlateTitleFont,
+    fontSize = 32.sp,
+    lineHeight = 36.sp,
     fontWeight = FontWeight.ExtraBold,
-    letterSpacing = (-0.03).em,
 )
 
 internal fun playerText(size: Int, weight: FontWeight = FontWeight.Medium) = TextStyle(
@@ -112,7 +112,7 @@ internal fun LineTitle(title: String, detail: String) {
     Column(modifier = Modifier.padding(bottom = SlateSpace.s16)) {
         Text(title, style = playerTitleStyle, color = colors.inkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (detail.isNotBlank()) {
-            Text(detail, style = playerText(17, FontWeight.Normal), color = colors.inkSecondary, maxLines = 1)
+            Text(detail, style = playerText(14, FontWeight.Normal), color = colors.inkSecondary, maxLines = 1)
         }
     }
 }
@@ -171,16 +171,16 @@ internal fun VodLine(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(SlateSpace.s12),
         ) {
-            Text(formatTimecode(positionMs), style = playerText(24, FontWeight.Bold), color = colors.inkPrimary)
+            Text(formatTimecode(positionMs), style = playerText(18, FontWeight.Bold), color = colors.inkPrimary)
             if (seekSeconds != 0) {
-                Text(seekLabel(seekSeconds), style = playerText(19), color = colors.inkSecondary)
+                Text(seekLabel(seekSeconds), style = playerText(14), color = colors.inkSecondary)
             }
         }
         if (durationMs > 0L) {
             val endsAt = System.currentTimeMillis() + ((durationMs - positionMs).coerceAtLeast(0L) / speed).toLong()
             Text(
                 text = "Ends ${clock(endsAt)}",
-                style = playerText(18),
+                style = playerText(15),
                 color = colors.inkSecondary,
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
@@ -189,8 +189,8 @@ internal fun VodLine(
 }
 
 internal val PLAYER_CONTROLS_INSET = 37.dp
-private val CONTROL_WIDTH = 52.dp
-private val CONTROL_HEIGHT = 50.dp
+private val CONTROL_WIDTH = 46.dp
+private val CONTROL_HEIGHT = 44.dp
 
 private enum class Cluster { LEFT, CENTER, RIGHT }
 
@@ -235,7 +235,7 @@ internal fun ControlsRow(
             icon = control.icon(paused, favorite),
             label = label(control),
             focused = control == focused,
-            iconSize = if (control == PlayerControl.PLAY_PAUSE) 30.dp else 25.dp,
+            iconSize = if (control == PlayerControl.PLAY_PAUSE) 26.dp else 22.dp,
             labelAlignment = when (control) {
                 controls.first() -> Alignment.Start
                 controls.last() -> Alignment.End
@@ -292,7 +292,7 @@ private fun ControlButton(
         if (focused) {
             Text(
                 text = label,
-                style = playerText(13, FontWeight.SemiBold),
+                style = playerText(12, FontWeight.SemiBold),
                 color = colors.inkPrimary,
                 maxLines = 1,
                 softWrap = false,
