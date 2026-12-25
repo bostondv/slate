@@ -70,6 +70,7 @@ import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.SearchResultsModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.player.ChannelLogo
+import com.slate.tv.ui.components.LocalCardMenu
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.components.rememberAsLastFocused
 import com.slate.tv.ui.theme.SlateShapes
@@ -198,6 +199,10 @@ fun SearchScreen(
         if (groups.isNotEmpty()) focus = focus.copy(zone = SearchZone.LIST, group = 0, item = 0)
     }
 
+    val menu = LocalCardMenu.current
+    // The result OK is down on, until it is released or held
+    var pressed by remember { mutableStateOf<MediaCardModel?>(null) }
+
     fun context() = SearchContext(
         showingResults = showingResults,
         groupSizes = groups.map { it.size },
@@ -251,6 +256,11 @@ fun SearchScreen(
         return outcome.handled
     }
 
+    fun resultAt(at: SearchFocus): MediaCardModel? {
+        if (at.zone != SearchZone.LIST || !showingResults) return null
+        return (groups.getOrNull(at.group) as? ResultGroup.Titles)?.cards?.getOrNull(at.item)
+    }
+
     fun handleKey(event: AndroidKeyEvent): Boolean {
         val direction = when (event.keyCode) {
             AndroidKeyEvent.KEYCODE_DPAD_UP -> SearchDirection.UP
@@ -264,6 +274,17 @@ fun SearchScreen(
             else -> null
         }
         if (direction != null) {
+            // A result opens on release, so holding OK can open its menu instead
+            val held = if (direction == SearchDirection.OK) resultAt(focus) else null
+            if (held != null) {
+                if (event.repeatCount == 0) {
+                    pressed = held
+                } else if (pressed != null) {
+                    pressed = null
+                    menu?.open(held)
+                }
+                return true
+            }
             // Holding OK must not repeat a letter or reopen a title
             if (direction == SearchDirection.OK && event.repeatCount > 0) return true
             return move(direction)
@@ -297,7 +318,13 @@ fun SearchScreen(
                 if (covered) return@onPreviewKeyEvent false
                 when (event.type) {
                     KeyEventType.KeyDown -> handleKey(native).also { if (it) consumedKeys.add(native.keyCode) }
-                    KeyEventType.KeyUp -> consumedKeys.remove(native.keyCode)
+                    KeyEventType.KeyUp -> {
+                        if (pressed != null) {
+                            pressed = null
+                            move(SearchDirection.OK)
+                        }
+                        consumedKeys.remove(native.keyCode)
+                    }
                     else -> false
                 }
             },

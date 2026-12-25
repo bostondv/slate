@@ -130,15 +130,16 @@ fun PosterCard2x3(
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     dateLines: Int = 0,
+    onLongClick: (() -> Unit)? = null,
 ) {
     if (dateLines == 0) {
-        Poster(card, onClick, onFocusChanged, modifier)
+        Poster(card, onClick, onFocusChanged, modifier, onLongClick)
         return
     }
     Column(modifier = Modifier.width(SlateSize.posterWidth)) {
-        Poster(card, onClick, onFocusChanged, modifier)
+        Poster(card, onClick, onFocusChanged, modifier, onLongClick)
         Text(
-            // "S23 E7 · 7 January" is wider than a poster, so each part has its own line
+            // "S23 E7 · January 7" is wider than a poster, so each part has its own line
             text = card.dateLabel.replace(" · ", "\n"),
             style = SlateTheme.typography.metaTabular,
             color = SlateTheme.colors.inkSecondary,
@@ -156,6 +157,7 @@ private fun Poster(
     onClick: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier,
+    onLongClick: (() -> Unit)?,
 ) {
     val colors = SlateTheme.colors
     var imageFailed by remember(card.posterUrl) { mutableStateOf(false) }
@@ -164,6 +166,7 @@ private fun Poster(
     SlateFocusableCard(
         onClick = onClick,
         onFocusChanged = onFocusChanged,
+        onLongClick = onLongClick,
         containerColor = colors.cardElevated,
         modifier = modifier
             .width(SlateSize.posterWidth)

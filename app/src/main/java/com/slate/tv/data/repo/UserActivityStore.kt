@@ -13,6 +13,8 @@ import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SearchIndexFts
 import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.db.TitleVoteEntity
+import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.data.db.UserAffinityEntity
 import com.slate.tv.data.db.VodCategoryEntity
@@ -77,6 +79,8 @@ internal class UserActivityStore(
     private val userAffinityDao = database.userAffinityDao()
     private val channelPrefsDao = database.channelPrefsDao()
     private val upcoming = UpcomingReads(database)
+    private val titleVoteDao = database.titleVoteDao()
+    private val syncDao = database.syncDao()
 
     private val profileId: Long get() = activeProfileId()
 
@@ -112,6 +116,102 @@ internal class UserActivityStore(
             nextFav
         }
 
+    suspend fun setVote(itemKey: String, mediaType: MediaType, vote: Int) = withContext(Dispatchers.IO) {
+        if (vote == 0) {
+            titleVoteDao.delete(profileId, itemKey)
+        } else {
+            titleVoteDao.upsert(
+                TitleVoteEntity(profileId, itemKey, mediaType.name, vote.coerceIn(-1, 1), System.currentTimeMillis()),
+            )
+        }
+    }
+
+    suspend fun removeFromContinueWatching(itemKey: String) = withContext(Dispatchers.IO) {
+        val row = watchHistoryDao.getForItem(profileId, itemKey) ?: return@withContext
+        // Another TV's clock may have dated the viewing after this one's now
+        val hiddenAt = maxOf(System.currentTimeMillis(), row.lastWatchedAtMs)
+        watchHistoryDao.upsert(row.copy(continueHiddenAtMs = hiddenAt))
+    }
+
+    /**
+     * History holds one row per title: the episode reached and the one after it. So an episode marked watched takes
+     * everything before it along, and one marked not watched goes back to the episode before it.
+     *
+     * [episodes] is the series in order, and empty for a film or when the list can't be read.
+     */
+    suspend fun setWatched(
+        item: VodItemEntity,
+        episode: EpisodeModel?,
+        watched: Boolean,
+        episodes: List<EpisodeModel>,
+    ) = withContext(Dispatchers.IO) {
+        val previous = watchHistoryDao.getForItem(profileId, item.itemKey)
+        val target = episode ?: episodes.lastOrNull().takeIf { watched }
+        val index = episodes.indexOfFirst { it.episodeId == target?.episodeId }
+        if (watched) {
+            val next = when {
+                episode == null -> null
+                index >= 0 -> episodes.getOrNull(index + 1)
+                else -> previous?.nextAfter(episode.episodeId)
+            }
+            // Finishing the episode Continue Watching already shows leaves the card where it is
+            val shown = previous?.takeIf { episode != null && RowEngine.isInContinueWatching(it) }
+                ?.let { if (it.completed) it.nextEpisodeId else it.episodeId }
+            val watchedAt = previous?.lastWatchedAtMs?.takeIf { shown == episode?.episodeId && shown != null }
+            putFinished(item, target, next, previous, watchedAt ?: System.currentTimeMillis())
+            if (previous?.completed != true) bumpVodAffinities(item, delta = 1.0f)
+        } else {
+            val before = if (episode != null) episodes.getOrNull(index - 1) else null
+            if (before == null) {
+                syncDao.dropHistoryFor(profileId, item.itemKey)
+            } else {
+                putFinished(item, before, episode, previous, System.currentTimeMillis())
+            }
+        }
+    }
+
+    private fun WatchHistoryEntity.nextAfter(watchedId: String): EpisodeModel? =
+        if (episodeId != watchedId || nextEpisodeId.isBlank()) {
+            null
+        } else {
+            EpisodeModel(nextEpisodeId, nextSeasonNumber, nextEpisodeNumber, nextEpisodeTitle, "", "", "", "")
+        }
+
+    private suspend fun putFinished(
+        item: VodItemEntity,
+        episode: EpisodeModel?,
+        next: EpisodeModel?,
+        previous: WatchHistoryEntity?,
+        watchedAtMs: Long,
+    ) {
+        val duration = previous?.takeIf { it.episodeId == episode?.episodeId.orEmpty() }?.durationMs ?: 0L
+        // Named as the player names it, so the Continue card reads the same either way
+        val label = episode?.let { "S${it.seasonNumber} E${it.episodeNumber}" }
+        watchHistoryDao.upsert(
+            WatchHistoryEntity(
+                profileId = profileId,
+                itemKey = item.itemKey,
+                mediaType = item.mediaType,
+                title = item.title,
+                posterUrl = item.posterUrl,
+                backdropUrl = item.backdropUrl,
+                positionMs = duration,
+                durationMs = duration,
+                progressFraction = 1f,
+                completed = true,
+                seasonNumber = episode?.seasonNumber ?: 0,
+                episodeNumber = episode?.episodeNumber ?: 0,
+                episodeId = episode?.episodeId.orEmpty(),
+                episodeTitle = episode?.let { if (it.title.startsWith("$label")) it.title else "$label · ${it.title}" }.orEmpty(),
+                lastWatchedAtMs = watchedAtMs,
+                nextEpisodeId = next?.episodeId.orEmpty(),
+                nextSeasonNumber = next?.seasonNumber ?: 0,
+                nextEpisodeNumber = next?.episodeNumber ?: 0,
+                nextEpisodeTitle = next?.title.orEmpty(),
+            ),
+        )
+    }
+
     suspend fun recordVodProgress(
         itemKey: String,
         mediaType: MediaType,
@@ -137,7 +237,7 @@ internal class UserActivityStore(
         // The season list may no longer be cached: keep the pointer found on an earlier save
         val carried = previous?.takeIf { it.episodeId == episodeId }
         watchHistoryDao.upsert(
-            com.slate.tv.data.db.WatchHistoryEntity(
+            WatchHistoryEntity(
                 profileId = profileId,
                 itemKey = itemKey,
                 mediaType = mediaType.name,

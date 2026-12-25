@@ -2,7 +2,9 @@
 
 ## What exists
 - Full-bleed picture with left/bottom scrims; title, facts, three-line synopsis (two on a series with a next episode line). One line of cast only when the catalogue has names but no people. No poster and no Back button (remote `BACK`).
-- Actions: `Play` / `Resume S2 E4 · 23m left`, `Start over` (when resuming; plays the source last picked on the page), `Trailer` (when the title has one; never on Kids), `Save` / `Saved`, and `More sources` (only with 2+ sources), which opens a bottom panel; quality, language and camera labels appear only there.
+- Actions, in order: `Play` / `Resume S2 E4 · 23m left`, Start over (when resuming; plays the source last picked on the page), `Trailer` (when the title has one; never on Kids), `Save` / `Saved`, Mark as watched / Watched (not on a title that isn't out), Thumbs up, Thumbs down, Remove from Continue Watching (only while it is there), and More sources (only with 2+ sources), which opens a bottom panel; quality, language and camera labels appear only there. All but `Play`, `Trailer` and `Save` are icons whose name shows under them while focused.
+- **Watched:** history keeps one place per series. Watched on the page means finished through the last episode, after which `Play` starts from the first. Holding OK on an episode opens `Play` and one mark: `Mark as watched`, `Mark all up to here as watched`, `Mark as not watched` or `Mark as not watched from here`, whichever is true of what it will do.
+- **Thumbs:** pressing the chosen thumb again clears it. Thumbs up counts towards suggestions like several viewings; thumbs down takes the title off suggestion shelves (Home, Discover, More like this), never off Search, browse, Saved or Continue Watching, and never empties a shelf.
 - **Series:** season tabs and a row of episode stills (number, title, length, watched, progress); moving down from the tabs lands on the next episode to watch.
 - **Next episode:** a series still going shows `Next episode: S23 E7 · Thursday 7 January` under the facts.
 - **Cast shelf:** below the header and episodes, above `More like this`. Portrait photos (initials when there is none) with name and part; directors and creators come last, marked `Director` / `Creator`, and someone who also acts appears once with both.
@@ -21,6 +23,8 @@
 - **Header stays at the top:** moving `LEFT` / `RIGHT` across the header buttons never scrolls the page; `UP` from any shelf brings the title back.
 - **Cast and person:** `OK` on a face opens the person; `BACK` returns to the same face. Opening a title there and pressing `BACK` returns to the same card.
 - **Trailer:** no playlist stream is open while it plays; a video that can't be embedded ends on the `Trailer can't play here` page, not a YouTube error.
+- **Marking in place:** watched, thumbs and removal change the buttons and episode cards without moving the season, the chosen source or focus; removing from Continue Watching puts focus on `Play`.
+- **Action row width:** with every action present on a 960 dp screen nothing is cut off, and focusing an icon moves nothing.
 - **Actions & `More sources`:** `Save` toggles and syncs with Library; the source panel traps focus, `BACK` closes it back onto `More sources`, and `OK` plays that source.
 - **Series seasons & episodes:** Switching seasons updates episodes cleanly; pressing `DPAD_UP` from the first episode lands on the selected season tab.
 - **Recursive `More Like This` history:** Opening Related Title B → Related Title C → pressing `BACK` unwinds C → B → A → origin screen cleanly with focus restored at each hop.

@@ -124,6 +124,8 @@ class UpcomingRepositoryTest {
     @Test
     fun `unsaving a coming title takes it out of Library`() = runBlocking {
         repo.toggleSaved("MOVIE:tmdb:901", MediaType.MOVIE)
+        val menu = repo.getTitleState("MOVIE:tmdb:901")!!
+        assertTrue(menu.isUpcoming && menu.isSaved)
         assertFalse(repo.toggleSaved("MOVIE:tmdb:901", MediaType.MOVIE))
         assertTrue(library(LibrarySubTab.SAVED).isEmpty())
     }

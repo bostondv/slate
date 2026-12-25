@@ -833,6 +833,7 @@ interface WatchHistoryDao {
           AND ((completed = 0 AND progressFraction > 0.01 AND progressFraction < 0.92)
               OR (completed = 1 AND nextEpisodeId != ''))
           AND profileId = :profileId
+          AND continueHiddenAtMs < lastWatchedAtMs
         ORDER BY lastWatchedAtMs DESC
         LIMIT :limit
         """,
@@ -943,13 +944,16 @@ interface TitleLinkDao {
         """
         INSERT OR REPLACE INTO title_links (titleKey, itemKey, mediaType, name, releaseYear)
         SELECT itemKey, itemKey, mediaType, normalizedTitle, releaseYear FROM vod_items
-        WHERE itemKey IN (SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items)
+        WHERE itemKey IN (SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items UNION SELECT itemKey FROM title_votes)
         """,
     )
     suspend fun remember()
 
-    /** Nothing is kept about a title once its history and saved entry are gone. */
-    @Query("DELETE FROM title_links WHERE itemKey NOT IN (SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items)")
+    /** Nothing is kept about a title once its history, saved entry and vote are gone. */
+    @Query(
+        "DELETE FROM title_links WHERE itemKey NOT IN " +
+            "(SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items UNION SELECT itemKey FROM title_votes)",
+    )
     suspend fun prune()
 
     @Query("UPDATE title_links SET itemKey = :new WHERE itemKey = :old")
@@ -1007,6 +1011,23 @@ interface SyncDao {
 
     @Query("DELETE FROM saved_items WHERE itemKey = :old")
     suspend fun dropSaved(old: String)
+
+    /** As with history: of two votes on what is now one title, the later stays. */
+    @Query(
+        """
+        DELETE FROM title_votes WHERE itemKey = :new AND EXISTS (
+            SELECT 1 FROM title_votes o
+            WHERE o.itemKey = :old AND o.profileId = title_votes.profileId AND o.votedAtMs > title_votes.votedAtMs
+        )
+        """,
+    )
+    suspend fun dropOlderVotes(old: String, new: String)
+
+    @Query("UPDATE OR IGNORE title_votes SET itemKey = :new WHERE itemKey = :old")
+    suspend fun moveVotes(old: String, new: String)
+
+    @Query("DELETE FROM title_votes WHERE itemKey = :old")
+    suspend fun dropVotes(old: String)
 
     @Query("UPDATE OR IGNORE channel_prefs SET channelKey = :new WHERE channelKey = :old")
     suspend fun moveChannelPrefs(old: String, new: String)

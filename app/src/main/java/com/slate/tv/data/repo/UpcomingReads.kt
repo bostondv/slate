@@ -9,6 +9,7 @@ import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.TitleDetailModel
+import com.slate.tv.domain.TitleState
 import com.slate.tv.domain.UpcomingShelves
 import java.time.Instant
 import java.time.LocalDate
@@ -84,6 +85,22 @@ internal class UpcomingReads(
             releaseDate = title.releaseDate,
             company = title.company,
             vote = voteDao.get(profileId, itemKey) ?: 0,
+        )
+    }
+
+    /** For its card's menu. */
+    suspend fun state(itemKey: String, profileId: Long): TitleState? {
+        val (mediaType, tmdbId) = UpcomingShelves.parseKey(itemKey) ?: return null
+        val saved = savedDao.isSaved(profileId, itemKey)
+        val title = find(mediaType, tmdbId, saved) ?: return null
+        return TitleState(
+            title = title.title,
+            mediaType = if (mediaType == "SERIES") MediaType.SERIES else MediaType.MOVIE,
+            isSaved = saved,
+            vote = 0,
+            isWatched = false,
+            canResume = false,
+            isUpcoming = true,
         )
     }
 

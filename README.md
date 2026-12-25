@@ -25,7 +25,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Open Slate on the TV and scan the code with your phone to add a playlist. No playlist to hand? `tools/mock-provider` serves an invented one.
 
-Titles, artwork and shelves come from TheTVDB, and ratings from Wikidata and TVmaze, and next episode dates from TVmaze. Debug builds download these files. To bundle them, put your own `TVDB_API_KEY` in a `.env` file at the repo root and build them once:
+Titles, artwork, cast and trailers come from TheTVDB, ratings from Wikidata and TVmaze, and next episode dates from TVmaze. Debug builds download these files. To bundle them, put your own `TVDB_API_KEY` in a `.env` file at the repo root and build them once:
 
 ```bash
 python3 snapshot-builder/build_tvdb_snapshot.py --mode full --cache snapshot-builder/out/tvdb/cache.json.gz --copy-android-seed \

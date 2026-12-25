@@ -52,6 +52,7 @@ import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.CaptionLine
 import com.slate.tv.ui.components.MetaLine
+import com.slate.tv.ui.components.LocalCardMenu
 import com.slate.tv.ui.components.PosterCard2x3
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SizedImage
@@ -415,6 +416,7 @@ private fun PosterGrid(
     modifier: Modifier = Modifier,
 ) {
     val gridState = remember(gridKey) { LazyGridState() }
+    val menu = LocalCardMenu.current
     Column(modifier = modifier) {
         if (cards != null && cards.isEmpty()) {
             Text(
@@ -438,6 +440,7 @@ private fun PosterGrid(
                     PosterCard2x3(
                         card = card,
                         onClick = { onOpenDetail(card.itemKey) },
+                        onLongClick = menu?.let { { it.open(card) } },
                         onFocusChanged = { if (it) focused.value = card },
                         modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
                     )

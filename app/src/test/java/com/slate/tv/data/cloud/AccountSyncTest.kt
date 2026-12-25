@@ -12,11 +12,15 @@ import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TitleLinkEntity
+import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.repo.TitleLinks
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
 import com.slate.tv.data.db.WatchHistoryEntity
+import com.slate.tv.data.sync.Collections
 import com.slate.tv.data.sync.SyncActions
+import com.slate.tv.data.sync.SyncStore
+import com.slate.tv.domain.RowEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,7 +59,7 @@ class AccountSyncTest {
     ) {
         val db = Room.inMemoryDatabaseBuilder(context, SlateDatabase::class.java).allowMainThreadQueries().build()
         val settings = HashMap<String, String>()
-        private val actions = object : SyncActions {
+        val actions = object : SyncActions {
             override suspend fun deletePlaylist(id: Long) = db.playlistDao().deleteById(id)
             override suspend fun deleteProfile(id: Long) = db.profileDao().delete(id)
             override fun settings() = settings.toMap()
@@ -360,6 +365,63 @@ class AccountSyncTest {
         assertFalse(b.saved("MOVIE:tmdb:5"))
         assertFalse(c.saved("MOVIE:raw:7"))
         assertEquals(300L, b.position("MOVIE:tmdb:5"))
+    }
+
+    @Test
+    fun `a removal from Continue Watching and a thumbs vote travel, and an older app's record keeps the removal`() =
+        runBlocking<Unit> {
+            val a = tv("a")
+            val b = tv("b")
+            seedProfile(a)
+            seedProfile(b)
+            a.watch("MOVIE:tmdb:5", 100)
+            a.db.titleVoteDao().upsert(TitleVoteEntity(1, "MOVIE:tmdb:5", "MOVIE", -1, a.now))
+            a.link()
+            b.link()
+            assertEquals(-1, b.db.titleVoteDao().get(1, "MOVIE:tmdb:5"))
+
+            suspend fun row(tv: Tv) = tv.db.watchHistoryDao().getForItem(1, "MOVIE:tmdb:5")!!
+            cloud.now += 10_000
+            a.db.watchHistoryDao().upsert(row(a).copy(continueHiddenAtMs = a.now))
+            a.sync()
+            b.sync()
+            assertFalse(RowEngine.isInContinueWatching(row(b)))
+
+            // What an app from before the field does: same record, without it
+            val older = JSONObject().put("mediaType", "MOVIE").put("position", 100).put("duration", 1000)
+                .put("lastWatched", row(b).lastWatchedAtMs)
+            val store = SyncStore(b.db, b.actions)
+            store.apply(Collections.PROGRESS, "default\u001fm:5", older, deleted = false)
+            assertFalse(RowEngine.isInContinueWatching(row(b)))
+            // Watched again on that TV: newer than the removal, so it is back
+            store.apply(Collections.PROGRESS, "default\u001fm:5", older.put("lastWatched", a.now + 1), deleted = false)
+            assertTrue(RowEngine.isInContinueWatching(row(b)))
+
+            cloud.now += 10_000
+            a.db.titleVoteDao().delete(1, "MOVIE:tmdb:5")
+            a.sync()
+            b.sync()
+            assertNull(b.db.titleVoteDao().get(1, "MOVIE:tmdb:5"))
+            val before = cloud.recordCount
+            for (it in listOf(a, b, a, b)) it.sync()
+            assertEquals(before, cloud.recordCount)
+        }
+
+    @Test
+    fun `a vote follows its title to a new key`() = runBlocking<Unit> {
+        val a = tv("a")
+        seedProfile(a)
+        val playlist = a.addPlaylist("sam")
+        val heat = rawItem("MOVIE:tmdb:5", playlist, "7").copy(tmdbId = 5, normalizedTitle = "heat", releaseYear = 1995)
+        a.db.vodDao().insertItems(listOf(heat))
+        a.db.titleVoteDao().upsert(TitleVoteEntity(1, "MOVIE:tmdb:5", "MOVIE", 1, 10))
+        val links = TitleLinks(a.db)
+        links.remember()
+        a.db.vodDao().deleteItems(listOf("MOVIE:tmdb:5"))
+        a.db.vodDao().insertItems(listOf(heat.copy(itemKey = "MOVIE:raw:7", tmdbId = null)))
+        links.relink()
+        assertEquals(1, a.db.titleVoteDao().get(1, "MOVIE:raw:7"))
+        assertNull(a.db.titleVoteDao().get(1, "MOVIE:tmdb:5"))
     }
 
     @Test

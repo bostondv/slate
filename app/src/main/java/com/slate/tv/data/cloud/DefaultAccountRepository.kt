@@ -80,7 +80,7 @@ class DefaultAccountRepository(
     fun start(quietMs: Long = 15_000, maxWaitMs: Long = 120_000) {
         val observer = object : InvalidationTracker.Observer(
             arrayOf(
-                "playlists", "profiles", "watch_history", "saved_items", "channel_prefs", "kids_live_allow",
+                "playlists", "profiles", "watch_history", "saved_items", "title_votes", "channel_prefs", "kids_live_allow",
                 "custom_groups", "custom_group_channels",
             ),
         ) {
