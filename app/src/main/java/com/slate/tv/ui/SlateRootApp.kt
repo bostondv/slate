@@ -341,7 +341,7 @@ fun SlateRootApp(
                             refreshNonce = uiState.refreshNonce,
                             onOpenDetail = viewModel::openDetail,
                             onPlayVod = onPlayVod,
-                            onPlayLive = viewModel::playLive,
+                            onPlayLive = viewModel::playFavorite,
                             lastPlayedKey = uiState.lastPlayedKey,
                             isReturnTarget = activePlayback == null &&
                                 activeDetailKey == null &&
@@ -545,6 +545,8 @@ fun SlateRootApp(
                 onSaveProgress = { posMs, durMs -> viewModel.savePlaybackProgress(posMs, durMs) },
                 onPlayNextEpisode = { nextEpisode -> viewModel.playNextEpisode(nextEpisode) },
                 onZapChannel = { delta -> viewModel.zapLiveChannel(delta) },
+                channelList = viewModel.channelList,
+                onChannelList = viewModel::updateCachedLiveChannels,
                 onLiveWatchObserved = { channelKey, quality ->
                     viewModel.recordLiveWatchObserved(channelKey, quality)
                 },

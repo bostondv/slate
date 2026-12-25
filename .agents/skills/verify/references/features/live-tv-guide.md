@@ -3,8 +3,10 @@
 ## What exists
 - **Top sub-nav tabs:** `Guide`, `All`, `Channels`, and `Favorites`, with right-aligned channel count.
 - **`Guide` (2D EPG):** Time ruler aligned cleanly above channel rows, top detail header for the focused program, sticky-pinned program titles for in-progress shows, and focusable watch-live fallback cells when guide metadata is unavailable. Opens at the current time and scrolls back as far as the channel's catch-up window and the stored guide allow; midnight on the time ruler shows the weekday. The same guide opens over live playback.
-- **`Channels` tab:** Category filter chip strip filtering channels by playlist group. Playlists that reuse a category id stay separate.
-- **Split-pane list (`All` / `Channels` / `Favorites`):** Scrollable numbered channel list on the left paired with a live detail panel on the right (`LIVE` indicator + progress bar, `UP NEXT` program, `Watch Fullscreen`, `Add/Remove Favorite`, and conditional `Start from Beginning in VOD` when the airing title exists in VOD).
+- **`Channels` tab:** Category filter chip strip: the profile's own groups first (names as typed), then playlist groups. Playlists that reuse a category id stay separate. An empty own group offers `Add channels`.
+- **Held OK on a channel** (not Kids): panel with `Watch`, `Move` (Favorites and own groups), `Add to group…`, `Add to favorites`/`Remove from favorites`, `Remove from group` (own groups). `Add to group…` lists own groups with checks and `New group`.
+- **Move:** the lifted row shows an up/down mark and the others dim; `UP`/`DOWN` carry it, `OK` drops and saves, `BACK` puts it back. A new favorite goes last once an order exists.
+- **Split-pane list (`All` / `Channels` / `Favorites`):** Scrollable numbered channel list on the left paired with a live detail panel on the right (`LIVE` indicator + progress bar, `UP NEXT` program, `Watch Fullscreen`, `Move` (in Favorites and own groups), `Add/Remove Favorite`, `Add to group…` (elsewhere), and conditional `Start from Beginning in VOD` when the airing title exists in VOD).
 - **Kids Mode:** Live TV shows only parent-allowed channels and categories. With none allowed, a `No Channels Yet` empty state says a parent can add them, with `Add Channels` when a PIN can unlock the editor (see [profiles-kids-pin.md](profiles-kids-pin.md)).
 
 ## Entry points
@@ -13,6 +15,8 @@
 - `Library → Channels` (favorite channels).
 
 ## D-pad & runtime checks
+- **Order is used everywhere:** favorites order shows in Favorites, the guide (favorites first), Library and Home's On TV row; channel up/down and the player's channel row follow Favorites or the own group the channel was picked from. It survives a playlist update and an app restart.
+- **Menus return focus:** closing the held-OK panel, the group list or the name screen lands on the same channel (or its neighbour if it left the list).
 - **Guide rail exit & layout:** `DPAD_LEFT` walks back through past shows; at the oldest one it exits to the left sidebar rail (never trapping or bouncing upward to tabs). Over playback it stays in the grid. Time header sits directly above row 0 with no dead gap or clipped top row; in-progress program titles stay legible pinned to the visible left edge; vertical moves keep the timeline window steady across channels.
 - **Held keys in the guide:** Holding Up or Down moves one row per repeat and stays at the same time, even past rows that are still loading; a row with nothing at that time takes the nearest show. One Left moves one show, also when it scrolls far. Focus is always visible: never on the channel column. While the key is held the header drops its description, and titles at the left edge may be clipped; both are whole again once the grid stops.
 - **Start over from live:** appears with catch-up or an on-demand match for the current show.

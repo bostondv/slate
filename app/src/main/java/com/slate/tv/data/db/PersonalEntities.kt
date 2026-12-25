@@ -8,6 +8,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Update
 
 /** A profile's thumbs up (1) or down (-1) on a title. No row means no opinion. */
 @Entity(tableName = "title_votes", primaryKeys = ["profileId", "itemKey"])
@@ -68,4 +69,40 @@ interface CustomGroupDao {
 
     @Query("SELECT * FROM custom_group_channels WHERE groupId = :groupId ORDER BY position")
     suspend fun getChannels(groupId: Long): List<CustomGroupChannelEntity>
+
+    @Query("SELECT * FROM custom_groups WHERE id = :id")
+    suspend fun get(id: Long): CustomGroupEntity?
+
+    @Query("SELECT * FROM custom_groups")
+    suspend fun getAllEntries(): List<CustomGroupEntity>
+
+    @Query("SELECT * FROM custom_group_channels ORDER BY groupId, position")
+    suspend fun getAllChannelEntries(): List<CustomGroupChannelEntity>
+
+    @Update suspend fun update(group: CustomGroupEntity)
+
+    @Query("DELETE FROM custom_groups WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM custom_group_channels WHERE groupId = :groupId")
+    suspend fun deleteChannels(groupId: Long)
+
+    @Query("DELETE FROM custom_group_channels WHERE groupId = :groupId AND channelKey = :channelKey")
+    suspend fun deleteChannel(groupId: Long, channelKey: String)
+
+    @Query("DELETE FROM custom_group_channels WHERE groupId IN (SELECT id FROM custom_groups WHERE profileId = :profileId)")
+    suspend fun deleteChannelsForProfile(profileId: Long)
+
+    @Query("DELETE FROM custom_groups WHERE profileId = :profileId")
+    suspend fun deleteGroupsForProfile(profileId: Long)
+
+    @Query("DELETE FROM custom_group_channels WHERE channelKey LIKE :playlistId || ':live:%'")
+    suspend fun deleteChannelsForPlaylist(playlistId: Long)
+
+    /** A stream the provider renumbered keeps its place. */
+    @Query("UPDATE OR IGNORE custom_group_channels SET channelKey = :new WHERE channelKey = :old")
+    suspend fun moveChannel(old: String, new: String)
+
+    @Query("DELETE FROM custom_group_channels WHERE channelKey = :old")
+    suspend fun dropChannel(old: String)
 }

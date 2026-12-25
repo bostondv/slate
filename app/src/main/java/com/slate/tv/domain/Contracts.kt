@@ -58,6 +58,26 @@ interface SlateRepositoryContract {
     suspend fun getVodCount(mediaType: MediaType): Int = 0
     suspend fun getLiveCategories(): List<LiveCategoryEntity>
 
+    /** Writes the favorites' order; [channelKeys] is every favorite on screen. */
+    suspend fun orderFavorites(channelKeys: List<String>) {}
+
+    /** The profile's own channel groups. Empty for Kids, which has none. */
+    suspend fun getOwnGroups(): List<OwnGroupModel> = emptyList()
+
+    /** The new group's id, null when it can't be made. */
+    suspend fun createOwnGroup(name: String): Long? = null
+    suspend fun renameOwnGroup(groupId: Long, name: String) {}
+    suspend fun deleteOwnGroup(groupId: Long) {}
+    suspend fun moveOwnGroup(groupId: Long, up: Boolean) {}
+
+    /** False when the group is full. */
+    suspend fun setInOwnGroup(groupId: Long, channelKey: String, member: Boolean): Boolean = false
+
+    /** Writes a group's order; [channelKeys] is every channel on screen. */
+    suspend fun orderOwnGroup(groupId: Long, channelKeys: List<String>) {}
+
+    suspend fun getChannelPicker(): ChannelPickerModel = ChannelPickerModel()
+
     /** Every channel group of the turned-on playlists, hidden ones included. Empty for Kids, which has its own list. */
     suspend fun getChannelGroups(): List<ChannelGroupModel> = emptyList()
 

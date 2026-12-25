@@ -117,7 +117,7 @@ internal class CatalogWriter(private val database: SlateDatabase) {
         return moved
     }
 
-    /** Favourites, history, saved titles and Kids approvals follow their channel or title. */
+    /** Favourites, own groups, history, saved titles and Kids approvals follow their channel or title. */
     suspend fun moveUserData(items: Map<String, String>, channels: Map<String, String>) {
         if (items.isEmpty() && channels.isEmpty()) return
         database.withTransaction {
@@ -127,6 +127,8 @@ internal class CatalogWriter(private val database: SlateDatabase) {
                 syncDao.dropChannelPrefs(old)
                 syncDao.moveKidsChannel(old, new)
                 syncDao.dropKidsChannel(old)
+                database.customGroupDao().moveChannel(old, new)
+                database.customGroupDao().dropChannel(old)
             }
         }
     }

@@ -59,8 +59,17 @@ interface ChannelPrefsDao {
     @Transaction
     suspend fun setFavorite(profileId: Long, channelKey: String, isFavorite: Boolean) {
         val prev = get(profileId, channelKey) ?: ChannelPrefsEntity(profileId, channelKey)
-        upsert(prev.copy(isFavorite = isFavorite))
+        // A new favorite goes after the ones put in order; with none placed it stays unplaced like the rest
+        val order = when {
+            !isFavorite -> 0
+            prev.isFavorite -> prev.favoriteOrder
+            else -> lastFavoriteOrder(profileId).let { if (it > 0) it + 1 else 0 }
+        }
+        upsert(prev.copy(isFavorite = isFavorite, favoriteOrder = order))
     }
+
+    @Query("SELECT COALESCE(MAX(favoriteOrder), 0) FROM channel_prefs WHERE profileId = :profileId AND isFavorite = 1")
+    suspend fun lastFavoriteOrder(profileId: Long): Int
 
     @Transaction
     suspend fun recordWatch(profileId: Long, channelKey: String, watchedAtMs: Long) {
@@ -594,6 +603,15 @@ interface LiveDao {
         """,
     )
     suspend fun getFavoriteChannels(playlistId: Long, profileId: Long): List<LiveChannelEntity>
+
+    @Query(
+        """
+        SELECT $CHANNEL_SELECT
+        INNER JOIN playlists pl ON pl.id = c.playlistId
+        WHERE pl.isActive = 1 AND c.isDead = 0 AND c.channelKey IN (:channelKeys)
+        """,
+    )
+    suspend fun getActiveChannelsByKeys(channelKeys: List<String>, profileId: Long): List<LiveChannelEntity>
 
     @Query(
         """

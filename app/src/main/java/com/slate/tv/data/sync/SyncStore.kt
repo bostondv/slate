@@ -2,6 +2,8 @@ package com.slate.tv.data.sync
 
 import com.slate.tv.data.cloud.CloudCrypto
 import com.slate.tv.data.db.ChannelPrefsEntity
+import com.slate.tv.data.db.CustomGroupChannelEntity
+import com.slate.tv.data.db.CustomGroupEntity
 import com.slate.tv.data.db.KidsLiveAllowEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.ProfileEntity
@@ -11,8 +13,10 @@ import com.slate.tv.data.db.SyncAliasEntity
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.repo.FOREIGN_KEY
 import com.slate.tv.data.repo.TitleLinks
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** What the engine needs from the rest of the app. */
@@ -34,6 +38,7 @@ object Collections {
     const val SAVED = "saved"
     const val FAVORITE = "fav_channel"
     const val KIDS = "kids_channel"
+    const val GROUP = "channel_group"
 
     /** Playlists and profiles first: the other records are keyed by them. */
     val IDENTITIES = setOf(PLAYLIST, PROFILE)
@@ -74,6 +79,10 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     private val titles = TitleLinks(database)
 
     var playlistsChanged = false
+
+    /** Rows where this TV knows more than the record just applied; they are sent back. */
+    val keptMine = HashSet<Pair<String, String>>()
+    private val groupDao = database.customGroupDao()
 
     private inner class Ids(
         val playlists: Map<Long, String>,
@@ -199,7 +208,26 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                 c.profileId,
                 playlistScoped(c.channelKey, ":live:", ids.playlists, "live"),
                 "${c.profileId}|${c.channelKey}",
-                JSONObject().put("order", 0),
+                JSONObject().put("order", c.favoriteOrder),
+                null,
+            )
+        }
+        arrivedChannels(ids)
+        val groupChannels = groupDao.getAllChannelEntries().groupBy { it.groupId }
+        for (g in groupDao.getAllEntries()) {
+            val channels = groupChannels[g.id].orEmpty().mapNotNull {
+                if (it.channelKey.startsWith(FOREIGN_KEY)) {
+                    it.channelKey.removePrefix(FOREIGN_KEY)
+                } else {
+                    playlistScoped(it.channelKey, ":live:", ids.playlists, "live")
+                }
+            }
+            add(
+                Collections.GROUP,
+                g.profileId,
+                g.syncId,
+                "${g.profileId}|${g.syncId}",
+                JSONObject().put("name", g.name).put("order", g.sortOrder).put("channels", JSONArray(channels)),
                 null,
             )
         }
@@ -251,6 +279,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             Collections.PROGRESS -> historyDao.getForItem(profileId, rest) != null
             Collections.SAVED -> savedDao.isSaved(profileId, rest)
             Collections.FAVORITE -> prefsDao.get(profileId, rest)?.isFavorite == true
+            Collections.GROUP -> groupDao.getAll(profileId).any { it.syncId == rest }
             Collections.KIDS -> kidsDao.getForProfile(profileId)
                 .any { "${it.kind}|${it.targetKey}" == rest }
             else -> true
@@ -272,6 +301,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             }
             Collections.PROGRESS, Collections.SAVED, Collections.FAVORITE, Collections.KIDS ->
                 applyProfileRecord(collection, plainKey, json, deleted, ids)
+            Collections.GROUP -> applyGroup(plainKey, json, deleted, ids)
             else -> "" // a collection this version does not know; leave it alone
         }
     }
@@ -344,7 +374,17 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             }
             Collections.FAVORITE -> {
                 val previous = prefsDao.get(profileId, local) ?: ChannelPrefsEntity(profileId, local)
-                prefsDao.upsert(previous.copy(isFavorite = !deleted))
+                val kept = previous.favoriteOrder.takeIf { previous.isFavorite } ?: 0
+                val sent = json.optInt("order")
+                val order = when {
+                    deleted -> 0
+                    sent > 0 -> sent
+                    previous.isFavorite -> kept
+                    else -> prefsDao.lastFavoriteOrder(profileId).let { if (it > 0) it + 1 else 0 }
+                }
+                // 0 is what an older app writes for every favorite: it says nothing about a place we have
+                if (!deleted && sent == 0 && kept > 0) keptMine += collection to "$profileId|$local"
+                prefsDao.upsert(previous.copy(isFavorite = !deleted, favoriteOrder = order))
             }
             else -> {
                 val kind = if (parts.getOrNull(1) == "category") KidsLiveAllowEntity.CATEGORY else KidsLiveAllowEntity.CHANNEL
@@ -353,6 +393,61 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             }
         }
         return "$profileId|$local"
+    }
+
+    private suspend fun applyGroup(plainKey: String, json: JSONObject, deleted: Boolean, ids: Ids): String? {
+        val profileId = ids.profilesBySync[plainKey.substringBefore(SEPARATOR)]
+            ?: return if (deleted) "" else null
+        val syncId = plainKey.substringAfter(SEPARATOR)
+        val existing = groupDao.getAll(profileId).firstOrNull { it.syncId == syncId }
+        if (deleted) {
+            existing?.let {
+                groupDao.deleteChannels(it.id)
+                groupDao.delete(it.id)
+            }
+            return "$profileId|$syncId"
+        }
+        val group = existing?.copy(name = json.getString("name"), sortOrder = json.optInt("order"))
+        val id = if (group != null) {
+            groupDao.update(group)
+            group.id
+        } else {
+            groupDao.insert(
+                CustomGroupEntity(
+                    profileId = profileId,
+                    name = json.getString("name"),
+                    sortOrder = json.optInt("order"),
+                    createdAtMs = System.currentTimeMillis(),
+                    syncId = syncId,
+                ),
+            )
+        }
+        val channels = json.getJSONArray("channels")
+        groupDao.deleteChannels(id)
+        groupDao.insertChannels(
+            (0 until channels.length()).map { position ->
+                val key = channels.getString(position)
+                CustomGroupChannelEntity(id, localChannel(key, ids) ?: "$FOREIGN_KEY$key", position)
+            },
+        )
+        return "$profileId|$syncId"
+    }
+
+    /** `<playlist sync id>:live:<stream>` as this TV keys it; null when it has no such playlist. */
+    private fun localChannel(syncKey: String, ids: Ids): String? {
+        val parts = syncKey.split(':', limit = 3)
+        val playlistId = if (parts.size == 3) ids.playlistsBySync[parts[0]] else null
+        return playlistId?.let { "$it:live:${parts[2]}" }
+    }
+
+    /** Group channels whose playlist has turned up since their record did. */
+    private suspend fun arrivedChannels(ids: Ids) {
+        for (row in groupDao.getAllChannelEntries()) {
+            if (!row.channelKey.startsWith(FOREIGN_KEY)) continue
+            val local = localChannel(row.channelKey.removePrefix(FOREIGN_KEY), ids) ?: continue
+            groupDao.moveChannel(row.channelKey, local)
+            groupDao.dropChannel(row.channelKey)
+        }
     }
 
     /** Where a title the account knows by catalogue id lives in this TV's library. */

@@ -95,7 +95,7 @@ fun Modifier.trapFocus(): Modifier = this
  * can't click whatever the long press opens.
  */
 @Composable
-private fun Modifier.onHeldSelect(action: () -> Unit): Modifier {
+internal fun Modifier.onHeldSelect(action: () -> Unit): Modifier {
     var held by remember { mutableStateOf(false) }
     return onPreviewKeyEvent { event ->
         val isSelect = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter

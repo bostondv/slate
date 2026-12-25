@@ -22,4 +22,5 @@
 - Playback preference toggles can update UI state without propagating to the active playback engine — verify changed settings on actual playback, not just in Settings.
 - Never expose real playlist URLs or Xtream credentials in logs or screenshots.
 - **Plan changes:** after paying, `Plan` shows Premium at the next sync, not the next day. A playlist that never loaded doesn't count toward the Free limit. Closing a limit message returns focus to where it was.
-- **Live TV → Channel groups:** the list stays open while groups are checked on and off; `BACK` returns to its row. Hidden groups leave Live TV, the guide, Home, Search and channel up/down for that profile; favorite channels stay. Not shown for Kids.
+- **Live TV → Channel groups:** `New group` (name screen, then the channel picker), then the profile's own groups (`Add or remove channels`, `Rename`, `Move up`/`Move down`, `Delete` with confirm), then `From your playlists`, where groups are checked on and off and the list stays open; `BACK` returns to the row it came from. Hidden groups leave Live TV, the guide, Home, Search and channel up/down for that profile; favorite channels and own groups still show theirs. Not shown for Kids.
+- **Channel picker:** `In this group` and the playlist's groups (hidden ones too, adult never) on the left, checkable channels on the right. A group holds 250 channels.

@@ -58,6 +58,7 @@ object RowEngine {
         localHourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
         /** Non-empty only when there is no catalogue to match against. */
         playlistCategories: List<VodCategoryEntity> = emptyList(),
+        favoriteOrder: Map<String, Int> = emptyMap(),
     ): Pair<HeroStageModel?, List<ShelfRowModel>> {
         val vodByKey = HashMap<String, VodItemEntity>(movies.size + series.size).apply {
             movies.forEach { put(it.itemKey, it) }
@@ -112,7 +113,7 @@ object RowEngine {
             usedVodKeys.addAll(keys)
         }
 
-        val onTvNow = buildOnTvRightNowRow(liveChannels, liveCards, onAirCards)
+        val onTvNow = buildOnTvRightNowRow(liveChannels, liveCards, onAirCards, favoriteOrder)
         if (onTvNow != null) {
             emittedRows.add(onTvNow)
             pushWindow(recentLiveWindow, onTvNow.liveItems.mapTo(HashSet()) { it.channelKey })
@@ -1050,6 +1051,7 @@ object RowEngine {
         channels: List<LiveChannelEntity>,
         liveCards: List<LiveCardModel>,
         onAirCards: List<LiveCardModel>,
+        favoriteOrder: Map<String, Int>,
     ): ShelfRowModel? {
         val aliveCards = liveCards.filterNot { it.isDead }
         val aliveOnAir = onAirCards.filterNot { it.isDead }
@@ -1059,7 +1061,11 @@ object RowEngine {
         // The user's own channels always lead, then well-known networks that have something on
         val personal = aliveCards
             .filter { it.isFavorite || lastWatched(it) > 0L }
-            .sortedWith(compareByDescending<LiveCardModel> { it.isFavorite }.thenByDescending { lastWatched(it) })
+            .sortedWith(
+                compareByDescending<LiveCardModel> { it.isFavorite }
+                    .thenBy { card -> favoriteOrder[card.channelKey].takeIf { card.isFavorite } ?: Int.MAX_VALUE }
+                    .thenByDescending { lastWatched(it) },
+            )
         val sorted = (personal + aliveOnAir.ifEmpty { aliveCards })
             .distinctBy { it.channelKey }
             .take(MAX_ITEMS_PER_ROW)

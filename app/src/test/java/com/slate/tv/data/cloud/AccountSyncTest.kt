@@ -3,6 +3,9 @@ package com.slate.tv.data.cloud
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.slate.tv.data.db.ChannelPrefsEntity
+import com.slate.tv.data.db.CustomGroupChannelEntity
+import com.slate.tv.data.db.CustomGroupEntity
 import com.slate.tv.data.db.KidsLiveAllowEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.ProfileEntity
@@ -518,4 +521,76 @@ class AccountSyncTest {
         assertEquals(LimitPrompt.PlaylistLimit(1), a.account.limitPrompt.value)
         assertEquals(1, a.db.playlistDao().getAll().size)
     }
+
+    private suspend fun Tv.favorite(key: String, order: Int = 0) =
+        db.channelPrefsDao().upsert(ChannelPrefsEntity(1, key, isFavorite = true, favoriteOrder = order))
+
+    private suspend fun Tv.order(key: String) = db.channelPrefsDao().get(1, key)?.favoriteOrder
+
+    @Test
+    fun `favorite order syncs and an older app writing 0 does not wipe it`() = runBlocking<Unit> {
+        val a = tv("a")
+        seedProfile(a)
+        val pa = a.addPlaylist("sam")
+        a.favorite("$pa:live:1", 2)
+        a.favorite("$pa:live:2", 1)
+        a.link()
+
+        val b = tv("b")
+        seedProfile(b)
+        b.link()
+        val pb = b.db.playlistDao().getAll().single().id
+        assertEquals(2, b.order("$pb:live:1"))
+        assertEquals(1, b.order("$pb:live:2"))
+
+        // What a TV on an older version sends: the same favorite with 0
+        b.favorite("$pb:live:1", 0)
+        b.sync()
+        a.sync()
+        assertEquals(2, a.order("$pa:live:1"))
+        // ...and the account gets the place back
+        b.sync()
+        assertEquals(2, b.order("$pb:live:1"))
+
+        a.sync()
+        b.sync()
+        assertTrue(a.db.syncDao().dirty().isEmpty())
+        assertTrue(b.db.syncDao().dirty().isEmpty())
+    }
+
+    @Test
+    fun `own channel groups sync with their name, order, channels and deletion`() = runBlocking<Unit> {
+        val a = tv("a")
+        seedProfile(a)
+        val pa = a.addPlaylist("sam")
+        val groups = a.db.customGroupDao()
+        val id = groups.insert(CustomGroupEntity(profileId = 1, name = "Sports", sortOrder = 2, createdAtMs = 1, syncId = "g1"))
+        groups.insertChannels(listOf("3", "1", "2").mapIndexed { i, s -> CustomGroupChannelEntity(id, "$pa:live:$s", i) })
+        a.link()
+
+        val b = tv("b")
+        seedProfile(b)
+        b.link()
+        val pb = b.db.playlistDao().getAll().single().id
+        suspend fun Tv.group() = db.customGroupDao().getAll(1).singleOrNull()
+        suspend fun Tv.channels() = group()?.let { g -> db.customGroupDao().getChannels(g.id).map { it.channelKey } }
+        assertEquals("Sports" to 2, b.group()?.let { it.name to it.sortOrder })
+        assertEquals(listOf("$pb:live:3", "$pb:live:1", "$pb:live:2"), b.channels())
+
+        // A channel of a playlist this TV doesn't know stays in the record through an edit here
+        val bGroup = b.group()!!
+        b.db.customGroupDao().insertChannels(listOf(CustomGroupChannelEntity(bGroup.id, "?elsewhere:live:9", 3)))
+        b.db.customGroupDao().update(bGroup.copy(name = "Sport"))
+        b.sync()
+        a.sync()
+        assertEquals("Sport", a.group()?.name)
+        assertEquals(listOf("$pa:live:3", "$pa:live:1", "$pa:live:2", "?elsewhere:live:9"), a.channels())
+
+        a.db.customGroupDao().deleteChannels(id)
+        a.db.customGroupDao().delete(id)
+        a.sync()
+        b.sync()
+        assertNull(b.group())
+    }
 }
+

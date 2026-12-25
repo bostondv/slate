@@ -1,5 +1,6 @@
 package com.slate.tv.player
 
+import com.slate.tv.domain.ChannelListRef
 import com.slate.tv.domain.SkipSegment
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
@@ -108,6 +109,9 @@ fun PlayerScreen(
     onPlayLive: (channelKey: String) -> Unit = {},
     onPlayRequest: (PlaybackRequest) -> Unit = {},
     onFavoriteChanged: () -> Unit = {},
+    /** The list the viewer started from, and a way to say they picked a channel from another one. */
+    channelList: ChannelListRef? = null,
+    onChannelList: (List<LiveCardModel>, ChannelListRef) -> Unit = { _, _ -> },
     /** Plays the on-demand copy of what is on, for channels without catch-up. */
     onWatchFromBeginningVod: (String) -> Unit = {},
     isKidsProfile: Boolean = false,
@@ -514,7 +518,13 @@ fun PlayerScreen(
                 else -> Unit
             }
             is PlayerAction.PlayRailItem -> if (kind == PlayerKind.LIVE) {
-                groupChannels[action.tab]?.getOrNull(action.item)?.let { tune(it.channelKey) }
+                val list = groupChannels[action.tab]
+                list?.getOrNull(action.item)?.let {
+                    channelGroups.getOrNull(action.tab)?.let { group ->
+                        onChannelList(list, ChannelListRef(group.subTab, group.categoryKey))
+                    }
+                    tune(it.channelKey)
+                }
             } else {
                 episodesOn(action.tab).getOrNull(action.item)?.let { playEpisode(it) }
             }
@@ -565,7 +575,7 @@ fun PlayerScreen(
         if (tab != remote.tab || item != remote.item) remote = remote.copy(tab = tab, item = item)
     }
 
-    // Channels open on Favorites when the current channel is one, on the current channel
+    // Channels open on the viewer's own list they came from, else on Favorites when the current channel is one
     LaunchedEffect(level, remote.tab, channelGroups) {
         if (level != PlayerLevel.CHANNELS) {
             groupChannels.clear()
@@ -576,7 +586,14 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         if (remote.tab < 0) {
-            remote = remote.copy(tab = if (favorite) 0 else 1)
+            val from = channelList?.takeIf { it.isOwn }?.let { ref ->
+                val tab = channelGroups.indexOfFirst { it.subTab == ref.subTab && it.categoryKey == ref.categoryKey }
+                tab.takeIf {
+                    tab >= 0 && repository.getLiveChannels(ref.subTab, ref.categoryKey)
+                        .any { it.channelKey == channel?.channelKey }
+                }
+            }
+            remote = remote.copy(tab = from ?: if (favorite) 0 else 1)
             return@LaunchedEffect
         }
         val group = channelGroups.getOrNull(remote.tab) ?: return@LaunchedEffect
