@@ -88,7 +88,7 @@ class TmdbSnapshotClient(
      * AAPT decompresses `.gz` assets at build time and drops the suffix, so the packaged name usually ends in
      * `.json`; [unzipped] copes with either.
      */
-    private fun openSeed(asset: String): InputStream? =
+    internal fun openSeed(asset: String): InputStream? =
         listOf(asset, asset.removeSuffix(".gz")).firstNotNullOfOrNull { name ->
             try {
                 context.assets.open(name)
@@ -97,7 +97,7 @@ class TmdbSnapshotClient(
             }
         }
 
-    private fun unzipped(rawStream: InputStream): InputStream {
+    internal fun unzipped(rawStream: InputStream): InputStream {
         val buffered = BufferedInputStream(rawStream, 32 * 1024)
         return if (isGzip(buffered)) GZIPInputStream(buffered, 32 * 1024) else buffered
     }

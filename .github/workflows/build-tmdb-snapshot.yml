@@ -99,14 +99,19 @@ jobs:
           TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
         run: |
           python3 snapshot-builder/build_tvdb_snapshot.py --mode "${{ inputs.mode || 'full' }}" \
-            --out catalog.json.gz --cache tvdb-cache.json.gz
+            --out catalog.json.gz --cache tvdb-cache.json.gz --extras-out extras.json.gz --ids-out series-ids.json
           cat manifest.json
 
-      # A day without new ratings must not hold back the catalogue; the last step still reports it
+      # A day without new ratings or episodes must not hold back the catalogue; the last step still reports it
       - name: Build the ratings
         id: ratings
         continue-on-error: true
         run: python3 snapshot-builder/build_ratings.py --out ratings.json.gz
+
+      - name: Build the next episodes
+        id: episodes
+        continue-on-error: true
+        run: python3 snapshot-builder/build_episodes.py --ids series-ids.json --out episodes.json.gz
 
       - name: Publish to catalog.getslate.fyi
         env:
@@ -115,14 +120,22 @@ jobs:
           TOKEN=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$CATALOG_ORIGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
           echo "::add-mask::$TOKEN"
-          for FILE in catalog.json.gz ratings.json.gz; do
+          # The catalogue goes first; a file the host refuses doesn't stop the ones after it
+          FAILED=0
+          for FILE in catalog.json.gz ratings.json.gz extras.json.gz episodes.json.gz; do
             [ -f "$FILE" ] || continue
             curl -sS --fail-with-body --retry 3 --retry-delay 10 -X PUT "$CATALOG_ORIGIN/v1/tvdb/$FILE" \
               -H "Authorization: Bearer $TOKEN" \
               -H "X-Sha256: $(sha256sum "$FILE" | cut -d' ' -f1)" \
-              --data-binary "@$FILE"
+              --data-binary "@$FILE" || FAILED=1
           done
+          exit $FAILED
 
-      - name: Report missing ratings
-        if: steps.ratings.outcome == 'failure'
-        run: exit 1
+      - name: Report missing files
+        if: always()
+        run: |
+          MISSING=0
+          for FILE in ratings.json.gz extras.json.gz episodes.json.gz; do
+            [ -f "$FILE" ] || { echo "::error::$FILE was not built"; MISSING=1; }
+          done
+          exit $MISSING

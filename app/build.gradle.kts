@@ -37,7 +37,7 @@ require(store == "direct" || store == "play") { "slate.store must be direct or p
 // Where title details come from: "tvdb" is TheTVDB, "tmdb" is TMDB, "none" ships no catalogue, key or address
 val catalogue = providers.gradleProperty("slate.catalogue").orNull ?: "tvdb"
 require(catalogue in listOf("tvdb", "tmdb", "none")) { "slate.catalogue must be tvdb, tmdb or none, not $catalogue" }
-val seedNames = mapOf("tmdb" to listOf("catalog_seed.json"), "tvdb" to listOf("catalog_seed_tvdb.json", "ratings_seed.json"))
+val seedNames = mapOf("tmdb" to listOf("catalog_seed.json"), "tvdb" to listOf("catalog_seed_tvdb.json", "ratings_seed.json", "extras_seed.json", "episodes_seed.json"))
 val ownSeedNames = seedNames[catalogue].orEmpty()
 
 // The newest "## vYYYY.MM.DD[.N]" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
@@ -81,6 +81,17 @@ android {
             "String",
             "RATINGS_URL",
             if (catalogue == "tvdb") envQuoted("TVDB_RATINGS_URL", "https://catalog.getslate.fyi/v1/tvdb/ratings.json.gz") else "\"\"",
+        )
+        // Cast, trailers and coming titles; next episodes
+        buildConfigField(
+            "String",
+            "EXTRAS_URL",
+            if (catalogue == "tvdb") envQuoted("TVDB_EXTRAS_URL", "https://catalog.getslate.fyi/v1/tvdb/extras.json.gz") else "\"\"",
+        )
+        buildConfigField(
+            "String",
+            "EPISODES_URL",
+            if (catalogue == "tvdb") envQuoted("TVDB_EPISODES_URL", "https://catalog.getslate.fyi/v1/tvdb/episodes.json.gz") else "\"\"",
         )
         // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
         buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))
@@ -146,6 +157,8 @@ android {
             // Match against the bundled seed only, so runs are offline and repeatable
             buildConfigField("String", "SNAPSHOT_URL", "\"\"")
             buildConfigField("String", "RATINGS_URL", "\"\"")
+            buildConfigField("String", "EXTRAS_URL", "\"\"")
+            buildConfigField("String", "EPISODES_URL", "\"\"")
             buildConfigField("String", "TMDB_API_KEY", "\"\"")
             buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"\"")
         }
@@ -194,7 +207,8 @@ androidComponents {
 
 // A fresh checkout has no seed (it is gitignored); shipping without it means nothing matches.
 if (ownSeedNames.isNotEmpty()) {
-    val seeds = ownSeedNames.map { file("src/main/assets/$it.gz") }
+    // The extras seeds are optional: without them cast and coming titles arrive with the first download
+    val seeds = ownSeedNames.filterNot { it.startsWith("extras") || it.startsWith("episodes") }.map { file("src/main/assets/$it.gz") }
     tasks.configureEach {
         if (name.startsWith("pre") && name.endsWith("Build") && (name.contains("Release") || name.contains("Benchmark"))) {
             doFirst {

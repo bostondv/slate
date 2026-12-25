@@ -23,11 +23,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Open Slate on the TV and scan the code with your phone to add a playlist. No playlist to hand? `tools/mock-provider` serves an invented one.
 
-Titles, artwork and shelves come from TheTVDB, and ratings from Wikidata and TVmaze. Debug builds download both files. To bundle them, put your own `TVDB_API_KEY` in a `.env` file at the repo root and build them once:
+Titles, artwork and shelves come from TheTVDB, and ratings from Wikidata and TVmaze, and next episode dates from TVmaze. Debug builds download these files. To bundle them, put your own `TVDB_API_KEY` in a `.env` file at the repo root and build them once:
 
 ```bash
-python3 snapshot-builder/build_tvdb_snapshot.py --mode full --cache snapshot-builder/out/tvdb/cache.json.gz --copy-android-seed
+python3 snapshot-builder/build_tvdb_snapshot.py --mode full --cache snapshot-builder/out/tvdb/cache.json.gz --copy-android-seed \
+  --extras-out snapshot-builder/out/tvdb/extras.json.gz --ids-out snapshot-builder/out/tvdb/series-ids.json
 python3 snapshot-builder/build_ratings.py --out snapshot-builder/out/tvdb/ratings.json.gz --copy-android-seed
+python3 snapshot-builder/build_episodes.py --ids snapshot-builder/out/tvdb/series-ids.json --out snapshot-builder/out/tvdb/episodes.json.gz --copy-android-seed
 ```
 
 To use TMDB instead, build with `-Pslate.catalogue=tmdb`. Both are described in [snapshot-builder](snapshot-builder/README.md).
@@ -65,4 +67,4 @@ Slate is free software under the [GNU General Public License](LICENSE), version 
 
 The Slate name, wordmark and symbol in `brand/` are not covered by that licence. Give your own version a different name and logo.
 
-Metadata provided by [TheTVDB](https://thetvdb.com). Please consider adding missing information or [subscribing](https://thetvdb.com/subscribe). Series ratings by [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), film ratings from [Wikidata](https://www.wikidata.org) (CC0). Builds made with `-Pslate.catalogue=tmdb` use the TMDB API but are not endorsed or certified by TMDB. Subtitles are provided by [OpenSubtitles.com](https://www.opensubtitles.com).
+Metadata provided by [TheTVDB](https://thetvdb.com). Please consider adding missing information or [subscribing](https://thetvdb.com/subscribe). Series ratings and episode dates by [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), film ratings and series creators from [Wikidata](https://www.wikidata.org) (CC0). Builds made with `-Pslate.catalogue=tmdb` use the TMDB API but are not endorsed or certified by TMDB. Subtitles are provided by [OpenSubtitles.com](https://www.opensubtitles.com).

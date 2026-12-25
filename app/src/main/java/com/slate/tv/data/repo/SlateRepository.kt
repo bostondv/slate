@@ -92,6 +92,8 @@ class SlateRepository(
     private val xmltvParser: XmltvParser = XmltvParser(),
     private val tmdbSnapshotClient: TmdbSnapshotClient = TmdbSnapshotClient(context),
     private val skipTimes: SkipTimesClient = SkipTimesClient(OkHttpClient()),
+    /** Only the app's own instance loads the extras files; tests leave them out. */
+    private val extrasClient: OkHttpClient? = null,
 ) : SlateRepositoryContract {
 
     constructor(
@@ -105,6 +107,7 @@ class SlateRepository(
         xmltvParser = XmltvParser(httpClient),
         tmdbSnapshotClient = TmdbSnapshotClient(context, httpClient),
         skipTimes = SkipTimesClient(httpClient),
+        extrasClient = httpClient,
     )
 
     private val playlistDao = database.playlistDao()
@@ -153,6 +156,13 @@ class SlateRepository(
         _syncProgress = _syncProgress,
         appUpdatedMs = ::appUpdatedMs,
     )
+    private val extras = extrasClient?.let { TitleExtrasSyncer(context, database, it, prefs, ::appUpdatedMs) }
+
+    /** Cast, trailers and coming titles follow the catalogue, on their own, after the sync that asked. */
+    private fun refreshExtras(force: Boolean) {
+        val syncer = extras ?: return
+        scope.launch { if (syncer.refresh(force)) forgetScreenReads() }
+    }
 
     private val _activePlaylist = MutableStateFlow<PlaylistConfigEntity?>(null)
     override val activePlaylist: StateFlow<PlaylistConfigEntity?> = _activePlaylist.asStateFlow()
@@ -451,6 +461,7 @@ class SlateRepository(
                 )
             }
         }
+        refreshExtras(forceSnapshotRefresh)
     }
 
     override suspend fun syncPlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
@@ -527,6 +538,7 @@ class SlateRepository(
                 )
             }
         }
+        refreshExtras(force = false)
     }
 
     @Volatile
@@ -568,7 +580,7 @@ class SlateRepository(
         build: suspend () -> T,
     ): ScreenReads.Read<T> = withContext(Dispatchers.IO) {
         markBusy()
-        if (_syncProgress.value.isRunning) return@withContext ScreenReads.Read(build(), System.currentTimeMillis())
+        if (_syncProgress.value.isRunning || extras?.isImporting == true) return@withContext ScreenReads.Read(build(), System.currentTimeMillis())
         val builtFor = profileId
         val generation = kidsAllowGeneration.get()
         screenReads.read(

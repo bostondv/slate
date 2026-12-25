@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import urllib.error
 import urllib.request
 
+import tvdb_extras
 from build_snapshot import (
     KEYWORD_MIN_VOTES,
     LOW_SIGNAL_TV_GENRES,
@@ -52,8 +53,11 @@ TVDB_ID_BASE = 1_000_000_000
 # The TV has no key to look the full text up with, so it gets more of it than from TMDB.
 OVERVIEW_CHARS = 320
 CAST_NAMES = 6
+# People kept per title for the cast page (the extras file)
+CAST_PEOPLE = 12
+CREW_PEOPLE = 3
 # Raise when `trim_record` changes, so cached records are fetched again.
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 TITLE_LIMITS = {"quick": {"M": 1500, "S": 1000}, "full": {"M": 12000, "S": 7000}}
 PATHS = {"M": "movies", "S": "series"}
@@ -211,13 +215,52 @@ def _remote_id(record: Dict[str, Any], source: str, pattern: str) -> str:
     return ""
 
 
+# Words in a trailer's name that say it is dubbed for somewhere else
+_OTHER_LANGUAGE = re.compile(r"portugu|deutsch|german|fran[cç]ais|french|bande|espa[nñ]ol|latino|tráiler|hindi|italiano|\bvf\b", re.I)
+_YOUTUBE = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
+
+
+def _pick_trailer(rows: Any, original_language: str) -> str:
+    """The YouTube id of the best trailer: English before the original language, a trailer before a teaser."""
+    best: Tuple[Any, ...] = ()
+    chosen = ""
+    for row in rows or []:
+        match = _YOUTUBE.search(str(row.get("url") or "")) if isinstance(row, dict) else None
+        language = str((row or {}).get("language") or "") if match else ""
+        # A dub for another country is worse than no trailer
+        if not match or language not in ("", "eng", original_language):
+            continue
+        name = str(row.get("name") or "")
+        kind = 0 if re.search(r"clip|featurette|behind|recap|promo|spot", name, re.I) else 1 if re.search("teaser", name, re.I) else 2
+        order = (language == "eng", not _OTHER_LANGUAGE.search(name), kind, "official" in name.lower())
+        if not chosen or order > best:
+            best, chosen = order, match[1]
+    return chosen
+
+
+def _people(rows: Iterable[Dict[str, Any]], limit: int) -> List[List[Any]]:
+    """[person id, name, photo path, character] in the order given, each person once."""
+    found: Dict[int, List[Any]] = {}
+    for row in rows:
+        person, name = row.get("peopleId"), str(row.get("personName") or "").strip()
+        if isinstance(person, int) and person > 0 and name and person not in found:
+            photo = _image(row.get("personImgURL")).replace(ARTWORK_ORIGIN, "", 1)
+            found[person] = [person, name, photo, str(row.get("name") or "").strip()]
+            if len(found) == limit:
+                break
+    return list(found.values())
+
+
 def trim_record(media_type: str, record: Dict[str, Any], artwork_types: Dict[str, List[int]]) -> Dict[str, Any]:
     """Keeps only what the catalogue uses, so the cache stays small and independent of ranking rules."""
     translations = record.get("translations") or {}
     artworks = [art for art in record.get("artworks") or [] if isinstance(art, dict)]
     ratings = [row.get("name") for row in record.get("contentRatings") or [] if _key(row.get("country")) in ("usa", "us")]
-    actors = [row for row in record.get("characters") or [] if row.get("peopleType") == "Actor" and row.get("personName")]
-    actors.sort(key=lambda row: (not row.get("isFeatured"), row.get("sort") or 0))
+    characters = sorted(
+        (row for row in record.get("characters") or [] if row.get("personName")),
+        key=lambda row: (not row.get("isFeatured"), row.get("sort") or 0),
+    )
+    actors = [row for row in characters if row.get("peopleType") == "Actor"]
     movie = media_type == "M"
     released = (record.get("first_release") or {}).get("date") if movie else record.get("firstAired")
     seasons = {
@@ -242,27 +285,54 @@ def trim_record(media_type: str, record: Dict[str, Any], artwork_types: Dict[str
         "pp": _pick_poster(record, artworks, artwork_types[f"{media_type}poster"]),
         "bp": _pick_backdrop(artworks, artwork_types[f"{media_type}background"]),
         "ca": list(dict.fromkeys(str(row["personName"]).strip() for row in actors))[:CAST_NAMES],
+        "cast": _people(actors, CAST_PEOPLE),
+        "di": _people((row for row in characters if row.get("peopleType") == "Director"), CREW_PEOPLE) if movie else [],
+        "cr": [] if movie else _people((row for row in characters if row.get("peopleType") == "Creator"), CREW_PEOPLE),
+        "tr": _pick_trailer(record.get("trailers"), str(record.get("originalLanguage") or "")),
+        "score": float(record.get("score") or 0),
+        # Whether there is an English name to show
+        "eng": bool(_english(translations.get("nameTranslations"), "name")) or record.get("originalLanguage") == "eng",
         "tmdb": _remote_id(record, "themoviedb", r"[1-9]\d{0,8}"),
         "im": _remote_id(record, "imdb", r"tt\d{5,12}"),
         "lists": [row["id"] for row in record.get("lists") or [] if isinstance(row, dict) and row.get("isOfficial")],
     }
 
 
+def title_id(facts: Dict[str, Any]) -> int:
+    return int(facts["tmdb"]) if facts["tmdb"] else TVDB_ID_BASE + facts["id"]
+
+
+def describe(media_type: str, facts: Dict[str, Any]) -> Dict[str, Any]:
+    """The fields a catalogue row and a coming title share."""
+    title = _title(facts["ti"])
+    table = MOVIE_GENRES if media_type == "M" else SERIES_GENRES
+    return {
+        "id": title_id(facts),
+        "t": media_type,
+        "ti": title,
+        "nt": normalize_title(title),
+        "rt": max(0, facts["rt"]),
+        "g": list(dict.fromkeys(gid for name in facts["genres"] for gid in table.get(name, ()))),
+        "c": facts["c"],
+        "pp": facts["pp"],
+        "bp": facts["bp"],
+        "ov": facts["ov"],
+    }
+
+
 def build_item(media_type: str, facts: Dict[str, Any], rank: int, today: date) -> Optional[Dict[str, Any]]:
     """One catalogue row, or None for a title that isn't out, has no poster or can't be matched by name."""
-    title = _title(facts["ti"])
-    normalized = normalize_title(title)
+    shared = describe(media_type, facts)
     released = parse_date_safe(facts["rd"])
     year = parse_year(facts["rd"]) or parse_year(f"{facts['y']}-01-01")
-    if not normalized or not facts["pp"] or year < 1920 or year > today.year + 1:
+    if not shared["nt"] or not facts["pp"] or year < 1920 or year > today.year + 1:
         return None
     if released is None and _key(facts["status"]) not in ("released", "continuing", "ended"):
         return None
     if released is not None and (released - today).days > 30:
         return None
 
-    table = MOVIE_GENRES if media_type == "M" else SERIES_GENRES
-    genres = list(dict.fromkeys(gid for name in facts["genres"] for gid in table.get(name, ())))
+    genres = shared["g"]
     votes = round(value_at_rank(VOTES_BY_RANK[media_type], rank))
     if media_type == "S" and votes < 300 and LOW_SIGNAL_TV_GENRES.intersection(genres):
         return None
@@ -291,24 +361,15 @@ def build_item(media_type: str, facts: Dict[str, Any], rank: int, today: date) -
 
     last = facts["last"] if media_type == "S" else ""
     return {
-        "id": int(facts["tmdb"]) if facts["tmdb"] else TVDB_ID_BASE + facts["id"],
-        "t": media_type,
-        "ti": title,
-        "nt": normalized,
+        **shared,
         "rd": facts["rd"] if released else "",
         "ld": last or (facts["rd"] if released else ""),
         "y": year,
-        "rt": max(0, facts["rt"]),
         "p": round(value_at_rank(POPULARITY_BY_RANK[media_type], rank), 1),
         "va": 0,
         "vc": votes,
-        "g": genres,
         "pm": providers,
         "mm": moods,
-        "c": facts["c"],
-        "pp": facts["pp"],
-        "bp": facts["bp"],
-        "ov": facts["ov"],
         "ca": ", ".join(facts["ca"]),
         "im": facts["im"],
         "rec": [],
@@ -402,6 +463,7 @@ def fetch_index(client: TvdbClient, media_type: str, pool: ThreadPoolExecutor) -
                 rows[row["id"]] = {
                     "id": row["id"], "score": float(row.get("score") or 0), "u": str(row.get("lastUpdated") or ""),
                     "y": str(row.get("year") or row.get("firstAired") or "")[:4],
+                    "first": str(row.get("firstAired") or "")[:10],  # series only
                 }
     return list(rows.values())
 
@@ -435,13 +497,19 @@ def save_cache(path: Optional[Path], records: Dict[str, Any]) -> None:
         path.write_bytes(gzip.compress(payload.encode("utf-8")))
 
 
-def build(mode: str, out_path: Path, workers: int, cache_path: Optional[Path], copy_android_seed: bool) -> Dict[str, Any]:
+def build(
+    mode: str, out_path: Path, workers: int, cache_path: Optional[Path], copy_android_seed: bool,
+    extras_path: Optional[Path] = None, ids_path: Optional[Path] = None,
+) -> Dict[str, Any]:
     started = time.time()
     client = TvdbClient.login(load_api_key("TVDB_API_KEY"))
     artwork_types = fetch_artwork_types(client)
     cached = load_cache(cache_path)
     kept: Dict[str, Any] = {}
     items: List[Dict[str, Any]] = []
+    # For the extras file: what each catalogue title and each not yet out was built from
+    listed: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    coming: List[Tuple[str, Dict[str, Any]]] = []
     today = date.today()
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -457,18 +525,44 @@ def build(mode: str, out_path: Path, workers: int, cache_path: Optional[Path], c
                 body = client.get_json(f"/{PATHS[media_type]}/{row['id']}/extended", {"meta": "translations"})
                 return trim_record(media_type, body["data"], artwork_types) if body and body.get("data") else None
 
+            def keep(rows: List[Dict[str, Any]], found: List[Optional[Dict[str, Any]]]) -> None:
+                kept.update({f"{media_type}{row['id']}": {"u": row["u"], "r": record} for row, record in zip(rows, found) if record})
+
             records = list(pool.map(facts, chosen))
             failed = records.count(None)
             if failed > len(chosen) * MAX_FAILED_SHARE:
                 raise RuntimeError(f"{failed} of {len(chosen)} {PATHS[media_type]} failed to load, so nothing was written.")
-            kept.update({f"{media_type}{row['id']}": {"u": row["u"], "r": record} for row, record in zip(chosen, records) if record})
-            items += assemble(media_type, [record for record in records if record], today)
+            keep(chosen, records)
+            found = [record for record in records if record]
+            rows = assemble(media_type, found, today)
+            items += rows
+            if extras_path or ids_path:
+                by_id = {title_id(record): record for record in reversed(found)}
+                listed.update({(media_type, row["id"]): by_id[row["id"]] for row in rows})
+            if extras_path:
+                # Most of these aren't popular enough for the catalogue yet. One that fails to load is only left out.
+                have = {row["id"]: record for row, record in zip(chosen, records) if record}
+                candidates = tvdb_extras.candidates(media_type, index, today)
+                more = [row for row in candidates if row["id"] not in have]
+                fetched = list(pool.map(facts, more))
+                keep(more, fetched)
+                have.update({row["id"]: record for row, record in zip(more, fetched) if record})
+                coming += [(media_type, have[row["id"]]) for row in candidates if row["id"] in have]
+                print(f"[tvdb] {PATHS[media_type]}: {len(candidates)} could be coming soon")
 
     save_cache(cache_path, kept)
     items.sort(key=lambda item: (-item["p"], -item["vc"], item["t"], item["id"]))
     manifest = write_snapshot_artifacts(
         items=items, out_path=out_path, mode=mode, copy_android_seed=copy_android_seed, android_seed_path=SEED_PATH,
     )
+    if ids_path:
+        tvdb_extras.write_series_ids(ids_path, listed)
+    if extras_path:
+        # The catalogue is already written: without this file the app only misses cast, trailers and coming titles
+        try:
+            tvdb_extras.write(extras_path, items, listed, coming, today, describe, copy_android_seed)
+        except Exception as error:
+            print(f"[extras] failed, so nothing was written: {type(error).__name__}: {error}", file=sys.stderr)
     own_ids = sum(1 for item in items if item["id"] >= TVDB_ID_BASE)
     print(
         f"[tvdb] done in {time.time() - started:.0f}s: {manifest['movie_count']} movies, {manifest['series_count']} series, "
@@ -483,10 +577,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--out", type=Path, default=Path("snapshot-builder/out/tvdb/catalog.json.gz"))
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--cache", type=Path, help="Keeps fetched titles here, so the next run asks only for changed ones")
-    parser.add_argument("--copy-android-seed", action="store_true", help=f"Also write {SEED_PATH.name} into the app's assets")
+    parser.add_argument("--extras-out", type=Path, help="Also write cast, trailers and coming titles here")
+    parser.add_argument("--ids-out", type=Path, help="Also write the series' TheTVDB and IMDb ids here, for build_episodes.py")
+    parser.add_argument("--copy-android-seed", action="store_true", help=f"Also write {SEED_PATH.name} (and the extras seed) into the app's assets")
     args = parser.parse_args(argv)
     try:
-        build(args.mode, args.out, max(1, args.workers), args.cache, args.copy_android_seed)
+        build(args.mode, args.out, max(1, args.workers), args.cache, args.copy_android_seed, args.extras_out, args.ids_out)
     except RuntimeError as error:
         print(f"[tvdb] {error}", file=sys.stderr)
         return 1
