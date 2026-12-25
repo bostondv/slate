@@ -44,6 +44,9 @@ internal class TitleLinks(private val database: SlateDatabase) {
         syncDao.dropHistory(old)
         syncDao.moveSaved(old, new)
         syncDao.dropSaved(old)
+        syncDao.dropOlderVotes(old, new)
+        syncDao.moveVotes(old, new)
+        syncDao.dropVotes(old)
         dao.move(old, new)
     }
 

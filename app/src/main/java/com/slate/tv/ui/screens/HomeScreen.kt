@@ -243,6 +243,13 @@ fun HomeScreen(
 
             else -> {
                 val shelves = rows.arriving(key = Unit, whole = lastPlayedKey != null)
+                // A first shelf that went away (its last card was removed) must not leave the hero scrolled off
+                val firstShelf = shelves.firstOrNull()?.id
+                var shownFirstShelf by remember { mutableStateOf(firstShelf) }
+                LaunchedEffect(firstShelf) {
+                    if (firstShelf != shownFirstShelf && columnListState.firstVisibleItemIndex == 0) columnListState.scrollToItem(0)
+                    shownFirstShelf = firstShelf
+                }
                 LazyColumn(
                     state = columnListState,
                     modifier = Modifier

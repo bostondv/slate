@@ -447,9 +447,14 @@ class SlateViewModel(
 
     private var savedChanged = false
 
-    /** A title was saved or unsaved on its page. */
+    /** A title was saved, marked or rated on its page. */
     fun onSavedChanged() {
         savedChanged = true
+    }
+
+    /** A card's menu changed what screens list. */
+    fun onActivityChanged() {
+        _uiState.update { it.copy(refreshNonce = it.refreshNonce + 1) }
     }
 
     fun openQrSetup() {

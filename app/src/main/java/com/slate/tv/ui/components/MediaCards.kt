@@ -126,6 +126,7 @@ fun PosterCard2x3(
     onClick: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
     var imageFailed by remember(card.posterUrl) { mutableStateOf(false) }
@@ -134,6 +135,7 @@ fun PosterCard2x3(
     SlateFocusableCard(
         onClick = onClick,
         onFocusChanged = onFocusChanged,
+        onLongClick = onLongClick,
         containerColor = colors.cardElevated,
         modifier = modifier
             .width(SlateSize.posterWidth)

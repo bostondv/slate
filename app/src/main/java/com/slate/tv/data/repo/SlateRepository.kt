@@ -19,6 +19,7 @@ import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SearchIndexFts
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.UserAffinityEntity
@@ -64,6 +65,10 @@ import com.slate.tv.domain.StreamingProvider
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.domain.TitleNormalizer
+import com.slate.tv.domain.TitleState
+import com.slate.tv.domain.ShelfCardStyle
+import com.slate.tv.domain.VoteTaste
+import com.slate.tv.domain.hiding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +120,7 @@ class SlateRepository(
     private val watchHistoryDao = database.watchHistoryDao()
     private val savedItemDao = database.savedItemDao()
     private val userAffinityDao = database.userAffinityDao()
+    private val titleVoteDao = database.titleVoteDao()
     private val searchDao = database.searchDao()
     private val profileDao = database.profileDao()
     private val channelPrefsDao = database.channelPrefsDao()
@@ -596,13 +602,15 @@ class SlateRepository(
             val channels = saved.shelves.flatMap { it.channelKeys }.distinct().chunked(500)
                 .flatMap { liveDao.getChannelsByKeys(it, forProfile) }
                 .associateBy { it.channelKey }
+            val removed = watchHistoryDao.getAllForProfile(forProfile)
+                .filterNot(RowEngine::isInContinueWatching).mapTo(HashSet()) { it.itemKey }
             val programmes = channels.values.map { it.epgChannelId }.filter { it.isNotBlank() }.distinct().chunked(500)
                 .flatMap { epgDao.getProgrammesInWindowFor(it, nowMs, nowMs + 3 * 3600_000L) }
                 .groupBy { it.epgChannelId }
             val rows = saved.shelves.mapNotNull { shelf ->
                 val live = shelf.channelKeys.mapNotNull { channels[it] }
                     .map { RowEngine.toLiveCard(it, programmes[it.epgChannelId].orEmpty(), emptyMap(), nowMs) }
-                shelf.row.copy(liveItems = live).takeIf { it.vodItems.isNotEmpty() || live.isNotEmpty() }
+                shelf.row.copy(liveItems = live).withoutContinue(removed).takeIf { it.vodItems.isNotEmpty() || live.isNotEmpty() }
             }
             if (forProfile != profileId || rows.isEmpty()) null else saved.hero to rows
         }
@@ -649,7 +657,12 @@ class SlateRepository(
             val allowD = async { kidsAllowlist(builtFor) }
             var history = watchHistoryDao.getAllHistory(profileId, limit = 60)
             var saved = savedItemDao.getAll(profileId)
-            val affinities = userAffinityDao.getAll(profileId).associate { it.tagKey to it.score }
+            val votes = titleVoteDao.getAll(profileId)
+            val affinities = VoteTaste.affinities(
+                userAffinityDao.getAll(profileId).associate { it.tagKey to it.score },
+                votes,
+                itemsByKeys(votes.map { it.itemKey }),
+            )
             var movies = moviesD.await()
             var series = seriesD.await()
             var channels = channelsD.await()
@@ -685,6 +698,7 @@ class SlateRepository(
                 } else {
                     emptyList()
                 },
+                disliked = VoteTaste.disliked(votes),
             ).also {
                 // A build that raced a profile switch or allowlist edit must not be replayed later
                 val current = builtFor == profileId && generation == kidsAllowGeneration.get()
@@ -801,7 +815,8 @@ class SlateRepository(
         }
         var history = historyD.await()
         var saved = savedD.await()
-        val affinities = affinitiesD.await()
+        val votes = titleVoteDao.getAll(profileId)
+        val affinities = VoteTaste.affinities(affinitiesD.await(), votes, itemsByKeys(votes.map { it.itemKey }))
 
         val shownCategory = if (subTab == CatalogSubTab.FOLDERS) {
             folder ?: categories.firstOrNull()
@@ -836,7 +851,10 @@ class SlateRepository(
             providerBit = providerBit,
             categoryId = effectiveFolderCatId,
             nowEpochMs = nowMs,
-        ).also {
+        ).let { (hero, rows) ->
+            // Discover suggests; the other tabs are browsing
+            hero to if (subTab == CatalogSubTab.DISCOVER) rows.hiding(VoteTaste.disliked(votes)) else rows
+        }.also {
             // As with Home: a build that raced a profile switch or allowlist edit must not be shown later
             if (subTab == CatalogSubTab.DISCOVER && it.second.isNotEmpty() &&
                 builtFor == profileId && generation == kidsAllowGeneration.get()
@@ -1133,6 +1151,7 @@ class SlateRepository(
                 if (recIds.isNotEmpty()) {
                     vodDao.getAllActiveMatchedItemsByTmdbIds(vod.mediaType, recIds)
                         .filter { it.itemKey != itemKey && !it.allSourcesAreCam && (!isKids || KidsFilter.isSafeForKids(it)) }
+                        .filterNot { titleVoteDao.get(profileId, it.itemKey) == -1 }
                         .take(15)
                         .map { RowEngine.toMediaCard(it) }
                 } else {
@@ -1150,6 +1169,8 @@ class SlateRepository(
                 certification = cert,
             )
 
+            val watched = history != null && history.isWatched(seasonsMap.inOrder())
+
             TitleDetailModel(
                 card = card,
                 overview = overview,
@@ -1161,7 +1182,10 @@ class SlateRepository(
                 seasons = seasonsMap,
                 relatedPlayable = relatedPlayable,
                 resumePositionMs = if (history != null && !history.completed) history.positionMs else 0L,
-                resumeEpisodeId = history?.resumeEpisodeId().orEmpty(),
+                resumeEpisodeId = history?.takeUnless { watched }?.resumeEpisodeId().orEmpty(),
+                vote = titleVoteDao.get(profileId, itemKey) ?: 0,
+                isWatched = watched,
+                inContinueWatching = history != null && RowEngine.isInContinueWatching(history),
                 // The catalogue's own rating, not the playlist's standing in for a missing one
                 ratingNote = if (vod.mediaType == "MOVIE" && catalog != null && catalog.voteAverage > 0f) {
                     CatalogSource.current.filmRatingNote
@@ -1198,7 +1222,7 @@ class SlateRepository(
                 .flatMap { it.value.sortedBy { ep -> ep.episodeNumber } }
 
             val targetEpisode = episode
-                ?: history?.resumeEpisodeId()?.takeIf { it.isNotBlank() }?.let { epId ->
+                ?: history?.takeUnless { it.isWatched(orderedEpisodes) }?.resumeEpisodeId()?.takeIf { it.isNotBlank() }?.let { epId ->
                     orderedEpisodes.firstOrNull { it.episodeId == epId }
                 }
                 ?: orderedEpisodes.firstOrNull()
@@ -1556,6 +1580,74 @@ class SlateRepository(
     override suspend fun toggleSaved(itemKey: String, mediaType: MediaType): Boolean =
         activity.toggleSaved(itemKey, mediaType)
 
+    override suspend fun getTitleState(itemKey: String): TitleState? = withContext(Dispatchers.IO) {
+        val vod = vodDao.getItem(itemKey) ?: return@withContext null
+        if (isKidsProfileActive() && !KidsFilter.isSafeForKids(vod)) return@withContext null
+        val history = watchHistoryDao.getForItem(profileId, itemKey)
+        val next = history?.completed == true && history.nextEpisodeId.isNotBlank()
+        TitleState(
+            title = vod.title,
+            mediaType = if (vod.mediaType == "SERIES") MediaType.SERIES else MediaType.MOVIE,
+            isSaved = savedItemDao.isSaved(profileId, itemKey),
+            vote = titleVoteDao.get(profileId, itemKey) ?: 0,
+            isWatched = history?.completed == true && !next,
+            canResume = next || (history != null && !history.completed && history.positionMs > 0L),
+            resumeEpisode = history?.takeIf { vod.mediaType == "SERIES" && it.resumeEpisodeId().isNotBlank() }?.let {
+                EpisodeModel(
+                    episodeId = it.resumeEpisodeId(),
+                    seasonNumber = if (next) it.nextSeasonNumber else it.seasonNumber,
+                    episodeNumber = if (next) it.nextEpisodeNumber else it.episodeNumber,
+                    title = if (next) it.nextEpisodeTitle else it.episodeTitle,
+                    overview = "",
+                    durationLabel = "",
+                    stillUrl = "",
+                    streamUrl = "",
+                )
+            },
+        )
+    }
+
+    override suspend fun setVote(itemKey: String, mediaType: MediaType, vote: Int) {
+        activity.setVote(itemKey, mediaType, vote)
+    }
+
+    override suspend fun removeFromContinueWatching(itemKey: String) {
+        activity.removeFromContinueWatching(itemKey)
+        dropFromContinue(itemKey)
+    }
+
+    override suspend fun setWatched(itemKey: String, episode: EpisodeModel?, watched: Boolean) =
+        withContext(Dispatchers.IO) {
+            val vod = vodDao.getItem(itemKey) ?: return@withContext
+            val episodes = if (vod.mediaType == "SERIES") getSeriesEpisodes(itemKey).inOrder() else emptyList()
+            activity.setWatched(vod, episode, watched, episodes)
+            // The cached episodes say what had been watched
+            seriesSeasonsCache.remove(itemKey)
+            val row = watchHistoryDao.getForItem(profileId, itemKey)
+            if (row == null || !RowEngine.isInContinueWatching(row)) dropFromContinue(itemKey)
+        }
+
+    /** The kept Home must not show the card again before it is rebuilt. */
+    private fun dropFromContinue(itemKey: String) {
+        val (hero, rows) = cachedHomeFeed ?: return
+        cachedHomeFeed = hero to rows.map { it.withoutContinue(setOf(itemKey)) }
+            .filter { it.vodItems.isNotEmpty() || it.liveItems.isNotEmpty() }
+    }
+
+    private fun ShelfRowModel.withoutContinue(keys: Set<String>) =
+        if (cardStyle != ShelfCardStyle.CONTINUE_16_9 || keys.isEmpty()) {
+            this
+        } else {
+            copy(vodItems = vodItems.filterNot { it.itemKey in keys })
+        }
+
+    private fun Map<Int, List<EpisodeModel>>.inOrder() =
+        entries.sortedBy { it.key }.flatMap { season -> season.value.sortedBy { it.episodeNumber } }
+
+    /** Finished, and for a series with nothing known after the episode finished. */
+    private fun WatchHistoryEntity.isWatched(episodes: List<EpisodeModel>) =
+        completed && nextEpisodeId.isBlank() && (episodes.isEmpty() || episodes.last().episodeId == episodeId)
+
     override suspend fun toggleFavoriteChannel(channelKey: String): Boolean =
         withContext(Dispatchers.IO) {
             if (isKidsProfileActive()) {
@@ -1782,6 +1874,7 @@ class SlateRepository(
                 watchHistoryDao.deleteForProfile(profileId)
                 savedItemDao.deleteForProfile(profileId)
                 userAffinityDao.deleteForProfile(profileId)
+                titleVoteDao.deleteForProfile(profileId)
             }
             if (_activeProfileId.value == profileId) {
                 prefs.edit().putLong(KEY_ACTIVE_PROFILE, ProfileEntity.DEFAULT_ID).apply()
@@ -1909,6 +2002,7 @@ class SlateRepository(
             val saved = savedItemDao.getAllEntries()
             val channelPrefs = channelPrefsDao.getAllEntries()
             val affinities = userAffinityDao.getAllEntries()
+            val votes = titleVoteDao.getAllEntries()
             val kidsAllows = kidsLiveAllowDao.getAllEntries()
             titles.remember()
             val links = database.titleLinkDao().getAll().associateBy { it.itemKey }
@@ -1997,6 +2091,7 @@ class SlateRepository(
                                     put("nextSeasonNumber", h.nextSeasonNumber)
                                     put("nextEpisodeNumber", h.nextEpisodeNumber)
                                     put("nextEpisodeTitle", h.nextEpisodeTitle)
+                                    put("continueHiddenAtMs", h.continueHiddenAtMs)
                                 },
                             )
                         }
@@ -2013,6 +2108,23 @@ class SlateRepository(
                                     put("mediaType", s.mediaType)
                                     put("savedAtMs", s.savedAtMs)
                                     links[s.itemKey]?.let { put("name", it.name).put("year", it.releaseYear) }
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
+                    "titleVotes",
+                    JSONArray().apply {
+                        votes.forEach { v ->
+                            put(
+                                JSONObject().apply {
+                                    put("profileId", v.profileId)
+                                    put("itemKey", v.itemKey)
+                                    put("mediaType", v.mediaType)
+                                    put("vote", v.vote)
+                                    put("votedAtMs", v.votedAtMs)
+                                    links[v.itemKey]?.let { put("name", it.name).put("year", it.releaseYear) }
                                 },
                             )
                         }
@@ -2167,6 +2279,7 @@ class SlateRepository(
                                     nextSeasonNumber = obj.optInt("nextSeasonNumber", 0),
                                     nextEpisodeNumber = obj.optInt("nextEpisodeNumber", 0),
                                     nextEpisodeTitle = obj.optString("nextEpisodeTitle", ""),
+                                    continueHiddenAtMs = obj.optLong("continueHiddenAtMs", 0L),
                                 ),
                             )
                             restoreLink(obj, restoredPlaylistIds)
@@ -2183,6 +2296,23 @@ class SlateRepository(
                                     itemKey = remapItemKey(obj.getString("itemKey"), restoredPlaylistIds),
                                     mediaType = obj.getString("mediaType"),
                                     savedAtMs = obj.optLong("savedAtMs", 0L),
+                                ),
+                            )
+                            restoreLink(obj, restoredPlaylistIds)
+                        }
+                    }
+
+                    val voteArr = root.optJSONArray("titleVotes")
+                    if (voteArr != null) {
+                        for (i in 0 until voteArr.length()) {
+                            val obj = voteArr.getJSONObject(i)
+                            titleVoteDao.upsert(
+                                TitleVoteEntity(
+                                    profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
+                                    itemKey = remapItemKey(obj.getString("itemKey"), restoredPlaylistIds),
+                                    mediaType = obj.getString("mediaType"),
+                                    vote = obj.getInt("vote"),
+                                    votedAtMs = obj.optLong("votedAtMs", 0L),
                                 ),
                             )
                             restoreLink(obj, restoredPlaylistIds)

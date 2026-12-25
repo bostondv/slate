@@ -103,7 +103,7 @@ fun ShelfRowSection(
     onVodFocus: (MediaCardModel) -> Unit = {},
     onLiveFocus: (LiveCardModel) -> Unit = {},
     modifier: Modifier = Modifier,
-    /** When provided, Continue cards resume playback on click and open Detail on long-press. */
+    /** When provided, Continue cards resume playback on click. Holding OK opens a card's menu. */
     onContinueClick: ((MediaCardModel) -> Unit)? = null,
     rowListState: LazyListState? = null,
     cardFocusRequesterForKey: ((key: String) -> FocusRequester?)? = null,
@@ -143,7 +143,18 @@ fun ShelfRowSection(
         }
     }
 
+    val menu = LocalCardMenu.current
+    val cardShelf = when {
+        row.cardStyle == ShelfCardStyle.CONTINUE_16_9 -> if (onContinueClick != null) CardShelf.CONTINUE else CardShelf.HISTORY
+        row.id.startsWith("lib_saved") || row.id.startsWith("saved_") -> CardShelf.SAVED
+        else -> CardShelf.OTHER
+    }
+    fun openMenu(card: MediaCardModel): (() -> Unit)? =
+        menu?.let { { it.open(card, cardShelf, onlyCard = row.vodItems.size == 1) } }
+    val keeper = rememberShelfFocusKeeper(row.vodItems.map { it.itemKey })
+
     fun onCardFocused(index: Int) {
+        row.vodItems.getOrNull(index)?.takeIf { !isLive }?.let { keeper.onCardFocused(it.itemKey) }
         if (index == 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
             scope.launch { listState.scrollToItem(0) }
         }
@@ -154,7 +165,12 @@ fun ShelfRowSection(
             .fillMaxWidth()
             .bringIntoViewResponder(wholeShelf)
             .onSizeChanged { shelfSize = it }
-            .onFocusChanged { if (!it.hasFocus) focusedCard.value = null }
+            .onFocusChanged {
+                if (!it.hasFocus) {
+                    focusedCard.value = null
+                    keeper.onShelfLostFocus()
+                }
+            }
             .focusGroup(),
     ) {
         GroupHeading(
@@ -196,13 +212,15 @@ fun ShelfRowSection(
 
                 ShelfCardStyle.CONTINUE_16_9 -> {
                     itemsIndexed(row.vodItems, key = { _, it -> it.itemKey }, contentType = { _, _ -> ShelfCardStyle.CONTINUE_16_9 }) { index, card ->
-                        val cardModifier = cardFocusRequesterForKey?.invoke(card.itemKey)
-                            ?.let { Modifier.focusRequester(it) }
-                            ?: Modifier
+                        val cardModifier = keeper.modifier(card.itemKey).then(
+                            cardFocusRequesterForKey?.invoke(card.itemKey)
+                                ?.let { Modifier.focusRequester(it) }
+                                ?: Modifier,
+                        )
                         ContinueWatchingCard16x9(
                             card = card,
                             onClick = { (onContinueClick ?: onVodClick)(card) },
-                            onLongClick = onContinueClick?.let { { onVodClick(card) } },
+                            onLongClick = openMenu(card),
                             onFocusChanged = { focused ->
                                 if (focused) {
                                     onCardFocused(index)
@@ -216,12 +234,15 @@ fun ShelfRowSection(
 
                 ShelfCardStyle.POSTER_2_3 -> {
                     itemsIndexed(row.vodItems, key = { _, it -> it.itemKey }, contentType = { _, _ -> ShelfCardStyle.POSTER_2_3 }) { index, card ->
-                        val cardModifier = cardFocusRequesterForKey?.invoke(card.itemKey)
-                            ?.let { Modifier.focusRequester(it) }
-                            ?: Modifier
+                        val cardModifier = keeper.modifier(card.itemKey).then(
+                            cardFocusRequesterForKey?.invoke(card.itemKey)
+                                ?.let { Modifier.focusRequester(it) }
+                                ?: Modifier,
+                        )
                         PosterCard2x3(
                             card = card,
                             onClick = { onVodClick(card) },
+                            onLongClick = openMenu(card),
                             onFocusChanged = { focused ->
                                 if (focused) {
                                     focusedCard.value = card

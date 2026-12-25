@@ -37,7 +37,10 @@ import com.slate.tv.domain.NavDestination
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.player.PlayerScreen
 import com.slate.tv.player.SlatePlayerManager
+import com.slate.tv.ui.components.CardMenuController
+import com.slate.tv.ui.components.CardMenuHost
 import com.slate.tv.ui.components.FocusMemory
+import com.slate.tv.ui.components.LocalCardMenu
 import com.slate.tv.ui.components.LocalFocusMemory
 import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.QrSetupOverlay
@@ -103,6 +106,9 @@ fun SlateRootApp(
     val activeDetailKey = uiState.detailStack.lastOrNull()
     val shellFocus = remember { FocusMemory() }
     val detailFocus = remember { FocusMemory() }
+    val cardMenu = remember { CardMenuController() }
+    // A menu belongs to the screen it was opened on
+    LaunchedEffect(uiState.activeDestination, activeProfile?.id, activePlayback == null) { cardMenu.close() }
     var contentFocused by remember { mutableStateOf(false) }
     var railFocused by remember { mutableStateOf(false) }
     // Focus also falls into the rail by itself while a screen has nothing to focus yet
@@ -236,6 +242,7 @@ fun SlateRootApp(
                 false
             },
     ) {
+        CompositionLocalProvider(LocalCardMenu provides cardMenu) {
         if (uiState.isBootstrapping) {
             SlateLoadingState(message = "Starting…")
         } else if (uiState.startLocked) {
@@ -425,7 +432,8 @@ fun SlateRootApp(
                             !uiState.showProfiles &&
                             uiState.kidsLiveEditor == null &&
                             !uiState.showQrSetup &&
-                            uiState.pinPrompt == null
+                            uiState.pinPrompt == null &&
+                            !cardMenu.isShowing
                         ) {
                             Modifier.trapFocus()
                         } else {
@@ -434,6 +442,15 @@ fun SlateRootApp(
                     )
                 }
             }
+
+            CardMenuHost(
+                controller = cardMenu,
+                repository = repository,
+                focusMemory = if (activeDetailKey != null) detailFocus else shellFocus,
+                onOpen = viewModel::openDetail,
+                onPlay = onPlayVod,
+                onChanged = viewModel::onActivityChanged,
+            )
 
             // Household Profiles & Kids Mode switcher overlay
             if (uiState.showProfiles) {
@@ -500,6 +517,8 @@ fun SlateRootApp(
                     },
                 )
             }
+        }
+
         }
 
         // 10-foot D-pad PIN overlay for Kids-mode exit / locked profiles / Settings lock

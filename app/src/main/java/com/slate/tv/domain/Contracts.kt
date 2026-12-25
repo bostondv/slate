@@ -107,6 +107,9 @@ interface SlateRepositoryContract {
     /** Null for an unknown person, and when a Kids profile may see none of their titles. */
     suspend fun getPerson(personId: Int): PersonDetailModel? = null
 
+    /** Null for a title that isn't in the playlist, or that a Kids profile may not see. */
+    suspend fun getTitleState(itemKey: String): TitleState? = null
+
     /** 1 up, -1 down, 0 to take it back. */
     suspend fun setVote(itemKey: String, mediaType: MediaType, vote: Int) {}
 

@@ -12,7 +12,8 @@
 ## D-pad & runtime checks
 - **First shelf:** focusing it, from above or below, keeps the Hero fully in view.
 - **Initial focus & framing:** Cold start focuses the Hero primary action with 0px layout shift; Hero artwork, title, and focus border are never clipped at the top or left edges.
-- **Direct `Continue Watching` resume:** Clicking any card in `Continue Watching` resumes playback immediately at the saved timestamp (single click to resume), and exiting playback restores focus cleanly to that card with updated progress. Holding OK on the card opens Detail.
+- **Direct `Continue Watching` resume:** Clicking any card in `Continue Watching` resumes playback immediately at the saved timestamp (single click to resume), and exiting playback restores focus cleanly to that card with updated progress. Holding OK on the card opens a menu: `Open`, `Mark as watched`, `Remove from Continue Watching`.
+- **Card menu:** holding OK on a film or series card (Home, Movies, Series, Streaming, Library, Search) opens it while OK is still down, and letting go does nothing. `Play`/`Resume`, `Save`/`Saved`, mark watched or not, thumbs; a title the playlist lacks gets `Open` only. `BACK` closes onto the card. When the choice removes the card, its neighbour takes focus (the next shelf when it was the only one), with no jump to the top and no reload flash.
 - **Per-shelf scroll memory:** Scroll right several cards in a shelf, move vertically down 2+ shelves, and return up — the shelf preserves its horizontal position; switching to another top-level destination and returning to Home resets shelf positions cleanly.
 - **Copy & visual polish:** Hero and card synopses truncate cleanly (no double ellipses) and posters/backdrops match real aspect ratios with zero broken placeholders.
 

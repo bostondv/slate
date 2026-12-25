@@ -216,9 +216,25 @@ data class TitleDetailModel(
     val nextEpisodeLabel: String = "",
     /** 1 thumbs up, -1 thumbs down, 0 neither. */
     val vote: Int = 0,
+    /** A finished film, or a series finished to its last episode. */
+    val isWatched: Boolean = false,
+    val inContinueWatching: Boolean = false,
 ) {
     val isUpcoming: Boolean get() = releaseDate.isNotEmpty()
 }
+
+/** What a card's menu needs to know about a title in the playlist. */
+data class TitleState(
+    val title: String,
+    val mediaType: MediaType,
+    val isSaved: Boolean,
+    val vote: Int,
+    val isWatched: Boolean,
+    /** Play picks up where it was left. */
+    val canResume: Boolean,
+    /** The episode a series would resume, or null when it has not been started. */
+    val resumeEpisode: EpisodeModel? = null,
+)
 
 enum class PersonRole { CAST, DIRECTOR, CREATOR }
 

@@ -58,6 +58,8 @@ object RowEngine {
         localHourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
         /** Non-empty only when there is no catalogue to match against. */
         playlistCategories: List<VodCategoryEntity> = emptyList(),
+        /** Titles the viewer turned down: not suggested. */
+        disliked: Set<String> = emptySet(),
     ): Pair<HeroStageModel?, List<ShelfRowModel>> {
         val vodByKey = HashMap<String, VodItemEntity>(movies.size + series.size).apply {
             movies.forEach { put(it.itemKey, it) }
@@ -329,6 +331,7 @@ object RowEngine {
             savedItems = savedItems,
             priority = 91f,
             lastWatchedByKey = lastWatchedByKey,
+            disliked = disliked,
         )
         addBecauseYouWatchedCandidate(
             candidates = candidates,
@@ -339,6 +342,7 @@ object RowEngine {
             savedItems = savedItems,
             priority = 90f,
             lastWatchedByKey = lastWatchedByKey,
+            disliked = disliked,
         )
 
         // Micro-Genre Shelves (strictly type-pure)
@@ -394,14 +398,16 @@ object RowEngine {
             emittedRows += ProviderShelves.rows(MediaType.SERIES, series, playlistCategories, lastWatchedByKey)
         }
 
+        val heroMovies = if (playlistCategories.isNotEmpty()) movies else gatedMovies
+        val heroSeries = if (playlistCategories.isNotEmpty()) series else gatedSeries
         val hero = selectHeroStage(
-            movies = if (playlistCategories.isNotEmpty()) movies else gatedMovies,
-            series = if (playlistCategories.isNotEmpty()) series else gatedSeries,
+            movies = heroMovies.filterNot { it.itemKey in disliked },
+            series = heroSeries.filterNot { it.itemKey in disliked },
             liveCards = onAirCards.ifEmpty { liveCards },
             nowEpochMs = nowEpochMs,
         )
 
-        return hero to emittedRows
+        return hero to emittedRows.hiding(disliked)
     }
 
     fun buildCatalogSectionFeed(
@@ -975,8 +981,9 @@ object RowEngine {
         )
     }
 
-    private fun WatchHistoryEntity.isResumable() =
-        if (completed) nextEpisodeId.isNotBlank() else progressFraction in 0.01f..0.92f
+    /** Started or with a next episode, and not taken off Continue Watching since it was last watched. */
+    fun isInContinueWatching(entry: WatchHistoryEntity) = entry.continueHiddenAtMs < entry.lastWatchedAtMs &&
+        if (entry.completed) entry.nextEpisodeId.isNotBlank() else entry.progressFraction in 0.01f..0.92f
 
     /** A finished episode with a successor is shown as that successor, not yet started. */
     private fun WatchHistoryEntity.upNext() = if (completed && nextEpisodeId.isNotBlank()) {
@@ -999,7 +1006,7 @@ object RowEngine {
     ): ShelfRowModel? {
         val typeStr = mediaType.name
         val cards = history
-            .filter { it.mediaType == typeStr && it.isResumable() }
+            .filter { it.mediaType == typeStr && isInContinueWatching(it) }
             .sortedByDescendingOnce { it.lastWatchedAtMs }
             .take(MAX_ITEMS_PER_ROW)
             .map { entry ->
@@ -1084,18 +1091,19 @@ object RowEngine {
         savedItems: List<SavedItemEntity>,
         priority: Float,
         lastWatchedByKey: Map<String, Long> = emptyMap(),
+        disliked: Set<String> = emptySet(),
     ) {
         val typeStr = mediaType.name
         val anchorVod = watchHistory
             .filter { it.mediaType == typeStr }
             .sortedByDescendingOnce { it.lastWatchedAtMs }
             .mapNotNull { vodByKey[it.itemKey] }
-            .firstOrNull { it.recommendedIdsCsv.isNotBlank() }
+            .firstOrNull { it.recommendedIdsCsv.isNotBlank() && it.itemKey !in disliked }
             ?: savedItems
                 .filter { it.mediaType == typeStr }
                 .sortedByDescendingOnce { it.savedAtMs }
                 .mapNotNull { vodByKey[it.itemKey] }
-                .firstOrNull { it.recommendedIdsCsv.isNotBlank() }
+                .firstOrNull { it.recommendedIdsCsv.isNotBlank() && it.itemKey !in disliked }
             ?: return
 
         val recIds = anchorVod.recommendedIdsCsv

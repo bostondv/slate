@@ -9,6 +9,7 @@ import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.SyncAliasEntity
 import com.slate.tv.data.db.TitleLinkEntity
+import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.remote.XtreamClient
 import com.slate.tv.data.repo.TitleLinks
@@ -34,6 +35,7 @@ object Collections {
     const val SAVED = "saved"
     const val FAVORITE = "fav_channel"
     const val KIDS = "kids_channel"
+    const val VOTE = "vote"
 
     /** Playlists and profiles first: the other records are keyed by them. */
     val IDENTITIES = setOf(PLAYLIST, PROFILE)
@@ -56,7 +58,7 @@ internal data class LocalRecord(
 
     companion object {
         /** Content fields that hold a clock time and travel in server time. */
-        val TIME_FIELDS = listOf("lastWatched", "savedAt")
+        val TIME_FIELDS = listOf("lastWatched", "savedAt", "hidden", "votedAt")
     }
 }
 
@@ -66,6 +68,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     private val profileDao = database.profileDao()
     private val historyDao = database.watchHistoryDao()
     private val savedDao = database.savedItemDao()
+    private val voteDao = database.titleVoteDao()
     private val prefsDao = database.channelPrefsDao()
     private val kidsDao = database.kidsLiveAllowDao()
     private val vodDao = database.vodDao()
@@ -179,8 +182,10 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                     .put("nextEpisode", h.nextEpisodeNumber)
                     .put("nextEpisodeTitle", h.nextEpisodeTitle)
                     .put("lastWatched", h.lastWatchedAtMs)
+                    // Left out when never hidden, so records from before this field read as unchanged
+                    .apply { if (h.continueHiddenAtMs > 0) put("hidden", h.continueHiddenAtMs) }
                     .named(h.itemKey),
-                h.lastWatchedAtMs,
+                maxOf(h.lastWatchedAtMs, h.continueHiddenAtMs),
             )
         }
         for (s in savedDao.getAllEntries()) {
@@ -191,6 +196,16 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                 "${s.profileId}|${s.itemKey}",
                 JSONObject().put("mediaType", s.mediaType).put("savedAt", s.savedAtMs).named(s.itemKey),
                 s.savedAtMs,
+            )
+        }
+        for (v in voteDao.getAllEntries()) {
+            add(
+                Collections.VOTE,
+                v.profileId,
+                itemKey(v.itemKey),
+                "${v.profileId}|${v.itemKey}",
+                JSONObject().put("mediaType", v.mediaType).put("vote", v.vote).put("votedAt", v.votedAtMs).named(v.itemKey),
+                v.votedAtMs,
             )
         }
         for (c in prefsDao.getAllEntries().filter { it.isFavorite }) {
@@ -250,6 +265,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         return when (collection) {
             Collections.PROGRESS -> historyDao.getForItem(profileId, rest) != null
             Collections.SAVED -> savedDao.isSaved(profileId, rest)
+            Collections.VOTE -> voteDao.get(profileId, rest) != null
             Collections.FAVORITE -> prefsDao.get(profileId, rest)?.isFavorite == true
             Collections.KIDS -> kidsDao.getForProfile(profileId)
                 .any { "${it.kind}|${it.targetKey}" == rest }
@@ -270,7 +286,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                 if (!deleted) actions.applySetting(plainKey, json.getString("value"))
                 plainKey
             }
-            Collections.PROGRESS, Collections.SAVED, Collections.FAVORITE, Collections.KIDS ->
+            Collections.PROGRESS, Collections.SAVED, Collections.VOTE, Collections.FAVORITE, Collections.KIDS ->
                 applyProfileRecord(collection, plainKey, json, deleted, ids)
             else -> "" // a collection this version does not know; leave it alone
         }
@@ -334,6 +350,13 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                         nextSeasonNumber = json.optInt("nextSeason"),
                         nextEpisodeNumber = json.optInt("nextEpisode"),
                         nextEpisodeTitle = json.optString("nextEpisodeTitle"),
+                        // An older app rewrites the record without it. Keeping this TV's is safe: it only
+                        // hides while it is later than the last viewing
+                        continueHiddenAtMs = if (json.has("hidden")) {
+                            json.getLong("hidden")
+                        } else {
+                            historyDao.getForItem(profileId, local)?.continueHiddenAtMs ?: 0L
+                        },
                     ),
                 )
             }
@@ -341,6 +364,13 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                 savedDao.delete(profileId, local)
             } else {
                 savedDao.insert(SavedItemEntity(profileId, local, json.getString("mediaType"), json.optLong("savedAt")))
+            }
+            Collections.VOTE -> if (deleted) {
+                voteDao.delete(profileId, local)
+            } else {
+                voteDao.upsert(
+                    TitleVoteEntity(profileId, local, json.getString("mediaType"), json.getInt("vote"), json.optLong("votedAt")),
+                )
             }
             Collections.FAVORITE -> {
                 val previous = prefsDao.get(profileId, local) ?: ChannelPrefsEntity(profileId, local)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Text
@@ -41,6 +43,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -61,6 +64,9 @@ import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.ui.components.ActionLabel
+import com.slate.tv.ui.components.IconActionButton
+import com.slate.tv.ui.components.LocalFocusMemory
+import com.slate.tv.ui.components.RatingActions
 import com.slate.tv.ui.components.MetaLine
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SizedImage
@@ -123,14 +129,30 @@ fun DetailScreen(
     var sourceIndex by remember(itemKey) { mutableIntStateOf(0) }
     var showSources by remember(itemKey) { mutableStateOf(false) }
     var selectedSeason by remember(itemKey) { mutableIntStateOf(1) }
+    var menuEpisode by remember(itemKey) { mutableStateOf<EpisodeModel?>(null) }
+    val focusMemory = LocalFocusMemory.current
+
+    // Something was marked: show it in place, without moving the season or the chosen source
+    fun change(write: suspend () -> Unit) {
+        scope.launch {
+            write()
+            repository.getTitleDetail(itemKey)?.let { fresh ->
+                // A provider that doesn't answer must not take the episodes off the page
+                detail = if (fresh.seasons.isEmpty()) fresh.copy(seasons = detail?.seasons.orEmpty()) else fresh
+                onSavedChanged()
+            }
+        }
+    }
 
     LaunchedEffect(itemKey, refreshNonce) {
         isLoading = detail == null
+        val before = detail
         val loaded = repository.getTitleDetail(itemKey)
         detail = loaded
         if (loaded != null) {
-            sourceIndex = loaded.sources.indexOfFirst { it.isPrimary }.coerceAtLeast(0)
-            if (loaded.seasons.isNotEmpty()) {
+            // A later reload keeps the chosen source, and the chosen season unless the next episode moved
+            if (before == null) sourceIndex = loaded.sources.indexOfFirst { it.isPrimary }.coerceAtLeast(0)
+            if (loaded.seasons.isNotEmpty() && before?.resumeEpisodeId != loaded.resumeEpisodeId) {
                 selectedSeason = loaded.seasons.entries
                     .firstOrNull { (_, eps) -> eps.any { it.episodeId == loaded.resumeEpisodeId } }
                     ?.key
@@ -214,6 +236,13 @@ fun DetailScreen(
                                 }
                             },
                             onShowSources = { showSources = true },
+                            onSetWatched = { watched -> change { repository.setWatched(card.itemKey, null, watched) } },
+                            onVote = { vote -> change { repository.setVote(card.itemKey, card.mediaType, vote) } },
+                            onRemoveFromContinue = {
+                                // The button leaves with the row's entry
+                                runCatching { playRequester.requestFocus() }
+                                change { repository.removeFromContinueWatching(card.itemKey) }
+                            },
                         )
                     }
 
@@ -226,6 +255,7 @@ fun DetailScreen(
                                 seasonRequester = seasonRequester,
                                 episodeRequester = episodeRequester,
                                 onPlay = { onPlayItem(card.itemKey, sourceIndex, it) },
+                                onMenu = { menuEpisode = it },
                             )
                         }
                     }
@@ -255,6 +285,30 @@ fun DetailScreen(
                             )
                         }
                     }
+                }
+
+                menuEpisode?.let { episode ->
+                    val restoreFocus = remember(episode.episodeId) { focusMemory?.bookmark() }
+                    fun closeMenu() {
+                        menuEpisode = null
+                        scope.launch {
+                            withFrameNanos { }
+                            restoreFocus?.invoke()
+                        }
+                    }
+                    EpisodeMenu(
+                        episode = episode,
+                        inOrder = model.seasons.entries.sortedBy { it.key }.flatMap { it.value },
+                        onPlay = {
+                            menuEpisode = null
+                            onPlayItem(card.itemKey, sourceIndex, episode)
+                        },
+                        onSetWatched = { watched ->
+                            closeMenu()
+                            change { repository.setWatched(card.itemKey, episode, watched) }
+                        },
+                        onDismiss = ::closeMenu,
+                    )
                 }
 
                 if (showSources) {
@@ -344,6 +398,9 @@ private fun DetailHeader(
     onStartOver: (() -> Unit)?,
     onToggleSave: () -> Unit,
     onShowSources: () -> Unit,
+    onSetWatched: (Boolean) -> Unit,
+    onVote: (Int) -> Unit,
+    onRemoveFromContinue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -406,7 +463,8 @@ private fun DetailHeader(
                 )
             }
             Spacer(Modifier.height(SlateSpace.s16))
-            SlateActionRow(modifier = Modifier.focusGroup()) {
+            // Wider than the words above it
+            SlateActionRow(modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).focusGroup()) {
                 SlateActionButton(
                     onClick = onPlay,
                     modifier = Modifier
@@ -422,7 +480,7 @@ private fun DetailHeader(
                         },
                 ) { ink -> ActionLabel(playLabel, ink, Icons.Rounded.PlayArrow) }
                 if (resuming && onStartOver != null) {
-                    SlateActionButton(onClick = onStartOver) { ink -> ActionLabel("Start over", ink, Icons.Outlined.Replay) }
+                    IconActionButton(Icons.Outlined.Replay, "Start over", onStartOver)
                 }
                 SlateActionButton(onClick = onToggleSave) { ink ->
                     ActionLabel(
@@ -431,10 +489,17 @@ private fun DetailHeader(
                         if (model.isSaved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                     )
                 }
+                RatingActions(model, onSetWatched, onVote)
+                if (model.inContinueWatching) {
+                    IconActionButton(Icons.Outlined.RemoveCircleOutline, "Remove from Continue Watching", onRemoveFromContinue)
+                }
                 if (model.sources.size > 1) {
-                    SlateActionButton(onClick = onShowSources, modifier = Modifier.focusRequester(sourcesRequester)) { ink ->
-                        ActionLabel("More sources", ink, Icons.Outlined.Layers)
-                    }
+                    IconActionButton(
+                        Icons.Outlined.Layers,
+                        "More sources",
+                        onShowSources,
+                        modifier = Modifier.focusRequester(sourcesRequester),
+                    )
                 }
             }
         }
@@ -451,6 +516,7 @@ private fun EpisodeBrowser(
     seasonRequester: FocusRequester,
     episodeRequester: FocusRequester,
     onPlay: (EpisodeModel) -> Unit,
+    onMenu: (EpisodeModel) -> Unit,
 ) {
     val seasons = remember(model.seasons) { model.seasons.keys.sorted() }
     val episodes = model.seasons[selectedSeason].orEmpty()
@@ -482,7 +548,12 @@ private fun EpisodeBrowser(
         LazyRow(
             state = rowState,
             modifier = Modifier
-                .focusProperties { enter = { episodeRequester } }
+                // Only for arriving by D-pad: a closing menu returns to the card it came from
+                .focusProperties {
+                    enter = {
+                        if (it == FocusDirection.Down || it == FocusDirection.Up) episodeRequester else FocusRequester.Default
+                    }
+                }
                 .focusGroup(),
             contentPadding = PaddingValues(
                 start = DetailEdge,
@@ -496,6 +567,7 @@ private fun EpisodeBrowser(
                 EpisodeCard(
                     episode = episode,
                     onClick = { onPlay(episode) },
+                    onLongClick = { onMenu(episode) },
                     modifier = if (episodes.getOrNull(next) === episode) {
                         Modifier.focusRequester(episodeRequester)
                     } else {
@@ -511,12 +583,14 @@ private fun EpisodeBrowser(
 private fun EpisodeCard(
     episode: EpisodeModel,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     Column(modifier = Modifier.width(SlateSize.liveCardWidth)) {
         SlateFocusableCard(
             onClick = onClick,
+            onLongClick = onLongClick,
             containerColor = colors.cardElevated,
             modifier = modifier
                 .fillMaxWidth()

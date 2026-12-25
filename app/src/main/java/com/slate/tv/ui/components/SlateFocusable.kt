@@ -67,6 +67,15 @@ class FocusMemory {
     fun clear() {
         last = null
     }
+
+    /**
+     * Returns to what has focus now. A menu takes this before it opens: when it closes, Compose parks focus on
+     * the first control, which would otherwise be remembered instead.
+     */
+    fun bookmark(): () -> Unit {
+        val held = last
+        return { held?.let { runCatching { it.requestFocus() } } }
+    }
 }
 
 val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
@@ -91,8 +100,8 @@ fun Modifier.trapFocus(): Modifier = this
     .focusGroup()
 
 /**
- * Held D-pad OK (foundation 1.7 clickables only see short presses). Fires on release, so the key-up
- * can't click whatever the long press opens.
+ * Held D-pad OK (foundation 1.7 clickables only see short presses). Fires once, as soon as the key repeats; the
+ * release is swallowed so it can't also click. What the action opens has to ignore the rest of the press.
  */
 @Composable
 private fun Modifier.onHeldSelect(action: () -> Unit): Modifier {
@@ -102,12 +111,13 @@ private fun Modifier.onHeldSelect(action: () -> Unit): Modifier {
         when {
             !isSelect -> false
             event.type == KeyEventType.KeyDown -> {
-                held = event.nativeKeyEvent.repeatCount > 0
+                val repeat = event.nativeKeyEvent.repeatCount > 0
+                if (repeat && !held) action()
+                held = repeat
                 held
             }
             held -> {
                 held = false
-                action()
                 true
             }
             else -> false
