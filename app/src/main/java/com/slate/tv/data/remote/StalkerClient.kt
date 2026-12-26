@@ -11,6 +11,7 @@ import java.io.IOException
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -18,11 +19,14 @@ import java.util.concurrent.ConcurrentHashMap
  * Client for Stalker Portal / Ministra (MAG MAC-address) IPTV servers.
  *
  * Performs the MAG STB handshake (`type=stb&action=handshake` + `get_profile`), caches bearer tokens
- * per `(portalUrl, mac)` with automatic single re-handshake on expiry, streams Live TV / VOD / Series
- * catalogs and built-in EPG, and resolves short-lived playback URLs just-in-time via `create_link`.
+ * per `(portalUrl, mac)` with automatic single re-handshake on expiry, paces paginated requests and
+ * retries HTTP 429 with backoff, streams Live TV / VOD / Series catalogs and built-in EPG, and
+ * resolves short-lived playback URLs just-in-time via `create_link`.
  */
 class StalkerClient(
     private val httpClient: OkHttpClient = XtreamClient.defaultClient(),
+    private val pageDelayMs: Long = DEFAULT_PAGE_DELAY_MS,
+    private val retryBaseDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
 ) {
     private val endpointCache = ConcurrentHashMap<String, String>()
     private val tokenCache = ConcurrentHashMap<String, String>()
@@ -39,7 +43,13 @@ class StalkerClient(
         private const val MAG_USER_AGENT =
             "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3"
         private const val MAG_X_USER_AGENT = "Model: MAG250; Link: WiFi"
-        private const val DEFAULT_MAX_PAGES = 60
+        const val INITIAL_SYNC_PAGES = 3
+        const val CATEGORY_LAZY_PAGES = 3
+        const val SEARCH_LAZY_PAGES = 2
+        private const val DEFAULT_MAX_PAGES = 25
+        private const val DEFAULT_PAGE_DELAY_MS = 350L
+        private const val DEFAULT_RETRY_DELAY_MS = 2_000L
+        private const val MAX_RATE_LIMIT_RETRIES = 2
 
         private val STREAM_CMD_PREFIX = Regex("""^(?:ffmpeg|ffrt\d*|auto|solution)\s+""", RegexOption.IGNORE_CASE)
         private val NON_HEX = Regex("""[^0-9a-fA-F]""")
@@ -181,7 +191,7 @@ class StalkerClient(
             try {
                 val handshakeUrl = buildApiUrl(
                     endpoint,
-                    mapOf("type" to "stb", "action" to "handshake", "token" to ""),
+                    mapOf("type" to "stb", "action" to "handshake", "token" to "", "prehash" to "0"),
                 )
                 val body = executeGet(handshakeUrl, normPortal, normMac, token = null)
                 val json = parseJsonObject(body) ?: continue
@@ -190,6 +200,18 @@ class StalkerClient(
                 if (token.isNotEmpty()) {
                     endpointCache[normPortal] = endpoint
                     tokenCache[key] = token
+                    // Derive deterministic MAG250 device identifiers from the MAC (matching BuzzTV/TiviMate)
+                    val sn = md5Hex(normMac).take(13).uppercase(Locale.US)
+                    val deviceId = sha256Hex(normMac).uppercase(Locale.US)
+                    val signature = sha256Hex("$normMac$sn$deviceId").uppercase(Locale.US)
+                    val metrics = JSONObject()
+                        .put("mac", normMac)
+                        .put("sn", sn)
+                        .put("model", "MAG250")
+                        .put("type", "STB")
+                        .put("uid", "")
+                        .put("random", js.optString("random", ""))
+                        .toString()
                     // Many Stalker portals require get_profile right after handshake to activate the token
                     runCatching {
                         val profileUrl = buildApiUrl(
@@ -201,10 +223,16 @@ class StalkerClient(
                                 "stb_type" to "MAG250",
                                 "ver" to "ImageDescription: 0.2.18-r14-pub-250; ImageDate: Fri Jan 15 15:20:44 EET 2016; PORTAL version: 5.1.0; API Version: JS API version: 328; STB API version: 134; Player Engine version: 0x566",
                                 "num_banks" to "2",
-                                "sn" to "",
+                                "sn" to sn,
                                 "client_type" to "STB",
                                 "image_version" to "218",
+                                "device_id" to deviceId,
+                                "device_id2" to deviceId,
+                                "signature" to signature,
                                 "auth_second_step" to "1",
+                                "hw_version" to "1.7-BD-00",
+                                "not_valid_token" to "0",
+                                "metrics" to metrics,
                             ),
                         )
                         executeGet(profileUrl, normPortal, normMac, token = token)
@@ -213,14 +241,22 @@ class StalkerClient(
                 }
             } catch (e: ProviderHttpException) {
                 lastError = e
-                // 401/403 means the endpoint exists but rejected the MAC; no need to probe others
-                if (e.code == 401 || e.code == 403) throw e
+                // 401/403/429 means the endpoint exists; never hammer fallback endpoints
+                if (e.code == 401 || e.code == 403 || e.code == 429) throw e
             } catch (e: Exception) {
                 lastError = e
             }
         }
         throw (lastError as? IOException) ?: IOException("Unable to complete Stalker portal handshake")
     }
+
+    private fun md5Hex(input: String): String =
+        MessageDigest.getInstance("MD5").digest(input.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun sha256Hex(input: String): String =
+        MessageDigest.getInstance("SHA-256").digest(input.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun apiCall(
         portalUrl: String,
@@ -291,11 +327,42 @@ class StalkerClient(
         if (!token.isNullOrBlank()) {
             reqBuilder.header("Authorization", "Bearer $token")
         }
-        httpClient.newCall(reqBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw ProviderHttpException(response.code)
+        val request = reqBuilder.build()
+
+        var attempt = 0
+        while (true) {
+            var retryWaitMs: Long? = null
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    return response.body?.string().orEmpty()
+                }
+                if (response.code == 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
+                    val retryAfterMs = response.header("Retry-After")?.trim()?.toLongOrNull()
+                        ?.coerceIn(1L, 15L)?.times(1_000L)
+                    retryWaitMs = retryAfterMs ?: (retryBaseDelayMs * (1L shl attempt))
+                } else {
+                    throw ProviderHttpException(response.code)
+                }
             }
-            return response.body?.string().orEmpty()
+            attempt++
+            val waitMs = retryWaitMs ?: 0L
+            if (waitMs > 0L) {
+                try {
+                    Thread.sleep(waitMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw ProviderHttpException(429)
+                }
+            }
+        }
+    }
+
+    private fun pacePagination() {
+        if (pageDelayMs <= 0L) return
+        try {
+            Thread.sleep(pageDelayMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
     }
 
@@ -334,18 +401,24 @@ class StalkerClient(
 
         // Fallback: paginated get_ordered_list
         var page = 1
+        var fetchedAny = false
         while (page <= DEFAULT_MAX_PAGES) {
-            val json = apiCall(
-                portalUrl,
-                mac,
-                mapOf(
-                    "type" to "itv",
-                    "action" to "get_ordered_list",
-                    "genre" to "*",
-                    "force_ch_link_check" to "0",
-                    "p" to page.toString(),
-                ),
-            )
+            if (page > 1) pacePagination()
+            val json = try {
+                apiCall(
+                    portalUrl,
+                    mac,
+                    mapOf(
+                        "type" to "itv",
+                        "action" to "get_ordered_list",
+                        "genre" to "*",
+                        "force_ch_link_check" to "0",
+                        "p" to page.toString(),
+                    ),
+                )
+            } catch (e: ProviderHttpException) {
+                if (e.code == 429 && fetchedAny) break else throw e
+            }
             val js = json.optJSONObject("js") ?: break
             val data = js.optJSONArray("data") ?: break
             if (data.length() == 0) break
@@ -355,7 +428,10 @@ class StalkerClient(
                 val obj = data.optJSONObject(i) ?: continue
                 parseLiveChannel(playlistId, portalUrl, obj)?.let { batch.add(it) }
             }
-            if (batch.isNotEmpty()) onBatch(batch)
+            if (batch.isNotEmpty()) {
+                fetchedAny = true
+                onBatch(batch)
+            }
 
             val total = js.optInt("total_items", 0)
             val perPage = js.optInt("max_page_items", data.length()).coerceAtLeast(1)
@@ -456,22 +532,28 @@ class StalkerClient(
         playlistId: Long,
         portalUrl: String,
         mac: String,
-        maxPages: Int = DEFAULT_MAX_PAGES,
+        categoryId: String = "*",
+        search: String = "",
+        maxPages: Int = INITIAL_SYNC_PAGES,
         onBatch: (List<XtreamVodStream>) -> Unit,
     ) {
         var page = 1
+        var fetchedAny = false
         while (page <= maxPages) {
-            val json = apiCall(
-                portalUrl,
-                mac,
-                mapOf(
-                    "type" to "vod",
-                    "action" to "get_ordered_list",
-                    "category" to "*",
-                    "sortby" to "added",
-                    "p" to page.toString(),
-                ),
-            )
+            if (page > 1) pacePagination()
+            val params = LinkedHashMap<String, String>().apply {
+                put("type", "vod")
+                put("action", "get_ordered_list")
+                put("category", categoryId.ifBlank { "*" })
+                put("sortby", "added")
+                put("p", page.toString())
+                if (search.isNotBlank()) put("search", search.trim())
+            }
+            val json = try {
+                apiCall(portalUrl, mac, params)
+            } catch (e: ProviderHttpException) {
+                if (e.code == 429 && fetchedAny) break else throw e
+            }
             val js = json.optJSONObject("js") ?: break
             val data = js.optJSONArray("data") ?: break
             if (data.length() == 0) break
@@ -482,7 +564,10 @@ class StalkerClient(
                 if (obj.optInt("is_series", 0) == 1) continue
                 parseVodItem(playlistId, portalUrl, obj)?.let { batch.add(it) }
             }
-            if (batch.isNotEmpty()) onBatch(batch)
+            if (batch.isNotEmpty()) {
+                fetchedAny = true
+                onBatch(batch)
+            }
 
             val total = js.optInt("total_items", 0)
             val perPage = js.optInt("max_page_items", data.length()).coerceAtLeast(1)
@@ -529,22 +614,28 @@ class StalkerClient(
     fun streamSeries(
         portalUrl: String,
         mac: String,
-        maxPages: Int = DEFAULT_MAX_PAGES,
+        categoryId: String = "*",
+        search: String = "",
+        maxPages: Int = INITIAL_SYNC_PAGES,
         onBatch: (List<XtreamSeriesItem>) -> Unit,
     ) {
         var page = 1
+        var fetchedAny = false
         while (page <= maxPages) {
-            val json = apiCall(
-                portalUrl,
-                mac,
-                mapOf(
-                    "type" to "series",
-                    "action" to "get_ordered_list",
-                    "category" to "*",
-                    "sortby" to "added",
-                    "p" to page.toString(),
-                ),
-            )
+            if (page > 1) pacePagination()
+            val params = LinkedHashMap<String, String>().apply {
+                put("type", "series")
+                put("action", "get_ordered_list")
+                put("category", categoryId.ifBlank { "*" })
+                put("sortby", "added")
+                put("p", page.toString())
+                if (search.isNotBlank()) put("search", search.trim())
+            }
+            val json = try {
+                apiCall(portalUrl, mac, params)
+            } catch (e: ProviderHttpException) {
+                if (e.code == 429 && fetchedAny) break else throw e
+            }
             val js = json.optJSONObject("js") ?: break
             val data = js.optJSONArray("data") ?: break
             if (data.length() == 0) break
@@ -554,7 +645,10 @@ class StalkerClient(
                 val obj = data.optJSONObject(i) ?: continue
                 parseSeriesItem(portalUrl, obj)?.let { batch.add(it) }
             }
-            if (batch.isNotEmpty()) onBatch(batch)
+            if (batch.isNotEmpty()) {
+                fetchedAny = true
+                onBatch(batch)
+            }
 
             val total = js.optInt("total_items", 0)
             val perPage = js.optInt("max_page_items", data.length()).coerceAtLeast(1)

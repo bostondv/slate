@@ -13,7 +13,6 @@
 
 ## D-pad & runtime checks
 - **Server lifetime and access:** The server answers only while the setup/backup overlay is open and the app is in front. Without the code every path but `/status` returns nothing.
-- **Subtitle sign-in:** With an OpenSubtitles key in the build, the phone page has a username/password form and credits OpenSubtitles.com.
 - **Scripted setup (debug builds):** `adb shell am broadcast -a com.slate.tv.SETUP_SERVER -n com.slate.tv/.debug.SetupHookReceiver --es code testcode`, then POST to `http://127.0.0.1:8765/testcode/setup` over `adb forward`.
 - **Onboarding auto-transition:** Submitting a valid playlist over Wi-Fi dismisses the QR overlay automatically, starts catalog sync, and lands on `Home` with focus on content.
 - **Dismissal rules:** With 0 playlists, `BACK` does not dismiss setup. With ≥1 playlist, `BACK` or `Close` dismisses the overlay and restores focus to `Settings`.

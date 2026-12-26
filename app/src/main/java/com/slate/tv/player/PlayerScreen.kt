@@ -51,7 +51,7 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.slate.tv.data.remote.OpenSubtitlesAccount
+import com.slate.tv.BuildConfig
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.LiveCardModel
@@ -486,7 +486,7 @@ fun PlayerScreen(
     fun episodesOn(tab: Int): List<EpisodeModel> =
         seasonNumbers.getOrNull(tab)?.let { seasons[it] }.orEmpty().sortedBy { it.episodeNumber }
 
-    val onlineSubtitles = kind != PlayerKind.LIVE && OpenSubtitlesAccount.current?.available == true
+    val onlineSubtitles = kind != PlayerKind.LIVE && BuildConfig.CLOUD_HOST.isNotBlank()
     val panel = panelColumns(
         kind,
         request.sources,
@@ -504,7 +504,7 @@ fun PlayerScreen(
             is PanelChoice.Subtitle -> playerManager.selectSubtitleTrack(choice.groupIndex, choice.trackIndex)
             is PanelChoice.External ->
                 if (uiState.activeExternalFileId != choice.result.fileId) playerManager.selectExternalSubtitle(choice.result)
-            PanelChoice.SearchOnline -> if (!uiState.isSearchingSubtitles) playerManager.searchOpenSubtitles()
+            PanelChoice.SearchOnline -> if (!uiState.isSearchingSubtitles) playerManager.searchOnlineSubtitles()
             is PanelChoice.Audio -> playerManager.selectAudioTrack(choice.groupIndex, choice.trackIndex)
             is PanelChoice.Source -> {
                 playerManager.switchSource(choice.index)
@@ -623,7 +623,7 @@ fun PlayerScreen(
     val subtitlesOpen = level == PlayerLevel.PANEL && remote.column.opener == PlayerControl.SUBTITLES
     LaunchedEffect(subtitlesOpen, onlineSubtitles, request) {
         val untried = uiState.externalSubtitles.isEmpty() && uiState.subtitleSearchError == null && !uiState.isSearchingSubtitles
-        if (subtitlesOpen && onlineSubtitles && untried) playerManager.searchOpenSubtitles()
+        if (subtitlesOpen && onlineSubtitles && untried) playerManager.searchOnlineSubtitles()
     }
 
     // The episode list opens on the episode that is playing

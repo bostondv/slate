@@ -2,6 +2,13 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v2026.12.25.4 - 2026-12-25
+
+**Changed**
+- Online subtitles now work out of the box with no OpenSubtitles account or sign-in required.
+- MAC / Stalker portals load only the newest movies and series upfront and fetch folders and search results on demand, avoiding provider rate limits.
+- Cleaned up the Google TV app banner to remove the border lines.
+
 ## v2026.12.25.3 - 2026-12-25
 
 **New**

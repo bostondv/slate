@@ -25,9 +25,9 @@ class PlayerPanelModelTest {
     )
 
     @Test
-    fun onlineSearchAndItsCreditHideWithoutOpenSubtitles() {
+    fun onlineSearchAndItsCreditHideWhenUnavailable() {
         val offered = columns(withSubtitles).first()
-        assertEquals(OPENSUBTITLES_CREDIT, offered.note)
+        assertEquals(SUBTITLES_CREDIT, offered.note)
         // The search starts by itself; the row is only for trying again
         assertTrue(offered.rows.none { it.choice == PanelChoice.SearchOnline })
         val failed = columns(withSubtitles.copy(subtitleSearchError = "No connection")).first()

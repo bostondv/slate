@@ -40,7 +40,6 @@ To use TMDB instead, build with `-Pslate.catalogue=tmdb`. Both are described in 
 | --- | --- |
 | `TVDB_API_KEY` | Building the catalogue. Never goes in the app |
 | `TMDB_API_KEY` | The same, plus details in the app, for `-Pslate.catalogue=tmdb` builds |
-| `OPENSUBTITLES_API_KEY` | Finding subtitles in the player |
 | `XTREME_HOST`, `XTREME_USER`, `XTREME_PASSWORD` | Optional playlist prefill, debug builds only |
 
 `.env` is ignored by git. Keep it that way.
@@ -87,4 +86,4 @@ Titles use [Archivo](https://github.com/Omnibus-Type/Archivo), under the [SIL Op
 
 The Slate name, wordmark and symbol in `brand/` are not covered by that licence. Give your own version a different name and logo.
 
-Metadata provided by [TheTVDB](https://thetvdb.com). Please consider adding missing information or [subscribing](https://thetvdb.com/subscribe). Series ratings and episode dates by [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), film ratings and series creators from [Wikidata](https://www.wikidata.org) (CC0). Builds made with `-Pslate.catalogue=tmdb` use the TMDB API but are not endorsed or certified by TMDB. Subtitles are provided by [OpenSubtitles.com](https://www.opensubtitles.com).
+Metadata provided by [TheTVDB](https://thetvdb.com). Please consider adding missing information or [subscribing](https://thetvdb.com/subscribe). Series ratings and episode dates by [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), film ratings and series creators from [Wikidata](https://www.wikidata.org) (CC0). Builds made with `-Pslate.catalogue=tmdb` use the TMDB API but are not endorsed or certified by TMDB. Subtitles are provided by [SubDL](https://subdl.com).

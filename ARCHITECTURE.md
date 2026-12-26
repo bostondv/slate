@@ -13,7 +13,7 @@ flowchart TD
     subgraph Sources["External & Local Inputs"]
         XT["Xtream Codes / M3U<br/>& XMLTV EPG"]
         CAT["Daily title catalogue<br/>(ETag-cached .json.gz)"]
-        OSUB["OpenSubtitles v1<br/>(On-demand SRT/VTT)"]
+        OSUB["SubDL Subtitle Proxy<br/>(Cached SRT/VTT)"]
         QR["Local Wi-Fi Setup<br/>(NanoHTTPD :8765)"]
     end
 
@@ -47,7 +47,7 @@ flowchart TD
 
 | Package | Responsibility | Must NOT Do |
 | :--- | :--- | :--- |
-| `data/remote` | Streaming HTTP/JSON/XMLTV/M3U/OpenSubtitles clients (`XtreamClient`, `TmdbSnapshotClient`, `XmltvParser`, `OpenSubtitlesClient`, `LocalQrSetupServer`) | Hold UI state, write directly to Room, or buffer multi-MB payloads in RAM |
+| `data/remote` | Streaming HTTP/JSON/XMLTV/M3U/Stalker/Subtitle clients (`XtreamClient`, `StalkerClient`, `TmdbSnapshotClient`, `XmltvParser`, `SubtitleClient`, `LocalQrSetupServer`) | Hold UI state, write directly to Room, or buffer multi-MB payloads in RAM |
 | `data/cloud` | Account server client, protocol cryptography, entitlement check, linking, free-tier check (`AccountRepository`; contract: the server's `PROTOCOL.md`) | Block the UI, fail anything because the server is down, or send playlist details unencrypted |
 | `data/sync` | `SyncEngine`/`SyncStore` (account sync over portable keys, state in `sync_state`), encrypted backup, Trakt | Delete local data on a first link |
 | `data/db` | Room `SlateDatabase` (WAL + FTS4), entities, DAOs, schema exports (`app/schemas/`) | Perform network I/O or UI formatting |
@@ -116,7 +116,7 @@ SLATE follows **Factory Records / Saville Archival Catalog Discipline** ([DESIGN
   - **Primary:** Jetpack Media3 (ExoPlayer) + Jellyfin FFmpeg audio decoder (AC-3, E-AC-3, DTS, TrueHD, FLAC) + on-device `LoudnessEnhancer` (auto-bypassed on audio passthrough).
   - **Fallback:** Lazy-initialized `VlcFallbackEngine` (LibVLC 3.7.2) triggered automatically on Media3 codec/container/parsing errors or manually from the player OSD.
 - **Multi-Source Failover:** Collapsed duplicates are ranked by language preference, resolution, and error history (`lastErrorCode`); failed sources automatically roll over to the next working source.
-- **On-Demand Subtitles:** OpenSubtitles REST API v1 searches by `tmdb_id` (plus season/episode for series) or query, caches `.srt`/`.vtt` locally under `cacheDir/subtitles/`, and attaches cleanly to both Media3 and LibVLC without losing playback position.
+- **On-Demand Subtitles:** Cached SubDL proxy (`account.getslate.fyi/v1/subtitles/*`) searches by `tmdb_id` (plus season/episode for series) or query with zero user signup, caches `.srt`/`.vtt` locally under `cacheDir/subtitles/`, and attaches cleanly to both Media3 and LibVLC without losing playback position.
 - **Live TV Resilience:** Passive dead-channel detection marks permanently unreachable channels without background probing; Live-to-VOD handoff surfaces `Watch from Beginning (VOD)` when an airing movie matches the local VOD library.
 
 ---
@@ -183,7 +183,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 ```
 
 1. **`slateLint` ([gradle/slate-lint.gradle.kts](gradle/slate-lint.gradle.kts)):** Enforces zero `Modifier.shadow(` in `ui/components/`, zero `GlobalScope`, zero conditional `.padding(` inside `isFocused` branches in `SlateFocusable.kt`, and zero raw `Color(0xFF...)` literals outside the explicit allowlist.
-2. **Unit Tests:** All domain matching, ranking, Kids allowlist, backup encryption, Xtream/M3U parsing, and OpenSubtitles parsing tests pass.
+2. **Unit Tests:** All domain matching, ranking, Kids allowlist, backup encryption, Xtream/M3U/Stalker parsing, and subtitle parsing tests pass.
 3. **Emulator Verification:** Visual and D-pad verification runs exclusively on `ANDROID_SERIAL=emulator-5554` (never run automated tests against physical living-room TVs).
 
 ---

@@ -57,7 +57,7 @@ class StalkerClientTest {
     fun `handshake, token refresh, live, EPG, VOD, series, and create_link work against mock portal`() {
         val server = FakeStalkerPortal().apply { start() }
         try {
-            val client = StalkerClient()
+            val client = StalkerClient(pageDelayMs = 0L, retryBaseDelayMs = 0L)
             val portal = "${server.origin}/c"
             val mac = "00:1a:79:12:34:56"
 
@@ -119,12 +119,43 @@ class StalkerClientTest {
             server.stop()
         }
     }
+
+    @Test
+    fun `retries transient 429 and preserves fetched pages when pagination hits persistent 429`() {
+        val server = FakeStalkerPortal().apply {
+            transient429Count.set(1)
+            start()
+        }
+        try {
+            val client = StalkerClient(pageDelayMs = 0L, retryBaseDelayMs = 0L)
+            val portal = "${server.origin}/c"
+            val mac = "00:1A:79:12:34:56"
+
+            // First request hits 429 once, retries, and succeeds
+            val cats = client.getLiveCategories(portal, mac)
+            assertEquals(1, cats.size)
+            assertEquals(0, server.transient429Count.get())
+
+            // Persistent 429 on VOD page 2 preserves page 1 instead of failing the section
+            server.rateLimitVodPage2 = true
+            val movies = ArrayList<XtreamVodStream>()
+            client.streamVodStreams(1L, portal, mac) { movies.addAll(it) }
+            assertEquals(1, movies.size)
+            assertEquals("The Matrix", movies.single().name)
+        } finally {
+            server.stop()
+        }
+    }
 }
 
 /** Minimal Stalker / Ministra portal server on 127.0.0.1 for unit & repository tests. */
 internal class FakeStalkerPortal : NanoHTTPD("127.0.0.1", 0) {
     val origin: String get() = "http://127.0.0.1:$listeningPort"
     val handshakes = AtomicInteger(0)
+    val transient429Count = AtomicInteger(0)
+
+    @Volatile
+    var rateLimitVodPage2: Boolean = false
 
     @Volatile
     private var activeToken: String = ""
@@ -136,6 +167,9 @@ internal class FakeStalkerPortal : NanoHTTPD("127.0.0.1", 0) {
     override fun serve(session: IHTTPSession): Response {
         if (session.uri != "/portal.php") {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "not found")
+        }
+        if (transient429Count.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) {
+            return newFixedLengthResponse(Response.Status.TOO_MANY_REQUESTS, "text/plain", "rate limited")
         }
         val params = session.parameters
         val type = params["type"]?.firstOrNull().orEmpty()
@@ -218,6 +252,9 @@ internal class FakeStalkerPortal : NanoHTTPD("127.0.0.1", 0) {
             )
             "vod:get_ordered_list" -> {
                 val page = params["p"]?.firstOrNull()?.toIntOrNull() ?: 1
+                if (page == 2 && rateLimitVodPage2) {
+                    return newFixedLengthResponse(Response.Status.TOO_MANY_REQUESTS, "text/plain", "rate limited")
+                }
                 val items = if (page == 1) {
                     JSONArray()
                         .put(

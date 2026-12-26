@@ -676,6 +676,7 @@ internal class CatalogSyncer(
             playlistId = playlist.id,
             portalUrl = playlist.host,
             mac = playlist.username,
+            maxPages = StalkerClient.INITIAL_SYNC_PAGES,
         ) { batch ->
             batch.forEach { s ->
                 rawMovies.add(
@@ -731,6 +732,7 @@ internal class CatalogSyncer(
         stalkerClient.streamSeries(
             portalUrl = playlist.host,
             mac = playlist.username,
+            maxPages = StalkerClient.INITIAL_SYNC_PAGES,
         ) { batch ->
             batch.forEach { s ->
                 rawSeries.add(

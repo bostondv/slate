@@ -1,11 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" width="320" height="180" role="img" aria-labelledby="title">
   <title id="title">SLATE — Google TV Banner (16:9)</title>
   <rect width="320" height="180" fill="#0C0C0E"/>
-  <rect x="0" y="0" width="107" height="5" fill="#E5483B"/>
-  <rect x="107" y="0" width="106" height="5" fill="#22C55E"/>
-  <rect x="213" y="0" width="107" height="5" fill="#3B82F6"/>
-  <rect x="20" y="24" width="280" height="1" fill="#1C1C22"/>
-  <rect x="20" y="155" width="280" height="1" fill="#1C1C22"/>
   <g transform="translate(33.2, 51.6) scale(0.3)">
     <g id="symbol">
       <path fill="#E5483B" d="M95 16 L147 68 L95 120 L43 68 Z"/>

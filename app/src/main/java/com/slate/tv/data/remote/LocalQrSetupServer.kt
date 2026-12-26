@@ -61,8 +61,6 @@ class LocalQrSetupServer(
     private val onRestoreRequested: suspend (payload: String, passphrase: String) -> Result<Boolean> = { _, _ ->
         Result.failure(IllegalStateException("Restore is not configured."))
     },
-    /** Null hides the subtitle sign-in form. */
-    private val onSubtitlesSignIn: (suspend (username: String, password: String) -> Result<Unit>)? = null,
     private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
     /** When set, this is the only page served: a locked TV must not hand out backups or take a playlist. */
     private val pinReset: PinReset? = null,
@@ -126,10 +124,6 @@ class LocalQrSetupServer(
 
         if (session.method == Method.POST && (uri == "/api/restore" || uri == "/restore")) {
             return handleRestorePost(session)
-        }
-
-        if (session.method == Method.POST && uri == "/subtitles" && onSubtitlesSignIn != null) {
-            return handleSubtitlesPost(session, onSubtitlesSignIn)
         }
 
         if (session.method == Method.POST && (uri == "/setup" || uri == "/")) {
@@ -276,51 +270,6 @@ class LocalQrSetupServer(
             </body>
             </html>
         """.trimIndent()
-    }
-
-    private fun handleSubtitlesPost(
-        session: IHTTPSession,
-        signIn: suspend (String, String) -> Result<Unit>,
-    ): Response {
-        runCatching { session.parseBody(HashMap()) }
-        val username = session.parameters["os_username"]?.firstOrNull().orEmpty()
-        val password = session.parameters["os_password"]?.firstOrNull().orEmpty()
-        val result = if (username.isBlank() || password.isEmpty()) {
-            Result.failure(IllegalArgumentException("Enter your OpenSubtitles username and password."))
-        } else {
-            runBlocking { signIn(username, password) }
-        }
-        return result.fold(
-            onSuccess = {
-                newFixedLengthResponse(
-                    Response.Status.OK,
-                    "text/html; charset=utf-8",
-                    renderErrorPage("Signed in. Subtitle search on your TV now uses your account.", heading = "Subtitles ready"),
-                )
-            },
-            onFailure = {
-                errorResponse(Response.Status.BAD_REQUEST, Redactor.redact(it.message ?: "Sign-in failed."), asJson = false)
-            },
-        )
-    }
-
-    private fun subtitleSection(): String = if (onSubtitlesSignIn == null) {
-        ""
-    } else {
-        """
-        <section class="panel">
-          <h2>Subtitles</h2>
-          <p class="hint">Sign in with your own OpenSubtitles.com account. Your password is not kept.</p>
-          <form method="POST" action="/$accessCode/subtitles">
-            <div class="field"><label for="os-user">Username</label>
-              <input type="text" id="os-user" name="os_username" autocapitalize="none" autocorrect="off" required /></div>
-            <div class="field"><label for="os-pass">Password</label>
-              <input type="password" id="os-pass" name="os_password" required /></div>
-            <button type="submit" class="btn btn-secondary">Sign in</button>
-          </form>
-          <p class="hint">Subtitles provided by OpenSubtitles.com</p>
-        </section>
-        """
     }
 
     private fun handleBackupPost(session: IHTTPSession): Response {
@@ -941,7 +890,6 @@ class LocalQrSetupServer(
                       </form>
                     </div>
                   </section>
-                  ${subtitleSection()}
                 </main>
               </div>
               <script>

@@ -67,7 +67,6 @@ android {
         buildConfigField("String", "TMDB_API_KEY", if (catalogue == "tmdb") envQuoted("TMDB_API_KEY") else "\"\"")
         buildConfigField("String", "STORE", "\"$store\"")
         buildConfigField("String", "CATALOGUE", "\"$catalogue\"")
-        buildConfigField("String", "OPENSUBTITLES_API_KEY", envQuoted("OPENSUBTITLES_API_KEY"))
         buildConfigField(
             "String",
             "SNAPSHOT_URL",
@@ -160,7 +159,6 @@ android {
             buildConfigField("String", "EXTRAS_URL", "\"\"")
             buildConfigField("String", "EPISODES_URL", "\"\"")
             buildConfigField("String", "TMDB_API_KEY", "\"\"")
-            buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"\"")
         }
     }
 

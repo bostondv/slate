@@ -3,7 +3,6 @@ package com.slate.tv.data.qr
 import android.content.Context
 import android.graphics.Bitmap
 import com.slate.tv.data.remote.LocalQrSetupServer as RemoteQrSetupServer
-import com.slate.tv.data.remote.OpenSubtitlesAccount
 import com.slate.tv.data.remote.PinReset
 import com.slate.tv.data.remote.PlaylistSetupSubmission
 import com.slate.tv.domain.ProfileModel
@@ -28,7 +27,6 @@ class LocalQrSetupServer(
     @Suppress("UNUSED_PARAMETER") context: Context,
     private val repository: SlateRepositoryContract,
     private val port: Int = RemoteQrSetupServer.DEFAULT_PORT,
-    private val subtitles: OpenSubtitlesAccount? = null,
     /** Returns why a new playlist may not be added (plan limit), or null. */
     private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
 ) {
@@ -74,7 +72,6 @@ class LocalQrSetupServer(
                     restored
                 }
             },
-            onSubtitlesSignIn = subtitles?.takeIf { it.available }?.let { account -> account::signIn },
             refusePlaylist = refusePlaylist,
             pinReset = resetPinOf?.let { profile ->
                 PinReset(profile.name) { secret, newPin ->

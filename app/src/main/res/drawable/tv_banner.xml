@@ -10,22 +10,6 @@
         android:fillColor="#0C0C0E"
         android:pathData="M0,0h320v180h-320z" />
 
-    <!-- Full-bleed Saville top RGB calibration bar -->
-    <path
-        android:fillColor="#E5483B"
-        android:pathData="M0,0h107v5h-107z" />
-    <path
-        android:fillColor="#22C55E"
-        android:pathData="M107,0h106v5h-106z" />
-    <path
-        android:fillColor="#3B82F6"
-        android:pathData="M213,0h107v5h-107z" />
-
-    <!-- Subtle archival framing hairlines -->
-    <path
-        android:fillColor="#1C1C22"
-        android:pathData="M20,24h280v1h-280zM20,155h280v1h-280z" />
-
     <!-- Centered SLATE Horizontal Lockup (Phosphor Triad + Archival Grotesk wordmark) -->
     <group
         android:translateX="33.2"

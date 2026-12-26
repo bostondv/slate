@@ -29,8 +29,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.slate.tv.data.remote.ExternalSubtitleResult
-import com.slate.tv.data.remote.OpenSubtitlesClient
 import com.slate.tv.data.remote.StalkerClient
+import com.slate.tv.data.remote.SubtitleClient
 import com.slate.tv.data.remote.providerErrorMessage
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
@@ -168,7 +168,7 @@ class SlatePlayerManager(
     private var currentRequest: PlaybackRequest? = null
     private var currentPassthroughMode: Boolean = initialSettings.preferAudioPassthrough
 
-    private val openSubtitlesClient: OpenSubtitlesClient = OpenSubtitlesClient(okHttpClient = okHttpClient)
+    private val subtitleClient: SubtitleClient = SubtitleClient(okHttpClient = okHttpClient)
 
     private var zapJob: Job? = null
     private var resolveJob: Job? = null
@@ -920,8 +920,8 @@ class SlatePlayerManager(
         }
     }
 
-    /** Searches OpenSubtitles for external subtitle tracks matching the current title. */
-    fun searchOpenSubtitles() {
+    /** Searches online for external subtitle tracks matching the current title. */
+    fun searchOnlineSubtitles() {
         runOnMain {
             val request = currentRequest ?: return@runOnMain
             if (request.mediaType == MediaType.LIVE_TV) {
@@ -944,7 +944,7 @@ class SlatePlayerManager(
                 settings.preferredAudioLanguage.ifBlank { "en" }
             }.lowercase(Locale.US)
             subtitleJob = scope.launch {
-                suspend fun search(language: String) = openSubtitlesClient.search(
+                suspend fun search(language: String) = subtitleClient.search(
                     tmdbId = request.tmdbId,
                     query = request.title,
                     mediaType = request.mediaType,
@@ -981,7 +981,7 @@ class SlatePlayerManager(
         }
     }
 
-    /** Downloads and attaches an external OpenSubtitles track to the active playback engine. */
+    /** Downloads and attaches an external subtitle track to the active playback engine. */
     fun selectExternalSubtitle(result: ExternalSubtitleResult) {
         runOnMain {
             val request = currentRequest ?: return@runOnMain
@@ -995,10 +995,11 @@ class SlatePlayerManager(
             }
             subtitleJob = scope.launch {
                 val downloadResult = runCatching {
-                    openSubtitlesClient.downloadToCache(
+                    subtitleClient.downloadToCache(
                         fileId = result.fileId,
                         fileName = result.fileName,
                         cacheDir = appContext.cacheDir,
+                        downloadPath = result.downloadPath,
                     )
                 }
                 downloadResult.onSuccess { file ->

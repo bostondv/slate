@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import com.slate.tv.data.qr.LocalQrSetupServer
-import com.slate.tv.data.remote.OpenSubtitlesAccount
 import com.slate.tv.data.repo.SlateRepository
 import com.slate.tv.player.SlatePlayerManager
 import kotlinx.coroutines.CoroutineScope
@@ -89,14 +88,11 @@ class SlateApp : Application(), ImageLoaderFactory {
         )
 
         val secrets = KeystoreSecretStore(this)
-        val subtitles = OpenSubtitlesAccount(secrets, okHttpClient)
-        OpenSubtitlesAccount.current = subtitles
 
         // Started by the setup screens only (see MainActivity), never for the life of the app
         qrSetupServer = LocalQrSetupServer(
             context = this,
             repository = repository,
-            subtitles = subtitles,
             refusePlaylist = { submission ->
                 when (submission) {
                     is PlaylistSetupSubmission.Xtream ->

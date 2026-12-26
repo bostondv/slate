@@ -42,8 +42,8 @@ sealed interface PanelChoice {
 
 data class PanelRow(val label: String, val detail: String, val selected: Boolean, val choice: PanelChoice)
 
-/** OpenSubtitles requires the credit wherever its search or results are offered. */
-const val OPENSUBTITLES_CREDIT = "Subtitles provided by OpenSubtitles.com"
+/** Credit shown under the subtitle list when online search is offered. */
+const val SUBTITLES_CREDIT = "Subtitles provided by SubDL"
 
 /** [note] is plain text under the title; focus never lands on it. */
 data class PanelColumnUi(
@@ -98,10 +98,10 @@ fun panelColumns(
         }
         val note = when {
             !offersOnline -> null
-            ui.isSearchingSubtitles && ui.externalSubtitles.isEmpty() -> "Looking on OpenSubtitles.com…"
-            ui.isSearchingSubtitles -> "Loading from OpenSubtitles.com…"
+            ui.isSearchingSubtitles && ui.externalSubtitles.isEmpty() -> "Looking for subtitles…"
+            ui.isSearchingSubtitles -> "Loading subtitles…"
             !ui.subtitleSearchError.isNullOrBlank() -> ui.subtitleSearchError
-            else -> OPENSUBTITLES_CREDIT
+            else -> SUBTITLES_CREDIT
         }
         add(PanelColumnUi(PanelColumn.SUBTITLES, "Subtitles", rows, note))
         if (current != null && (offersOnline || current.versions.size > 1)) {
