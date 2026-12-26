@@ -204,9 +204,13 @@ class SlateRepository(
     private val _playbackSettings = MutableStateFlow(loadPlaybackSettings())
     override val playbackSettings: StateFlow<PlaybackSettings> = _playbackSettings.asStateFlow()
 
-    // Bounded in-memory caches for Stalker lazy category/search fetches this session
+    // Bounded in-memory caches for Stalker lazy category/search/EPG fetches & background trickle
     private val loadedStalkerCategories = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val loadedStalkerCategoryLists = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val loadedStalkerEpg = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     private val loadedStalkerSearches = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var stalkerTrickleJob: kotlinx.coroutines.Job? = null
 
     // Small bounded in-memory cache of fetched seasons for instant Detail -> Play handoff
     private val seriesSeasonsCache = Collections.synchronizedMap(
@@ -546,6 +550,7 @@ class SlateRepository(
             }
         }
         refreshExtras(forceSnapshotRefresh)
+        startStalkerBackgroundSync(playlistDao.getActivePlaylists())
     }
 
     override suspend fun syncPlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
@@ -1042,11 +1047,163 @@ class SlateRepository(
         val seen = base.mapTo(HashSet()) { it.key }
         for (p in playlistDao.getActivePlaylists()) {
             if (p.protocol != "STALKER") continue
+            ensureStalkerCategoryListLoaded(p, mediaType)
             for (cat in vodDao.getCategories(p.id, mediaType)) {
                 if (seen.add(cat.key)) base.add(cat)
             }
         }
         return base
+    }
+
+    private suspend fun ensureStalkerCategoryListLoaded(playlist: PlaylistConfigEntity, mediaType: String) {
+        val key = "${playlist.id}:$mediaType"
+        if (!loadedStalkerCategoryLists.add(key)) return
+        val fetched = runCatching {
+            if (mediaType == "MOVIE") {
+                stalkerClient.getVodCategories(playlist.host, playlist.username)
+            } else {
+                stalkerClient.getSeriesCategories(playlist.host, playlist.username)
+            }
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        if (fetched == null) {
+            loadedStalkerCategoryLists.remove(key)
+            return
+        }
+        if (fetched.isNotEmpty()) {
+            val entities = fetched.mapIndexed { index, c ->
+                VodCategoryEntity(
+                    playlistId = playlist.id,
+                    mediaType = mediaType,
+                    categoryId = c.categoryId,
+                    name = c.categoryName,
+                    sortOrder = index,
+                )
+            }
+            database.withTransaction {
+                vodDao.insertCategories(entities)
+            }
+        }
+    }
+
+    private suspend fun ensureStalkerEpgLoaded() {
+        val nowMs = System.currentTimeMillis()
+        for (playlist in playlistDao.getActivePlaylists()) {
+            if (playlist.protocol != "STALKER" || playlist.xmltvUrl.isNotBlank()) continue
+            if (!loadedStalkerEpg.add(playlist.id)) continue
+            val ok = runCatching { syncer.syncStalkerBuiltInEpg(playlist, nowMs) }
+                .onFailure { if (it is CancellationException) throw it }
+                .isSuccess
+            if (!ok) loadedStalkerEpg.remove(playlist.id)
+        }
+    }
+
+    /**
+     * Slowly fills remaining Stalker EPG, categories, and catalog pages in the background (~1 call / 4s)
+     * without duplicating anything already fetched on demand, stopping cleanly if the portal rate-limits.
+     */
+    private fun startStalkerBackgroundSync(playlists: List<PlaylistConfigEntity>) {
+        stalkerTrickleJob?.cancel()
+        val stalkers = playlists.filter { it.protocol == "STALKER" && it.isActive }
+        if (stalkers.isEmpty()) return
+        stalkerTrickleJob = scope.launch {
+            delay(STALKER_BG_STEP_MS)
+            for (playlist in stalkers) {
+                if (playlistDao.getById(playlist.id)?.isActive != true) continue
+                try {
+                    // 1. Built-in EPG if Live TV hasn't already pulled it
+                    if (playlist.xmltvUrl.isBlank() && playlist.id !in loadedStalkerEpg) {
+                        ensureStalkerEpgLoaded()
+                        delay(STALKER_BG_STEP_MS)
+                    }
+                    // 2. VOD & Series category lists if Folders hasn't already pulled them
+                    for (mt in listOf("MOVIE", "SERIES")) {
+                        if ("${playlist.id}:$mt" !in loadedStalkerCategoryLists) {
+                            ensureStalkerCategoryListLoaded(playlist, mt)
+                            delay(STALKER_BG_STEP_MS)
+                        }
+                    }
+                    // 3. Slowly trickle pages 2..15 of Movies & Series (skipping if empty or 429)
+                    var movieDone = false
+                    var seriesDone = false
+                    for (page in 2..STALKER_BG_MAX_PAGE) {
+                        if (movieDone && seriesDone) break
+                        if (!movieDone) {
+                            val raw = ArrayList<com.slate.tv.domain.RawProviderVodEntry>()
+                            stalkerClient.streamVodStreams(
+                                playlistId = playlist.id,
+                                portalUrl = playlist.host,
+                                mac = playlist.username,
+                                startPage = page,
+                                maxPages = 1,
+                            ) { batch ->
+                                batch.forEach { s ->
+                                    raw.add(
+                                        com.slate.tv.domain.RawProviderVodEntry(
+                                            streamId = s.streamId,
+                                            mediaType = "MOVIE",
+                                            rawTitle = s.name,
+                                            containerExtension = s.containerExtension,
+                                            streamUrl = s.streamUrl,
+                                            streamIcon = s.streamIcon,
+                                            categoryId = s.categoryId,
+                                            categoryName = "Movies",
+                                            providerTmdbId = s.tmdbId,
+                                            addedEpochSec = s.addedEpochSec,
+                                            providerRating = s.rating,
+                                            providerYear = s.year,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (raw.isEmpty()) {
+                                movieDone = true
+                            } else {
+                                upsertLazyStalkerEntries(playlist, "MOVIE", raw, System.currentTimeMillis())
+                            }
+                            delay(STALKER_BG_STEP_MS)
+                        }
+                        if (!seriesDone) {
+                            val raw = ArrayList<com.slate.tv.domain.RawProviderVodEntry>()
+                            stalkerClient.streamSeries(
+                                portalUrl = playlist.host,
+                                mac = playlist.username,
+                                startPage = page,
+                                maxPages = 1,
+                            ) { batch ->
+                                batch.forEach { s ->
+                                    raw.add(
+                                        com.slate.tv.domain.RawProviderVodEntry(
+                                            streamId = s.seriesId,
+                                            mediaType = "SERIES",
+                                            rawTitle = s.name,
+                                            containerExtension = "",
+                                            streamUrl = s.seriesId,
+                                            streamIcon = s.coverUrl,
+                                            categoryId = s.categoryId,
+                                            categoryName = "Series",
+                                            providerTmdbId = s.tmdbId,
+                                            addedEpochSec = s.lastModifiedEpochSec,
+                                            providerRating = s.rating,
+                                            providerYear = s.releaseYear,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (raw.isEmpty()) {
+                                seriesDone = true
+                            } else {
+                                upsertLazyStalkerEntries(playlist, "SERIES", raw, System.currentTimeMillis())
+                            }
+                            delay(STALKER_BG_STEP_MS)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Stalker background sync paused for playlist ${playlist.id}: ${e.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
     private suspend fun ensureStalkerCategoryLoaded(
@@ -1338,6 +1495,7 @@ class SlateRepository(
     private suspend fun readLiveChannels(subTab: LiveSubTab, categoryId: String?): List<LiveCardModel> =
         withContext(Dispatchers.IO) {
             if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
+            ensureStalkerEpgLoaded()
             val nowMs = System.currentTimeMillis()
             val builtFor = profileId
             val generation = kidsAllowGeneration.get()
@@ -1682,6 +1840,7 @@ class SlateRepository(
 
     override suspend fun getGuideChannels(): List<GuideChannelModel> = withContext(Dispatchers.IO) {
         if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
+        ensureStalkerEpgLoaded()
         val guideChannels = if (isKidsProfileActive()) {
             // Every allowed channel, with or without guide data
             val allowlist = kidsAllowlist()
@@ -2917,6 +3076,8 @@ class SlateRepository(
         /** How long a screen with what's on now may be shown again without reading it again. */
         private const val ON_NOW_MAX_AGE_MS = 60_000L
         private const val CATALOGUE_MAX_AGE_MS = 10 * 60_000L
+        private const val STALKER_BG_STEP_MS = 4_000L
+        private const val STALKER_BG_MAX_PAGE = 15
         private const val KEY_ACTIVE_PROFILE = "active_profile_id"
         private const val TAG = "SlateRepository"
         private const val PREFS_NAME = "slate_tv_prefs"

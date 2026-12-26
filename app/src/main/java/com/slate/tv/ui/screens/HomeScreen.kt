@@ -18,8 +18,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -46,6 +48,7 @@ import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Blended Netflix-style Row Engine feed with NO top app bar.
@@ -60,6 +63,7 @@ fun HomeScreen(
     onPlayVod: (String) -> Unit,
     onPlayLive: (String) -> Unit,
     onOpenQrSetup: () -> Unit,
+    onManagePlaylists: () -> Unit = onOpenQrSetup,
     modifier: Modifier = Modifier,
     lastPlayedKey: String? = null,
     isReturnTarget: Boolean = true,
@@ -199,13 +203,34 @@ fun HomeScreen(
                         title = "Getting your library ready",
                         subtitle = syncProgress.detail.ifBlank { "Reading movies, series and channels from your playlist." },
                     )
+                } else if (!syncProgress.error.isNullOrBlank()) {
+                    val scope = rememberCoroutineScope()
+                    var retryCooldownSec by remember(syncProgress.error) { mutableIntStateOf(15) }
+                    LaunchedEffect(retryCooldownSec) {
+                        if (retryCooldownSec > 0) {
+                            delay(1_000L)
+                            retryCooldownSec--
+                        }
+                    }
+                    SlateEmptyState(
+                        title = "Couldn't load your playlist",
+                        subtitle = syncProgress.error,
+                        actionLabel = if (retryCooldownSec > 0) "Retry in ${retryCooldownSec}s" else "Retry",
+                        onAction = {
+                            if (retryCooldownSec == 0 && !syncProgress.isRunning) {
+                                retryCooldownSec = 15
+                                scope.launch { repository.syncAll(forceSnapshotRefresh = false) }
+                            }
+                        },
+                        secondaryActionLabel = "Manage playlists",
+                        onSecondaryAction = onManagePlaylists,
+                    )
                 } else {
                     SlateEmptyState(
-                        title = if (syncProgress.error.isNullOrBlank()) "Nothing to watch yet" else "Couldn't load your playlist",
-                        subtitle = syncProgress.error?.takeIf { it.isNotBlank() }
-                            ?: "Add a playlist from your phone to fill Home.",
-                        actionLabel = "Add a playlist",
-                        onAction = onOpenQrSetup,
+                        title = "Nothing to watch yet",
+                        subtitle = "Add or update a playlist in Settings to fill Home.",
+                        actionLabel = "Manage playlists",
+                        onAction = onManagePlaylists,
                     )
                 }
             }

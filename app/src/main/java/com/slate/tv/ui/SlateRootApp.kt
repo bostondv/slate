@@ -301,6 +301,10 @@ fun SlateRootApp(
                                 onPlayVod = onPlayVod,
                                 onPlayLive = viewModel::playLive,
                                 onOpenQrSetup = viewModel::openQrSetup,
+                                onManagePlaylists = {
+                                    shellFocus.clear()
+                                    viewModel.selectDestination(NavDestination.SETTINGS)
+                                },
                                 lastPlayedKey = uiState.lastPlayedKey,
                                 isReturnTarget = isHomeReturnTarget,
                                 onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,

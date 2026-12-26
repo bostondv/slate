@@ -537,11 +537,9 @@ internal class CatalogSyncer(
         val previousMaxId = epgDao.getMaxId()
         val refreshed = HashSet<String>()
         for (playlist in playlists) {
-            if (playlist.protocol == "STALKER" && playlist.xmltvUrl.isBlank()) {
-                refreshed.addAll(fetchStalkerBuiltInEpg(playlist, nowMs, movieMatcher))
-            } else {
-                refreshed.addAll(fetchXmltvEpg(playlist, nowMs, movieMatcher))
-            }
+            // Stalker built-in EPG is fetched lazily on Live TV/Guide open or during background trickle
+            if (playlist.protocol == "STALKER" && playlist.xmltvUrl.isBlank()) continue
+            refreshed.addAll(fetchXmltvEpg(playlist, nowMs, movieMatcher))
         }
         refreshed.chunked(900).forEach { epgDao.deleteUpToId(previousMaxId, it) }
     }
@@ -657,19 +655,9 @@ internal class CatalogSyncer(
         matcher: CatalogMatcher,
         nowMs: Long,
     ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
-        val categories = runCatching {
-            stalkerClient.getVodCategories(playlist.host, playlist.username)
-        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
-        val categoryNameById = categories.associate { it.categoryId to it.categoryName }
-        val categoryEntities = categories.mapIndexed { index, c ->
-            VodCategoryEntity(
-                playlistId = playlist.id,
-                mediaType = "MOVIE",
-                categoryId = c.categoryId,
-                name = c.categoryName,
-                sortOrder = index,
-            )
-        }
+        // Keep any previously loaded categories; full category list loads lazily on Folders open or background trickle
+        val categoryEntities = vodDao.getCategories(playlist.id, "MOVIE")
+        val categoryNameById = categoryEntities.associate { it.categoryId to it.name }
 
         val rawMovies = ArrayList<RawProviderVodEntry>()
         stalkerClient.streamVodStreams(
@@ -714,19 +702,9 @@ internal class CatalogSyncer(
         matcher: CatalogMatcher,
         nowMs: Long,
     ): Pair<List<VodCategoryEntity>, MatchedVodResult> {
-        val categories = runCatching {
-            stalkerClient.getSeriesCategories(playlist.host, playlist.username)
-        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
-        val categoryNameById = categories.associate { it.categoryId to it.categoryName }
-        val categoryEntities = categories.mapIndexed { index, c ->
-            VodCategoryEntity(
-                playlistId = playlist.id,
-                mediaType = "SERIES",
-                categoryId = c.categoryId,
-                name = c.categoryName,
-                sortOrder = index,
-            )
-        }
+        // Keep any previously loaded categories; full category list loads lazily on Folders open or background trickle
+        val categoryEntities = vodDao.getCategories(playlist.id, "SERIES")
+        val categoryNameById = categoryEntities.associate { it.categoryId to it.name }
 
         val rawSeries = ArrayList<RawProviderVodEntry>()
         stalkerClient.streamSeries(
@@ -762,6 +740,19 @@ internal class CatalogSyncer(
         )
         rawSeries.clear()
         return categoryEntities to matched
+    }
+
+    internal suspend fun syncStalkerBuiltInEpg(
+        playlist: PlaylistConfigEntity,
+        nowMs: Long,
+    ): Set<String> {
+        val movieMatcher = CatalogMatcher(tmdbCatalogDao.getByMediaType("MOVIE"))
+        val previousMaxId = epgDao.getMaxId()
+        val refreshed = fetchStalkerBuiltInEpg(playlist, nowMs, movieMatcher)
+        if (refreshed.isNotEmpty()) {
+            refreshed.chunked(900).forEach { epgDao.deleteUpToId(previousMaxId, it) }
+        }
+        return refreshed
     }
 
     private suspend fun fetchStalkerBuiltInEpg(

@@ -57,7 +57,7 @@ class StalkerClientTest {
     fun `handshake, token refresh, live, EPG, VOD, series, and create_link work against mock portal`() {
         val server = FakeStalkerPortal().apply { start() }
         try {
-            val client = StalkerClient(pageDelayMs = 0L, retryBaseDelayMs = 0L)
+            val client = StalkerClient(minRequestIntervalMs = 0L, retryBaseDelayMs = 0L)
             val portal = "${server.origin}/c"
             val mac = "00:1a:79:12:34:56"
 
@@ -89,7 +89,7 @@ class StalkerClientTest {
             val vodCats = client.getVodCategories(portal, mac)
             assertEquals("Sci-Fi", vodCats.single().categoryName)
             val movies = ArrayList<XtreamVodStream>()
-            client.streamVodStreams(1L, portal, mac) { movies.addAll(it) }
+            client.streamVodStreams(1L, portal, mac, maxPages = 5) { movies.addAll(it) }
             assertEquals(2, movies.size)
             assertEquals("The Matrix", movies[0].name)
             assertEquals("Inception", movies[1].name)
@@ -127,7 +127,7 @@ class StalkerClientTest {
             start()
         }
         try {
-            val client = StalkerClient(pageDelayMs = 0L, retryBaseDelayMs = 0L)
+            val client = StalkerClient(minRequestIntervalMs = 0L, retryBaseDelayMs = 0L)
             val portal = "${server.origin}/c"
             val mac = "00:1A:79:12:34:56"
 
@@ -139,7 +139,7 @@ class StalkerClientTest {
             // Persistent 429 on VOD page 2 preserves page 1 instead of failing the section
             server.rateLimitVodPage2 = true
             val movies = ArrayList<XtreamVodStream>()
-            client.streamVodStreams(1L, portal, mac) { movies.addAll(it) }
+            client.streamVodStreams(1L, portal, mac, maxPages = 5) { movies.addAll(it) }
             assertEquals(1, movies.size)
             assertEquals("The Matrix", movies.single().name)
         } finally {

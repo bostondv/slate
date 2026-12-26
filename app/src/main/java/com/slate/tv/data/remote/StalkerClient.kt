@@ -25,11 +25,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class StalkerClient(
     private val httpClient: OkHttpClient = XtreamClient.defaultClient(),
-    private val pageDelayMs: Long = DEFAULT_PAGE_DELAY_MS,
+    private val minRequestIntervalMs: Long = DEFAULT_MIN_REQUEST_INTERVAL_MS,
     private val retryBaseDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
 ) {
     private val endpointCache = ConcurrentHashMap<String, String>()
     private val tokenCache = ConcurrentHashMap<String, String>()
+    private val lastRequestAtMs = ConcurrentHashMap<String, Long>()
+    private val rateLock = Any()
 
     data class ParsedStreamUri(
         val playlistId: Long,
@@ -43,13 +45,13 @@ class StalkerClient(
         private const val MAG_USER_AGENT =
             "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3"
         private const val MAG_X_USER_AGENT = "Model: MAG250; Link: WiFi"
-        const val INITIAL_SYNC_PAGES = 3
+        const val INITIAL_SYNC_PAGES = 1
         const val CATEGORY_LAZY_PAGES = 3
         const val SEARCH_LAZY_PAGES = 2
         private const val DEFAULT_MAX_PAGES = 25
-        private const val DEFAULT_PAGE_DELAY_MS = 350L
-        private const val DEFAULT_RETRY_DELAY_MS = 2_000L
-        private const val MAX_RATE_LIMIT_RETRIES = 2
+        private const val DEFAULT_MIN_REQUEST_INTERVAL_MS = 1_200L
+        private const val DEFAULT_RETRY_DELAY_MS = 5_000L
+        private const val MAX_RATE_LIMIT_RETRIES = 3
 
         private val STREAM_CMD_PREFIX = Regex("""^(?:ffmpeg|ffrt\d*|auto|solution)\s+""", RegexOption.IGNORE_CASE)
         private val NON_HEX = Regex("""[^0-9a-fA-F]""")
@@ -331,6 +333,7 @@ class StalkerClient(
 
         var attempt = 0
         while (true) {
+            paceRequest(portalUrl)
             var retryWaitMs: Long? = null
             httpClient.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
@@ -338,7 +341,7 @@ class StalkerClient(
                 }
                 if (response.code == 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
                     val retryAfterMs = response.header("Retry-After")?.trim()?.toLongOrNull()
-                        ?.coerceIn(1L, 15L)?.times(1_000L)
+                        ?.coerceIn(1L, 30L)?.times(1_000L)
                     retryWaitMs = retryAfterMs ?: (retryBaseDelayMs * (1L shl attempt))
                 } else {
                     throw ProviderHttpException(response.code)
@@ -357,12 +360,22 @@ class StalkerClient(
         }
     }
 
-    private fun pacePagination() {
-        if (pageDelayMs <= 0L) return
-        try {
-            Thread.sleep(pageDelayMs)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+    private fun paceRequest(portalUrl: String) {
+        if (minRequestIntervalMs <= 0L) return
+        val sleepMs: Long
+        synchronized(rateLock) {
+            val now = System.currentTimeMillis()
+            val last = lastRequestAtMs[portalUrl] ?: 0L
+            val nextAllowed = last + minRequestIntervalMs
+            sleepMs = (nextAllowed - now).coerceAtLeast(0L)
+            lastRequestAtMs[portalUrl] = maxOf(now, nextAllowed)
+        }
+        if (sleepMs > 0L) {
+            try {
+                Thread.sleep(sleepMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
     }
 
@@ -403,7 +416,6 @@ class StalkerClient(
         var page = 1
         var fetchedAny = false
         while (page <= DEFAULT_MAX_PAGES) {
-            if (page > 1) pacePagination()
             val json = try {
                 apiCall(
                     portalUrl,
@@ -534,13 +546,14 @@ class StalkerClient(
         mac: String,
         categoryId: String = "*",
         search: String = "",
+        startPage: Int = 1,
         maxPages: Int = INITIAL_SYNC_PAGES,
         onBatch: (List<XtreamVodStream>) -> Unit,
     ) {
-        var page = 1
+        var page = startPage.coerceAtLeast(1)
+        val endPage = page + maxPages - 1
         var fetchedAny = false
-        while (page <= maxPages) {
-            if (page > 1) pacePagination()
+        while (page <= endPage) {
             val params = LinkedHashMap<String, String>().apply {
                 put("type", "vod")
                 put("action", "get_ordered_list")
@@ -616,13 +629,14 @@ class StalkerClient(
         mac: String,
         categoryId: String = "*",
         search: String = "",
+        startPage: Int = 1,
         maxPages: Int = INITIAL_SYNC_PAGES,
         onBatch: (List<XtreamSeriesItem>) -> Unit,
     ) {
-        var page = 1
+        var page = startPage.coerceAtLeast(1)
+        val endPage = page + maxPages - 1
         var fetchedAny = false
-        while (page <= maxPages) {
-            if (page > 1) pacePagination()
+        while (page <= endPage) {
             val params = LinkedHashMap<String, String>().apply {
                 put("type", "series")
                 put("action", "get_ordered_list")

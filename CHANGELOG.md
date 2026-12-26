@@ -2,6 +2,12 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v2026.12.26 - 2026-12-26
+
+**Changed**
+- MAC / Stalker portals now connect with a light, evenly spaced initial sync for Home, load Live TV guides, folders and search results on demand as you open them, and fill in the rest of the catalog slowly in the background to avoid provider rate limits.
+- Empty, loading and error messages are now centered on screen so the open side menu never covers them, and playlist load errors offer Retry (with a short cooldown) alongside Manage playlists.
+
 ## v2026.12.25.5 - 2026-12-25
 
 **New**

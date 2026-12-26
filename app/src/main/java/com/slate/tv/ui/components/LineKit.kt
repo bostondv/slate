@@ -56,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.ui.theme.SlateShapes
@@ -407,7 +408,7 @@ fun MetaLine(
     }
 }
 
-/** Left-aligned on the canvas: a title, one sentence, and one action when there is something to do. */
+/** Centered on the canvas so an open side rail never covers it: title, one sentence, and optional actions. */
 @Composable
 fun SlateEmptyState(
     title: String,
@@ -415,22 +416,44 @@ fun SlateEmptyState(
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(start = SlateSize.edgeStart, end = SlateSize.edgeEnd),
-        contentAlignment = Alignment.CenterStart,
+            .padding(horizontal = SlateSize.edgeEnd),
+        contentAlignment = Alignment.Center,
     ) {
-        Column(modifier = Modifier.widthIn(max = 480.dp)) {
-            Text(text = title, style = SlateTheme.typography.screenTitle, color = colors.inkPrimary)
+        Column(
+            modifier = Modifier.widthIn(max = 520.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = title,
+                style = SlateTheme.typography.screenTitle,
+                color = colors.inkPrimary,
+                textAlign = TextAlign.Center,
+            )
             Spacer(Modifier.height(SlateSpace.s8))
-            Text(text = subtitle, style = SlateTheme.typography.bodySynopsis, color = colors.inkSecondary)
-            if (!actionLabel.isNullOrBlank() && onAction != null) {
-                Spacer(Modifier.height(SlateSpace.s16))
+            Text(
+                text = subtitle,
+                style = SlateTheme.typography.bodySynopsis,
+                color = colors.inkSecondary,
+                textAlign = TextAlign.Center,
+            )
+            val hasPrimary = !actionLabel.isNullOrBlank() && onAction != null
+            val hasSecondary = !secondaryActionLabel.isNullOrBlank() && onSecondaryAction != null
+            if (hasPrimary || hasSecondary) {
+                Spacer(Modifier.height(SlateSpace.s20))
                 SlateActionRow {
-                    SlateActionButton(onClick = onAction) { ink -> ActionLabel(actionLabel, ink) }
+                    if (hasPrimary) {
+                        SlateActionButton(onClick = onAction!!) { ink -> ActionLabel(actionLabel!!, ink) }
+                    }
+                    if (hasSecondary) {
+                        SlateActionButton(onClick = onSecondaryAction!!) { ink -> ActionLabel(secondaryActionLabel!!, ink) }
+                    }
                 }
             }
         }
