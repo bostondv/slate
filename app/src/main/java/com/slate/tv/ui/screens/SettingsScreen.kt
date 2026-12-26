@@ -123,6 +123,8 @@ fun SettingsScreen(
     onChannelGroupsChanged: () -> Unit = {},
     account: AccountRepository? = null,
     updateChecker: UpdateChecker? = null,
+    openAboutInitially: Boolean = false,
+    onConsumedOpenAbout: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
@@ -137,7 +139,8 @@ fun SettingsScreen(
     var addingTv by remember { mutableStateOf(false) }
     var unlinking by remember { mutableStateOf(false) }
     var renamingTv by remember { mutableStateOf(false) }
-    val update = updateChecker?.available?.collectAsState()?.value
+    val updateState = updateChecker?.uiState?.collectAsState()?.value
+    val update = updateState?.available
     val context = LocalContext.current
     val deviceName = remember(context) { tvName(context) }
     val canMatchFrameRate = remember(context) { context.hasSeveralRefreshRates() }
@@ -151,6 +154,14 @@ fun SettingsScreen(
     var returnKey by remember { mutableStateOf<String?>(null) }
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val sectionRequester = remember { FocusRequester() }
+
+    LaunchedEffect(openAboutInitially) {
+        if (openAboutInitially) {
+            section = SettingsSection.ABOUT
+            returnKey = if (update != null) "install_update" else "check_update"
+            onConsumedOpenAbout()
+        }
+    }
 
     LaunchedEffect(section) {
         if (section == SettingsSection.ACCOUNT) account?.refresh()
@@ -453,8 +464,41 @@ fun SettingsScreen(
 
         SettingsSection.ABOUT -> {
             rows += SettingRow("version", "Version", BuildConfig.VERSION_NAME, "Slate plays your own playlists. It comes with none.")
-            if (update != null) {
-                rows += SettingRow("update", "Update available", update.versionName, "Get it at ${update.address}.")
+            if (updateChecker != null) {
+                if (update != null) {
+                    val dlValue = if (updateState?.isDownloading == true) {
+                        val pct = ((updateState.downloadProgress ?: 0f) * 100f).toInt().coerceIn(0, 100)
+                        "$pct%"
+                    } else {
+                        update.versionName
+                    }
+                    rows += SettingRow(
+                        key = "install_update",
+                        label = "Install update",
+                        value = dlValue,
+                        help = updateState?.statusMessage
+                            ?: "Downloads Slate ${update.versionName}, verifies its checksum, and opens the installer.",
+                    ) {
+                        if (updateState?.isDownloading != true) {
+                            scope.launch { updateChecker.downloadAndInstall(context) }
+                        }
+                    }
+                }
+                val checkValue = when {
+                    updateState?.isChecking == true -> "Checking…"
+                    update != null -> "Available"
+                    else -> "Check"
+                }
+                rows += SettingRow(
+                    key = "check_update",
+                    label = "Check for updates",
+                    value = checkValue,
+                    help = updateState?.statusMessage ?: "Checks getslate.fyi for a newer version of Slate.",
+                ) {
+                    if (updateState?.isChecking != true && updateState?.isDownloading != true) {
+                        scope.launch { updateChecker.checkNow() }
+                    }
+                }
             }
             rows += SettingRow(
                 key = "details",
@@ -500,6 +544,8 @@ fun SettingsScreen(
                         .forEach { entry ->
                             SlateRow(
                                 label = entry.label,
+                                detail = if (entry == SettingsSection.ABOUT && update != null) "Update" else "",
+                                detailTint = if (entry == SettingsSection.ABOUT && update != null) colors.rgbGreen else null,
                                 current = entry == section,
                                 onFocused = {
                                     section = entry
@@ -552,6 +598,7 @@ fun SettingsScreen(
                                 SlateRow(
                                     label = row.label,
                                     detail = row.value,
+                                    tint = if (row.key == "install_update") colors.rgbGreen else null,
                                     onClick = row.onClick,
                                     onFocused = { focusedKey = row.key },
                                     modifier = Modifier.focusRequester(

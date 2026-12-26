@@ -79,6 +79,8 @@ fun SlateRow(
     /** Current item of a list (a section, a folder) while focus is elsewhere. */
     current: Boolean = true,
     accentHex: Long? = null,
+    tint: Color? = null,
+    detailTint: Color? = tint,
     leading: (@Composable () -> Unit)? = null,
     onFocused: (() -> Unit)? = null,
 ) {
@@ -87,6 +89,7 @@ fun SlateRow(
     val focused by interaction.collectIsFocusedAsState()
     val ink = when {
         focused -> colors.ctaPrimaryInk
+        tint != null -> tint
         current -> colors.inkPrimary
         else -> colors.inkSecondary
     }
@@ -121,7 +124,11 @@ fun SlateRow(
             Text(
                 text = detail,
                 style = SlateTheme.typography.bodySynopsis,
-                color = if (focused) colors.ctaPrimaryInk else colors.inkSecondary,
+                color = when {
+                    focused -> colors.ctaPrimaryInk
+                    detailTint != null -> detailTint
+                    else -> colors.inkSecondary
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 220.dp),

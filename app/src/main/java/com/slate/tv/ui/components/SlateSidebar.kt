@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
@@ -88,6 +89,8 @@ fun SlateSidebarOverlay(
     activeProfile: ProfileModel? = null,
     isProfilesActive: Boolean = false,
     onOpenProfiles: () -> Unit = {},
+    hasUpdate: Boolean = false,
+    onOpenUpdate: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     val reducedMotion = SlateTheme.isReducedMotion
@@ -155,6 +158,14 @@ fun SlateSidebarOverlay(
 
             Spacer(modifier = Modifier.weight(1f))
 
+            if (hasUpdate) {
+                RailUpdateButton(
+                    open = open,
+                    reveal = { reveal.value },
+                    onClick = onOpenUpdate,
+                )
+            }
+
             val profileName = activeProfile?.name?.ifBlank { null } ?: "Profiles"
             RailItem(
                 label = profileName,
@@ -174,6 +185,45 @@ fun SlateSidebarOverlay(
                 onClick = { onSelectDestination(NavDestination.SETTINGS) },
                 modifier = if (settingsActive) Modifier.focusRequester(railFocusRequester) else Modifier,
             ) { ink -> RailIcon(Icons.Outlined.Settings, NavDestination.SETTINGS.label, ink) }
+        }
+    }
+}
+
+@Composable
+private fun RailUpdateButton(
+    open: Boolean,
+    reveal: () -> Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = SlateTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val bg = if (focused) colors.ctaPrimaryBg else Color.Transparent
+    val ink = if (focused) colors.ctaPrimaryInk else colors.rgbGreen
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .padding(horizontal = SlateSpace.s12)
+            .background(bg, SlateShapes.md)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = SlateSpace.s12),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            RailIcon(Icons.Outlined.Download, "Update available", ink)
+        }
+        if (open) {
+            Spacer(Modifier.width(SlateSpace.s14))
+            Text(
+                text = "Update",
+                style = SlateTheme.typography.rowText,
+                color = ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.graphicsLayer { alpha = reveal() },
+            )
         }
     }
 }

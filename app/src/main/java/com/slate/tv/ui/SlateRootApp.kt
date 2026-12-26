@@ -236,6 +236,7 @@ fun SlateRootApp(
         }
     }
     val onPlayVod: (String) -> Unit = remember(viewModel) { { key -> viewModel.playVod(key) } }
+    var openSettingsAbout by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -377,12 +378,15 @@ fun SlateRootApp(
                             onChannelGroupsChanged = viewModel::forgetChannelOrder,
                             account = account,
                             updateChecker = updateChecker,
+                            openAboutInitially = openSettingsAbout,
+                            onConsumedOpenAbout = { openSettingsAbout = false },
                         )
                     }
                 }
             } }
 
             // Slim 72dp rail expanding to 216dp modal overlay when focused
+            val hasUpdate = updateChecker?.available?.collectAsState()?.value != null
             SlateSidebarOverlay(
                 activeDestination = uiState.activeDestination,
                 onSelectDestination = { dest ->
@@ -394,6 +398,12 @@ fun SlateRootApp(
                     }
                 },
                 onMoveFocusToContent = moveFocusToContent,
+                hasUpdate = hasUpdate,
+                onOpenUpdate = {
+                    openSettingsAbout = true
+                    shellFocus.clear()
+                    viewModel.selectDestination(NavDestination.SETTINGS)
+                },
                 railFocusRequester = railFocusRequester,
                 activeProfile = activeProfile,
                 isProfilesActive = uiState.showProfiles,

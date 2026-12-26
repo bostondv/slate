@@ -2,6 +2,11 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v2026.12.25.5 - 2026-12-25
+
+**New**
+- Direct installs can now update Slate right inside the app, with checksum verification, a green Update button in the side menu when a newer version is ready, and manual update checks in Settings, About.
+
 ## v2026.12.25.4 - 2026-12-25
 
 **Changed**

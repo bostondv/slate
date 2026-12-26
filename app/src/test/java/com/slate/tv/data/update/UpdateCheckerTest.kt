@@ -12,12 +12,16 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -92,5 +96,54 @@ class UpdateCheckerTest {
         val request = requests.single()
         assertEquals("https://www.getslate.fyi/app/latest.json", request.url.toString())
         assertEquals(listOf("User-Agent" to "Slate"), request.headers.toList())
+    }
+
+    @Test
+    fun `manual check is rate limited by cooldown`() = runBlocking {
+        val c = checker()
+        assertTrue(c.checkNow())
+        assertEquals(1, requests.size)
+        // Immediate repeat is throttled
+        assertFalse(c.checkNow())
+        assertEquals(1, requests.size)
+        assertTrue(c.uiState.value.statusMessage.orEmpty().contains("Try again in"))
+
+        // After cooldown elapses, manual check runs again
+        clock += UpdateChecker.MANUAL_COOLDOWN_MS + 1_000L
+        assertTrue(c.checkNow())
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `downloads and verifies APK against SHA256SUMS and rejects mismatches`() {
+        val fakeApk = "fake-apk-payload-bytes".toByteArray()
+        val goodSha = MessageDigest.getInstance("SHA-256").digest(fakeApk)
+            .joinToString("") { "%02x".format(it) }
+        var sumsBody = "$goodSha  slate.apk\n"
+
+        val dlClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val u = chain.request().url.toString()
+            val payload = if (u.endsWith("SHA256SUMS")) sumsBody.toByteArray() else fakeApk
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body(payload.toResponseBody("application/octet-stream".toMediaType())).build()
+        }).build()
+
+        val cacheDir = File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "upd-test-${System.nanoTime()}")
+        val c = UpdateChecker(dlClient, prefs, 202612230, now = { clock })
+        val verified = c.downloadAndVerifyApk(cacheDir, 202612300)
+        assertTrue(verified.isFile)
+        assertEquals(fakeApk.size.toLong(), verified.length())
+
+        // Mismatched checksum must fail and discard partial download
+        sumsBody = "${"0".repeat(64)}  slate.apk\n"
+        var threw = false
+        try {
+            c.downloadAndVerifyApk(cacheDir, 202612301)
+        } catch (e: IOException) {
+            threw = e.message.orEmpty().contains("checksum mismatch", ignoreCase = true)
+        }
+        assertTrue("Expected checksum mismatch IOException", threw)
+        assertFalse(File(cacheDir, "updates/slate-202612301.apk").exists())
+        cacheDir.deleteRecursively()
     }
 }

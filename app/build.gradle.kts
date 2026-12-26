@@ -166,6 +166,9 @@ android {
     sourceSets {
         getByName("debug").java.srcDir("src/testhooks/java")
         getByName("benchmark").java.srcDir("src/testhooks/java")
+        if (store == "direct") {
+            getByName("main").res.srcDir("src/direct/res")
+        }
     }
 
     compileOptions {
@@ -205,6 +208,9 @@ androidComponents {
             "IGNORE_LIMITS",
             com.android.build.api.variant.BuildConfigField("boolean", "${variant.buildType != "release" && !staging}", null),
         )
+        if (store == "direct") {
+            variant.sources.manifests.addStaticManifestFile("src/direct/AndroidManifest.xml")
+        }
     }
 }
 
