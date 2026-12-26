@@ -30,6 +30,7 @@ class StalkerSyncAndSetupTest {
         val server = LocalQrSetupServer(
             port = freePort(),
             accessCode = "mac123",
+            defaultMac = "00:1A:79:11:22:33",
             onCredentialsSubmitted = { received = it },
         )
         server.start()
@@ -42,6 +43,7 @@ class StalkerSyncAndSetupTest {
             }
             assertTrue(html.contains("MAC Portal"))
             assertTrue(html.contains("id=\"stalker-fields\""))
+            assertTrue(html.contains("value=\"00:1A:79:11:22:33\""))
 
             // Rejects invalid MAC
             client.newCall(

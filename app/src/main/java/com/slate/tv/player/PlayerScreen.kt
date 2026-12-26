@@ -115,6 +115,8 @@ fun PlayerScreen(
     onChannelList: (List<LiveCardModel>, ChannelListRef) -> Unit = { _, _ -> },
     /** Plays the on-demand copy of what is on, for channels without catch-up. */
     onWatchFromBeginningVod: (String) -> Unit = {},
+    isRecordingChannel: Boolean = false,
+    onToggleRecord: ((channel: LiveCardModel, currentProgramme: GuideProgrammeModel?) -> Unit)? = null,
     isKidsProfile: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -476,6 +478,7 @@ fun PlayerScreen(
         hasLastChannel = lastChannel != null,
         canStartOver = canReplayNow || onDemandCopy != null,
         canFavorite = channel != null && !isKidsProfile,
+        canRecord = channel != null && !isKidsProfile && onToggleRecord != null,
         hasPrevious = previous != null,
         hasNext = next != null,
         hasEpisodes = seasons.isNotEmpty(),
@@ -577,6 +580,9 @@ fun PlayerScreen(
                 PlayerControl.LAST_CHANNEL -> lastChannel?.let { tune(it.channelKey) }
                 PlayerControl.LIVE_START_OVER ->
                     if (canReplayNow) replay(programmes.current) else onDemandCopy?.let(onWatchFromBeginningVod)
+                PlayerControl.RECORD -> channel?.let {
+                    onToggleRecord?.invoke(it, programmes.current)
+                }
                 PlayerControl.FAVORITE -> channel?.let {
                     scope.launch {
                         favorite = repository.toggleFavoriteChannel(it.channelKey)
@@ -953,6 +959,7 @@ fun PlayerScreen(
                 focused = remote.control.takeIf { level == PlayerLevel.CONTROLS },
                 paused = uiState.isPaused,
                 favorite = favorite,
+                recording = isRecordingChannel,
                 reserveEpisodeSlots = kind == PlayerKind.SERIES && seasons.isNotEmpty(),
                 label = { control ->
                     when (control) {
@@ -963,6 +970,7 @@ fun PlayerScreen(
                         PlayerControl.FORWARD_10 -> "Forward 10s"
                         PlayerControl.NEXT_EPISODE -> "Next: ${next?.title.orEmpty()}"
                         PlayerControl.EPISODES -> "Episodes"
+                        PlayerControl.RECORD -> if (isRecordingChannel) "Stop recording" else "Record"
                         PlayerControl.SUBTITLES -> "Subtitles"
                         PlayerControl.AUDIO -> "Audio"
                         PlayerControl.SOURCE -> "Settings"

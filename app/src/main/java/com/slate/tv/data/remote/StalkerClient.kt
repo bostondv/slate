@@ -80,6 +80,19 @@ class StalkerClient(
 
         fun isValidMac(raw: String): Boolean = normalizeMac(raw).isNotEmpty()
 
+        /** Stable MAG-prefixed virtual MAC (`00:1A:79:XX:XX:XX`) derived from a device identifier. */
+        fun defaultVirtualMac(seed: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("slate-mag-mac:${seed.trim()}".toByteArray(StandardCharsets.UTF_8))
+            return String.format(
+                Locale.US,
+                "00:1A:79:%02X:%02X:%02X",
+                digest[0].toInt() and 0xFF,
+                digest[1].toInt() and 0xFF,
+                digest[2].toInt() and 0xFF,
+            )
+        }
+
         fun candidateEndpoints(portalUrl: String): List<String> {
             val normalized = normalizePortalUrl(portalUrl)
             if (normalized.isEmpty()) return emptyList()

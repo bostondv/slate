@@ -2,9 +2,12 @@ package com.slate.tv.data.qr
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.provider.Settings
 import com.slate.tv.data.remote.LocalQrSetupServer as RemoteQrSetupServer
 import com.slate.tv.data.remote.PinReset
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.data.remote.StalkerClient
+import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
 import kotlinx.coroutines.CoroutineScope
@@ -24,12 +27,19 @@ import kotlinx.coroutines.launch
  * open: every [start] issues a new access code and [stop] closes the port.
  */
 class LocalQrSetupServer(
-    @Suppress("UNUSED_PARAMETER") context: Context,
+    context: Context,
     private val repository: SlateRepositoryContract,
     private val port: Int = RemoteQrSetupServer.DEFAULT_PORT,
     /** Returns why a new playlist may not be added (plan limit), or null. */
     private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
+    /** Tests and saves an SMB/LAN recording folder sent from the phone setup page. */
+    private val onSmbSubmitted: suspend (DvrSmbConfig) -> Result<String> = {
+        Result.failure(IllegalStateException("Network folder recording is not configured."))
+    },
 ) {
+    private val defaultMac: String = runCatching {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+    }.getOrDefault("").let { StalkerClient.defaultVirtualMac(it) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var delegate: RemoteQrSetupServer? = null
     private var pinned = false
@@ -73,6 +83,8 @@ class LocalQrSetupServer(
                 }
             },
             refusePlaylist = refusePlaylist,
+            onSmbSubmitted = onSmbSubmitted,
+            defaultMac = defaultMac,
             pinReset = resetPinOf?.let { profile ->
                 PinReset(profile.name) { secret, newPin ->
                     repository.resetProfilePin(profile.id, secret, newPin).also { problem ->

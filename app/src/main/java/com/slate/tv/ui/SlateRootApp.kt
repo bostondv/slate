@@ -30,7 +30,10 @@ import androidx.compose.ui.platform.LocalContext
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.cloud.AccountRepository
 import com.slate.tv.data.cloud.AccountState
+import com.slate.tv.data.cloud.BillingProvider
 import com.slate.tv.data.cloud.LinkingState
+import com.slate.tv.data.cloud.PremiumFeature
+import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
@@ -59,14 +62,21 @@ import com.slate.tv.ui.screens.KidsLiveEditorScreen
 import com.slate.tv.ui.screens.LiveTvScreen
 import com.slate.tv.ui.screens.PersonScreen
 import com.slate.tv.ui.screens.PinDialog
+import com.slate.tv.data.cloud.allowsFeature
+import com.slate.tv.data.dvr.DvrRepository
+import com.slate.tv.ui.screens.PremiumScreen
 import com.slate.tv.ui.screens.ProfilesScreen
+import com.slate.tv.ui.screens.RecordingConflictPanel
+import com.slate.tv.ui.screens.RecordingsScreen
 import com.slate.tv.ui.screens.SearchScreen
 import com.slate.tv.ui.screens.SettingsScreen
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ~6s of eager retries (may pull focus out of the rail after a destination switch);
 // after that keep polling, but only while nothing at all is focused (e.g. first sync).
@@ -81,6 +91,8 @@ fun SlateRootApp(
     setupUrl: String,
     modifier: Modifier = Modifier,
     account: AccountRepository? = null,
+    billingProvider: BillingProvider = remember { createBillingProvider() },
+    dvr: DvrRepository? = null,
     updateChecker: UpdateChecker? = null,
 ) {
     val colors = SlateTheme.colors
@@ -118,6 +130,10 @@ fun SlateRootApp(
     // Focus also falls into the rail by itself while a screen has nothing to focus yet
     var railUsed by remember { mutableStateOf(false) }
     var qrSetupFromBackup by remember { mutableStateOf(false) }
+    var qrSetupFromSmb by remember { mutableStateOf(false) }
+    var openSettingsRecording by remember { mutableStateOf(false) }
+    var pendingTuneConflict by remember { mutableStateOf<Pair<String, com.slate.tv.domain.DvrRecordingModel>?>(null) }
+    val appUiScope = rememberCoroutineScope()
     var restoreRelatedKey by remember { mutableStateOf<String?>(null) }
     // True while an overlay (Detail, QR setup, Profiles) covered the shell, so we know to put focus back
     var shellOverlayWasOpen by remember { mutableStateOf(false) }
@@ -125,12 +141,30 @@ fun SlateRootApp(
     LaunchedEffect(uiState.showQrSetup) {
         if (!uiState.showQrSetup) {
             qrSetupFromBackup = false
+            qrSetupFromSmb = false
             // Joining from first-run setup ends when the account's playlist arrives
             if (account?.linking?.value == LinkingState.Linked) account.cancelLinking()
         }
     }
     val linking = account?.linking?.collectAsState()?.value ?: LinkingState.Idle
+    val plan = account?.plan?.collectAsState()?.value
+    val dvrRecordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
+    val hasActiveDvrRecording = remember(dvrRecordings) { dvrRecordings.any { it.isRecording } }
     val limitPromptOpen = account?.limitPrompt?.collectAsState()?.value != null
+    val premiumOpen = uiState.premiumFeature != null && account != null
+    val canOfferPremium = account != null && plan != null &&
+        billingProvider.canOfferUpgrade(plan, isKids = activeProfile?.isKids == true)
+    val canRecordDvr = activeProfile?.isKids != true &&
+        (plan == null || plan.allowsFeature(PremiumFeature.DVR_RECORDING))
+
+    val safePlayLive: (String) -> Unit = { channelKey ->
+        val conflict = dvr?.tuningConflict(channelKey)
+        if (conflict != null) {
+            pendingTuneConflict = channelKey to conflict
+        } else {
+            viewModel.playLive(channelKey)
+        }
+    }
 
     // Hand focus back to whichever layer is on top. Retries because screens load asynchronously
     // and have nothing focusable until their first rows arrive.
@@ -144,6 +178,7 @@ fun SlateRootApp(
         uiState.kidsLiveEditor == null,
         uiState.pinPrompt == null,
         limitPromptOpen,
+        premiumOpen,
     ) {
         if (
             uiState.isBootstrapping ||
@@ -152,9 +187,10 @@ fun SlateRootApp(
             uiState.showProfiles ||
             uiState.kidsLiveEditor != null ||
             uiState.pinPrompt != null ||
-            limitPromptOpen
+            limitPromptOpen ||
+            premiumOpen
         ) {
-            if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null || limitPromptOpen) {
+            if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null || limitPromptOpen || premiumOpen) {
                 shellOverlayWasOpen = true
             }
             return@LaunchedEffect
@@ -199,6 +235,7 @@ fun SlateRootApp(
     BackHandler(
         enabled = !uiState.showQrSetup &&
             !uiState.showProfiles &&
+            !premiumOpen &&
             uiState.kidsLiveEditor == null &&
             uiState.pinPrompt == null &&
             uiState.detailStack.isNotEmpty(),
@@ -209,6 +246,7 @@ fun SlateRootApp(
     BackHandler(
         enabled = !uiState.showQrSetup &&
             !uiState.showProfiles &&
+            !premiumOpen &&
             uiState.kidsLiveEditor == null &&
             uiState.pinPrompt == null &&
             uiState.detailStack.isEmpty() &&
@@ -220,6 +258,7 @@ fun SlateRootApp(
     BackHandler(
         enabled = !uiState.showQrSetup &&
             !uiState.showProfiles &&
+            !premiumOpen &&
             uiState.kidsLiveEditor == null &&
             uiState.pinPrompt == null &&
             uiState.detailStack.isEmpty() &&
@@ -291,6 +330,7 @@ fun SlateRootApp(
                                 activeDetailKey == null &&
                                 !uiState.showQrSetup &&
                                 !uiState.showProfiles &&
+                                !premiumOpen &&
                                 uiState.kidsLiveEditor == null &&
                                 uiState.pinPrompt == null
                             HomeScreen(
@@ -315,13 +355,23 @@ fun SlateRootApp(
                             repository = repository,
                             syncProgress = syncProgress,
                             refreshNonce = uiState.refreshNonce,
-                            onPlayLive = viewModel::playLive,
+                            onPlayLive = safePlayLive,
                             onOpenVod = viewModel::openDetail,
                             onChannelsUpdated = viewModel::updateCachedLiveChannels,
                             onPlayRequest = viewModel::playRequest,
                             onManageKidsChannels = activeProfile
                                 ?.takeIf { it.isKids && KidsLiveGate.resolve(it, it, allProfiles) != KidsLiveGate.Blocked }
                                 ?.let { kid -> { viewModel.requestEditKidsLive(kid) } },
+                            dvr = dvr,
+                            canRecordDvr = canRecordDvr,
+                            onRequireDvrPremium = {
+                                if (canOfferPremium) {
+                                    viewModel.openPremium(PremiumFeature.DVR_RECORDING)
+                                } else {
+                                    viewModel.showBanner("Recording requires Slate Premium.")
+                                }
+                            },
+                            onShowBanner = viewModel::showBanner,
                         )
 
                         NavDestination.MOVIES -> CatalogSectionScreen(
@@ -356,10 +406,30 @@ fun SlateRootApp(
                                 activeDetailKey == null &&
                                 !uiState.showQrSetup &&
                                 !uiState.showProfiles &&
+                                !premiumOpen &&
                                 uiState.kidsLiveEditor == null &&
                                 uiState.pinPrompt == null,
                             onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
                         )
+
+                        NavDestination.RECORDINGS -> if (dvr != null) {
+                            RecordingsScreen(
+                                dvr = dvr,
+                                canRecord = canRecordDvr,
+                                canOfferUpgrade = canOfferPremium,
+                                onUpgrade = { viewModel.openPremium(PremiumFeature.DVR_RECORDING) },
+                                onOpenGuide = {
+                                    shellFocus.clear()
+                                    viewModel.selectDestination(NavDestination.LIVE_TV)
+                                },
+                                onOpenRecordingSettings = {
+                                    openSettingsRecording = true
+                                    shellFocus.clear()
+                                    viewModel.selectDestination(NavDestination.SETTINGS)
+                                },
+                                onPlayRecording = viewModel::playRequest,
+                            )
+                        }
 
                         NavDestination.SETTINGS -> SettingsScreen(
                             repository = repository,
@@ -371,19 +441,32 @@ fun SlateRootApp(
                             setupUrl = setupUrl,
                             onOpenQrSetup = {
                                 qrSetupFromBackup = false
+                                qrSetupFromSmb = false
                                 viewModel.openQrSetup()
                             },
                             onOpenBackupQrSetup = {
                                 qrSetupFromBackup = true
+                                qrSetupFromSmb = false
+                                viewModel.openQrSetup()
+                            },
+                            onOpenSmbQrSetup = {
+                                qrSetupFromBackup = false
+                                qrSetupFromSmb = true
                                 viewModel.openQrSetup()
                             },
                             onOpenProfiles = viewModel::openProfiles,
                             onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
                             onChannelGroupsChanged = viewModel::forgetChannelOrder,
                             account = account,
+                            dvr = dvr,
+                            canOfferPremium = canOfferPremium,
+                            onOpenPremium = viewModel::openPremium,
+                            suppressLinkingOverlay = premiumOpen,
                             updateChecker = updateChecker,
                             openAboutInitially = openSettingsAbout,
                             onConsumedOpenAbout = { openSettingsAbout = false },
+                            openRecordingInitially = openSettingsRecording,
+                            onConsumedOpenRecording = { openSettingsRecording = false },
                         )
                     }
                 }
@@ -408,6 +491,9 @@ fun SlateRootApp(
                     shellFocus.clear()
                     viewModel.selectDestination(NavDestination.SETTINGS)
                 },
+                showGetPremium = canOfferPremium,
+                onOpenPremium = { viewModel.openPremium(PremiumFeature.GENERAL) },
+                isRecordingActive = hasActiveDvrRecording,
                 railFocusRequester = railFocusRequester,
                 activeProfile = activeProfile,
                 isProfilesActive = uiState.showProfiles,
@@ -426,6 +512,7 @@ fun SlateRootApp(
                     val trapped = if (
                         activePlayback == null &&
                         !uiState.showProfiles &&
+                        !premiumOpen &&
                         uiState.kidsLiveEditor == null &&
                         !uiState.showQrSetup &&
                         uiState.pinPrompt == null &&
@@ -482,6 +569,7 @@ fun SlateRootApp(
             if (uiState.showProfiles) {
                 val profilesTopMost = activePlayback == null &&
                     !uiState.showQrSetup &&
+                    !premiumOpen &&
                     uiState.kidsLiveEditor == null &&
                     uiState.pinPrompt == null
                 ProfilesScreen(
@@ -514,12 +602,11 @@ fun SlateRootApp(
             }
 
             // Local Wi-Fi QR Setup screen
-            if (uiState.showQrSetup && account != null && linking != LinkingState.Idle) {
+            if (uiState.showQrSetup && !premiumOpen && account != null && linking != LinkingState.Idle) {
                 Box(Modifier.fillMaxSize().background(colors.canvas).padding(start = SlateSize.railCollapsed)) {
                     LinkingScreen(account, tvName(LocalContext.current))
                 }
             } else if (uiState.showQrSetup) {
-                val plan = account?.plan?.collectAsState()?.value
                 val signedOut = account?.account?.collectAsState()?.value is AccountState.SignedOut
                 val context = LocalContext.current
                 QrSetupOverlay(
@@ -528,20 +615,33 @@ fun SlateRootApp(
                     canDismiss = activePlaylist != null,
                     onDismiss = {
                         qrSetupFromBackup = false
+                        qrSetupFromSmb = false
                         viewModel.closeQrSetup()
                     },
                     onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
                     isBackupMode = qrSetupFromBackup,
-                    onLinkAccount = if (signedOut && plan?.premiumAvailable == true && !qrSetupFromBackup && activePlaylist == null) {
+                    isSmbMode = qrSetupFromSmb,
+                    onLinkAccount = if (signedOut && plan?.premiumAvailable == true && !qrSetupFromBackup && !qrSetupFromSmb && activePlaylist == null) {
                         { account?.startLinking(tvName(context)) }
                     } else {
                         null
                     },
-                    modifier = if (activePlayback == null && uiState.pinPrompt == null) {
+                    modifier = if (activePlayback == null && uiState.pinPrompt == null && !premiumOpen) {
                         Modifier.trapFocus()
                     } else {
                         Modifier
                     },
+                )
+            }
+
+            // Full-screen Slate Premium buy + phone QR checkout overlay
+            val premiumFeature = uiState.premiumFeature
+            if (premiumFeature != null && account != null) {
+                PremiumScreen(
+                    feature = premiumFeature,
+                    account = account,
+                    billingProvider = billingProvider,
+                    onClose = viewModel::closePremium,
                 )
             }
         }
@@ -577,18 +677,54 @@ fun SlateRootApp(
         }
 
         // Never over playback
-        if (account != null && activePlayback == null && uiState.pinPrompt == null && !uiState.startLocked) {
-            LimitPromptPanel(account)
+        if (account != null && activePlayback == null && uiState.pinPrompt == null && !uiState.startLocked && !premiumOpen) {
+            LimitPromptPanel(
+                account = account,
+                canOfferPremium = canOfferPremium,
+                onGetPremium = viewModel::openPremium,
+            )
+        }
+
+        pendingTuneConflict?.let { (targetChannelKey, activeRec) ->
+            if (activePlayback == null) {
+                RecordingConflictPanel(
+                    activeRecording = activeRec,
+                    onWatchRecording = {
+                        pendingTuneConflict = null
+                        dvr?.buildPlaybackRequest(activeRec)?.let(viewModel::playRequest)
+                    },
+                    onStopAndTune = {
+                        pendingTuneConflict = null
+                        dvr?.stopRecording(activeRec.id)
+                        viewModel.playLive(targetChannelKey)
+                    },
+                    onTuneAnyway = {
+                        pendingTuneConflict = null
+                        viewModel.playLive(targetChannelKey)
+                    },
+                    onDismiss = { pendingTuneConflict = null },
+                )
+            }
         }
 
         // Player sits above the shell, which stays composed so scroll and focus survive playback
         if (activePlayback != null) {
+            val activeChannelKey = activePlayback.liveChannel?.channelKey
+            val recordingThisChannel = activeChannelKey != null &&
+                dvrRecordings.any { it.isRecording && it.channelKey == activeChannelKey }
             PlayerScreen(
                 request = activePlayback,
                 playerManager = playerManager,
                 repository = repository,
                 onExit = { viewModel.exitPlayback() },
-                onSaveProgress = { posMs, durMs -> viewModel.savePlaybackProgress(posMs, durMs) },
+                onSaveProgress = { posMs, durMs ->
+                    val dvrId = DvrRepository.recordingIdFromItemKey(activePlayback.itemKey)
+                    if (dvrId != null && dvr != null) {
+                        appUiScope.launch { dvr.updatePlaybackProgress(dvrId, posMs, durMs) }
+                    } else {
+                        viewModel.savePlaybackProgress(posMs, durMs)
+                    }
+                },
                 onPlayNextEpisode = { nextEpisode -> viewModel.playNextEpisode(nextEpisode) },
                 onZapChannel = { delta -> viewModel.zapLiveChannel(delta) },
                 channelList = viewModel.channelList,
@@ -600,6 +736,36 @@ fun SlateRootApp(
                 onPlayRequest = { request -> viewModel.playRequest(request) },
                 onFavoriteChanged = viewModel::onFavoriteChanged,
                 onWatchFromBeginningVod = { vodItemKey -> viewModel.playVodFromBeginning(vodItemKey) },
+                isRecordingChannel = recordingThisChannel,
+                onToggleRecord = if (dvr != null && activeProfile?.isKids != true) {
+                    { ch, prog ->
+                        val existing = dvr.activeRecordingForChannel(ch.channelKey)
+                        if (existing != null) {
+                            dvr.stopRecording(existing.id)
+                            viewModel.showBanner("Stopped recording ${ch.channelName}")
+                        } else if (!canRecordDvr) {
+                            viewModel.exitPlayback()
+                            if (canOfferPremium) {
+                                viewModel.openPremium(PremiumFeature.DVR_RECORDING)
+                            } else {
+                                viewModel.showBanner("Recording requires Slate Premium.")
+                            }
+                        } else {
+                            appUiScope.launch {
+                                val endMs = prog?.endMs ?: (System.currentTimeMillis() + 2 * 60 * 60_000L)
+                                dvr.startInstantRecording(
+                                    channel = ch,
+                                    title = prog?.title?.ifBlank { ch.channelName } ?: ch.nowTitle.ifBlank { ch.channelName },
+                                    description = prog?.description.orEmpty(),
+                                    endAtMs = endMs,
+                                )
+                                viewModel.showBanner("Recording ${ch.channelName}")
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
                 isKidsProfile = activeProfile?.isKids == true,
                 onLiveChannelDead = { channelKey -> viewModel.markLiveChannelDead(channelKey) },
                 modifier = Modifier.trapFocus(),

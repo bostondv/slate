@@ -23,12 +23,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tv
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,6 +74,7 @@ private val PrimaryDestinations = listOf(
     NavDestination.MOVIES,
     NavDestination.SERIES,
     NavDestination.LIBRARY,
+    NavDestination.RECORDINGS,
 )
 
 /**
@@ -91,6 +94,9 @@ fun SlateSidebarOverlay(
     onOpenProfiles: () -> Unit = {},
     hasUpdate: Boolean = false,
     onOpenUpdate: () -> Unit = {},
+    showGetPremium: Boolean = false,
+    onOpenPremium: () -> Unit = {},
+    isRecordingActive: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     val reducedMotion = SlateTheme.isReducedMotion
@@ -153,16 +159,39 @@ fun SlateSidebarOverlay(
                     reveal = { reveal.value },
                     onClick = { onSelectDestination(destination) },
                     modifier = if (active) Modifier.focusRequester(railFocusRequester) else Modifier,
-                ) { ink -> RailIcon(destination.iconVector(), destination.label, ink) }
+                ) { ink ->
+                    val iconTint = if (destination == NavDestination.RECORDINGS && isRecordingActive && ink != colors.ctaPrimaryInk) {
+                        colors.stateLive
+                    } else {
+                        ink
+                    }
+                    RailIcon(destination.iconVector(), destination.label, iconTint)
+                }
             }
 
             Spacer(modifier = Modifier.weight(1f))
 
             if (hasUpdate) {
-                RailUpdateButton(
+                RailAccentButton(
+                    label = "Update",
+                    icon = Icons.Outlined.Download,
+                    contentDescription = "Update available",
+                    accentColor = colors.rgbGreen,
                     open = open,
                     reveal = { reveal.value },
                     onClick = onOpenUpdate,
+                )
+            }
+
+            if (showGetPremium) {
+                RailAccentButton(
+                    label = "Get Premium",
+                    icon = Icons.Outlined.WorkspacePremium,
+                    contentDescription = "Get Slate Premium",
+                    accentColor = colors.rgbBlue,
+                    open = open,
+                    reveal = { reveal.value },
+                    onClick = onOpenPremium,
                 )
             }
 
@@ -190,7 +219,11 @@ fun SlateSidebarOverlay(
 }
 
 @Composable
-private fun RailUpdateButton(
+private fun RailAccentButton(
+    label: String,
+    icon: ImageVector,
+    contentDescription: String,
+    accentColor: Color,
     open: Boolean,
     reveal: () -> Float,
     onClick: () -> Unit,
@@ -200,7 +233,7 @@ private fun RailUpdateButton(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val bg = if (focused) colors.ctaPrimaryBg else Color.Transparent
-    val ink = if (focused) colors.ctaPrimaryInk else colors.rgbGreen
+    val ink = if (focused) colors.ctaPrimaryInk else accentColor
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -212,12 +245,12 @@ private fun RailUpdateButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            RailIcon(Icons.Outlined.Download, "Update available", ink)
+            RailIcon(icon, contentDescription, ink)
         }
         if (open) {
             Spacer(Modifier.width(SlateSpace.s14))
             Text(
-                text = "Update",
+                text = label,
                 style = SlateTheme.typography.rowText,
                 color = ink,
                 maxLines = 1,
@@ -306,5 +339,6 @@ private fun NavDestination.iconVector(): ImageVector = when (this) {
     NavDestination.MOVIES -> Icons.Outlined.Movie
     NavDestination.SERIES -> Icons.Outlined.Tv
     NavDestination.LIBRARY -> Icons.Outlined.Bookmarks
+    NavDestination.RECORDINGS -> Icons.Outlined.FiberManualRecord
     NavDestination.SETTINGS -> Icons.Outlined.Settings
 }

@@ -1,0 +1,503 @@
+package com.slate.tv.data.dvr
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.Uri
+import com.slate.tv.data.cloud.SecretStore
+import com.slate.tv.data.db.DvrDao
+import com.slate.tv.data.db.DvrRecordingEntity
+import com.slate.tv.data.db.DvrScheduleEntity
+import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.domain.DvrRecordingModel
+import com.slate.tv.domain.DvrRecordingStatus
+import com.slate.tv.domain.DvrRecurrence
+import com.slate.tv.domain.DvrRepeatRule
+import com.slate.tv.domain.DvrScheduleModel
+import com.slate.tv.domain.DvrSettings
+import com.slate.tv.domain.DvrSmbConfig
+import com.slate.tv.domain.DvrStorageKind
+import com.slate.tv.domain.DvrStorageVolume
+import com.slate.tv.domain.GuideProgrammeModel
+import com.slate.tv.domain.LiveCardModel
+import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.domain.SourceOption
+import com.slate.tv.domain.enumOr
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class PreparedScheduledRun(
+    val recordingId: Long,
+    val streamUrl: String,
+    val endAtMs: Long,
+)
+
+/**
+ * Single source of truth for SLATE Local Live TV DVR: instant/scheduled recordings,
+ * recurring timers, local/USB/SMB storage volumes, single-connection conflict checks, and playback.
+ */
+class DvrRepository(
+    private val context: Context,
+    private val database: SlateDatabase,
+    private val secrets: SecretStore,
+    private val scope: CoroutineScope,
+    val storage: RecordingStorageProvider = LocalAndSmbRecordingStorage(context),
+    private val scheduler: DvrScheduler = DvrScheduler(context),
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val dao: DvrDao get() = database.dvrDao()
+    private val prefs: SharedPreferences = context.getSharedPreferences("slate_dvr", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<DvrSettings> = _settings.asStateFlow()
+
+    private val _storageVolumes = MutableStateFlow<List<DvrStorageVolume>>(emptyList())
+    val storageVolumes: StateFlow<List<DvrStorageVolume>> = _storageVolumes.asStateFlow()
+
+    val recordings: StateFlow<List<DvrRecordingModel>> = dao.observeRecordings()
+        .map { rows -> rows.map { it.toModel() } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    val schedules: StateFlow<List<DvrScheduleModel>> = dao.observeSchedules()
+        .map { rows -> rows.map { it.toModel() } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private val smbProxy: SmbPlaybackProxy by lazy {
+        SmbPlaybackProxy(
+            openStream = { storageId, filePath, offset ->
+                storage.openReadStream(storageId, filePath, offset, _settings.value.smb)
+            },
+            fileLength = { storageId, filePath ->
+                storage.fileSize(storageId, filePath, _settings.value.smb)
+            },
+        )
+    }
+
+    fun start() {
+        scope.launch(Dispatchers.IO) {
+            // Any row left as RECORDING from a hard power loss becomes COMPLETED (if bytes exist) or FAILED
+            dao.getActiveRecordings().forEach { stale ->
+                val status = if (stale.bytesWritten > 0L) DvrRecordingStatus.COMPLETED else DvrRecordingStatus.FAILED
+                dao.finishRecording(
+                    id = stale.id,
+                    status = status.name,
+                    actualEndMs = stale.actualEndMs.takeIf { it > 0L } ?: clock(),
+                    bytesWritten = stale.bytesWritten,
+                    durationMs = stale.durationMs,
+                    errorMessage = if (status == DvrRecordingStatus.FAILED) "Interrupted before saving." else "",
+                )
+            }
+            rescheduleAllPending()
+            refreshStorageVolumes()
+        }
+    }
+
+    suspend fun refreshStorageVolumes() {
+        _storageVolumes.value = runCatching { storage.listVolumes(_settings.value.smb) }.getOrDefault(emptyList())
+    }
+
+    fun activeVolume(): DvrStorageVolume? {
+        val list = _storageVolumes.value
+        val wanted = _settings.value.storageId
+        return list.firstOrNull { it.id == wanted && it.available }
+            ?: list.firstOrNull { it.id == DvrSettings.INTERNAL_STORAGE_ID }
+            ?: list.firstOrNull()
+    }
+
+    fun activeRecordingsNow(): List<DvrRecordingModel> = recordings.value.filter { it.isRecording }
+
+    fun activeRecordingForChannel(channelKey: String): DvrRecordingModel? =
+        recordings.value.firstOrNull { it.isRecording && it.channelKey == channelKey }
+
+    /**
+     * Returns an active recording that conflicts with tuning [targetChannelKey] under the user's
+     * configured [DvrSettings.maxConnections], or null when tuning is safe.
+     */
+    fun tuningConflict(targetChannelKey: String): DvrRecordingModel? {
+        val active = activeRecordingsNow()
+        if (active.isEmpty()) return null
+        if (active.any { it.channelKey == targetChannelKey }) return null
+        val maxConn = _settings.value.maxConnections.coerceAtLeast(1)
+        return if (active.size >= maxConn) active.first() else null
+    }
+
+    /** Starts an instant recording of [channel] right now until [endAtMs] (plus end padding). */
+    suspend fun startInstantRecording(
+        channel: LiveCardModel,
+        title: String,
+        description: String = "",
+        endAtMs: Long,
+    ): Long = withContext(Dispatchers.IO) {
+        val now = clock()
+        val s = _settings.value
+        val paddedEnd = (endAtMs + s.endPaddingMin * 60_000L).coerceAtLeast(now + 15 * 60_000L)
+        val vol = activeVolume()
+        val storageId = vol?.id ?: DvrSettings.INTERNAL_STORAGE_ID
+        val storageKind = vol?.kind ?: DvrStorageKind.INTERNAL
+        val id = dao.insertRecording(
+            DvrRecordingEntity(
+                channelKey = channel.channelKey,
+                channelName = channel.channelName,
+                channelLogoUrl = channel.logoUrl,
+                title = title.ifBlank { channel.nowTitle.ifBlank { channel.channelName } },
+                description = description,
+                startMs = now,
+                endMs = paddedEnd,
+                actualStartMs = now,
+                filePath = "",
+                storageId = storageId,
+                storageKind = storageKind.name,
+                status = DvrRecordingStatus.RECORDING.name,
+            ),
+        )
+        DvrRecordingService.startInstant(context, id, channel.streamUrl, paddedEnd)
+        id
+    }
+
+    /** Schedules an EPG programme (or starts immediately if already airing). */
+    suspend fun scheduleProgramme(
+        channelKey: String,
+        channelName: String,
+        channelLogoUrl: String,
+        streamUrl: String,
+        epgChannelId: String,
+        title: String,
+        description: String,
+        startMs: Long,
+        endMs: Long,
+        startPaddingMin: Int = _settings.value.startPaddingMin,
+        endPaddingMin: Int = _settings.value.endPaddingMin,
+        repeatRule: DvrRepeatRule = DvrRepeatRule.ONCE,
+    ): Long = withContext(Dispatchers.IO) {
+        val now = clock()
+        val entity = DvrScheduleEntity(
+            channelKey = channelKey,
+            channelName = channelName,
+            channelLogoUrl = channelLogoUrl,
+            streamUrl = streamUrl,
+            epgChannelId = epgChannelId,
+            title = title.ifBlank { channelName },
+            description = description,
+            startMs = startMs,
+            endMs = endMs.coerceAtLeast(startMs + 60_000L),
+            startPaddingMin = startPaddingMin.coerceAtLeast(0),
+            endPaddingMin = endPaddingMin.coerceAtLeast(0),
+            repeatRule = repeatRule.name,
+            enabled = true,
+            createdAtMs = now,
+        )
+        val id = dao.insertSchedule(entity)
+        val saved = entity.copy(id = id)
+        val triggerAt = saved.startMs - saved.startPaddingMin * 60_000L
+        if (triggerAt <= now && saved.endMs + saved.endPaddingMin * 60_000L > now) {
+            DvrRecordingService.startScheduled(context, id)
+        } else {
+            scheduler.schedule(saved, now)
+        }
+        id
+    }
+
+    fun stopRecording(recordingId: Long) {
+        DvrRecordingService.stopRecording(context, recordingId)
+    }
+
+    suspend fun deleteRecording(recordingId: Long) = withContext(Dispatchers.IO) {
+        val row = dao.getRecording(recordingId) ?: return@withContext
+        if (row.status == DvrRecordingStatus.RECORDING.name) {
+            DvrRecordingService.stopRecording(context, recordingId)
+        }
+        if (row.filePath.isNotBlank()) {
+            storage.deleteFile(row.storageId, row.filePath, _settings.value.smb)
+        }
+        dao.deleteRecording(recordingId)
+        refreshStorageVolumes()
+    }
+
+    suspend fun cancelSchedule(scheduleId: Long) = withContext(Dispatchers.IO) {
+        scheduler.cancel(scheduleId)
+        dao.deleteSchedule(scheduleId)
+    }
+
+    suspend fun prepareScheduledRecording(scheduleId: Long): PreparedScheduledRun? = withContext(Dispatchers.IO) {
+        val sched = dao.getSchedule(scheduleId) ?: return@withContext null
+        if (!sched.enabled) return@withContext null
+        val now = clock()
+        val endAt = sched.endMs + sched.endPaddingMin * 60_000L
+        if (endAt <= now) {
+            advanceScheduleAfterRun(scheduleId)
+            return@withContext null
+        }
+        // Respect maxConnections: don't start an overlapping scheduled recording if already at cap
+        val active = dao.getActiveRecordings()
+        if (active.size >= _settings.value.maxConnections.coerceAtLeast(1)) {
+            return@withContext null
+        }
+        val vol = activeVolume()
+        val storageId = vol?.id ?: DvrSettings.INTERNAL_STORAGE_ID
+        val storageKind = vol?.kind ?: DvrStorageKind.INTERNAL
+        val recId = dao.insertRecording(
+            DvrRecordingEntity(
+                scheduleId = sched.id,
+                channelKey = sched.channelKey,
+                channelName = sched.channelName,
+                channelLogoUrl = sched.channelLogoUrl,
+                title = sched.title,
+                description = sched.description,
+                startMs = sched.startMs,
+                endMs = endAt,
+                actualStartMs = now,
+                filePath = "",
+                storageId = storageId,
+                storageKind = storageKind.name,
+                status = DvrRecordingStatus.RECORDING.name,
+            ),
+        )
+        PreparedScheduledRun(recId, sched.streamUrl, endAt)
+    }
+
+    suspend fun advanceScheduleAfterRun(scheduleId: Long) = withContext(Dispatchers.IO) {
+        val sched = dao.getSchedule(scheduleId) ?: return@withContext
+        val now = clock()
+        val rule = enumOr(sched.repeatRule, DvrRepeatRule.ONCE)
+        if (rule == DvrRepeatRule.ONCE) {
+            scheduler.cancel(scheduleId)
+            dao.disableSchedule(scheduleId)
+            return@withContext
+        }
+        val upcoming = if (rule == DvrRepeatRule.SERIES && sched.epgChannelId.isNotBlank()) {
+            database.epgDao()
+                .getProgrammesForChannels(listOf(sched.epgChannelId), now, now + 14L * 24 * 60 * 60 * 1000L)
+                .map {
+                    GuideProgrammeModel(
+                        epgChannelId = it.epgChannelId,
+                        title = it.title,
+                        description = it.description,
+                        startMs = it.startEpochMs,
+                        endMs = it.endEpochMs,
+                    )
+                }
+        } else {
+            emptyList()
+        }
+        val next = DvrRecurrence.nextWindow(
+            title = sched.title,
+            currentStartMs = sched.startMs,
+            currentEndMs = sched.endMs,
+            repeatRule = rule,
+            afterMs = maxOf(now, sched.endMs),
+            upcomingProgrammes = upcoming,
+        )
+        if (next == null) {
+            scheduler.cancel(scheduleId)
+            dao.disableSchedule(scheduleId)
+        } else {
+            dao.updateScheduleWindow(
+                id = sched.id,
+                startMs = next.first,
+                endMs = next.second,
+                lastTriggeredMs = now,
+                enabled = true,
+            )
+            scheduler.schedule(sched.copy(startMs = next.first, endMs = next.second), now)
+        }
+    }
+
+    suspend fun rescheduleAllPending() = withContext(Dispatchers.IO) {
+        val now = clock()
+        dao.getEnabledSchedules().forEach { sched ->
+            val endAt = sched.endMs + sched.endPaddingMin * 60_000L
+            if (endAt <= now) {
+                advanceScheduleAfterRun(sched.id)
+            } else {
+                scheduler.schedule(sched, now)
+            }
+        }
+    }
+
+    /** If auto-delete is enabled and free space is low, deletes oldest watched recordings until space clears. */
+    suspend fun reclaimSpaceIfNeeded() = withContext(Dispatchers.IO) {
+        refreshStorageVolumes()
+        var guard = 0
+        while (guard++ < 10) {
+            val free = activeVolume()?.freeBytes ?: return@withContext
+            if (free > DvrSettings.MIN_FREE_SPACE_BYTES * 2) return@withContext
+            val oldest = dao.getOldestWatchedRecording() ?: return@withContext
+            deleteRecording(oldest.id)
+        }
+    }
+
+    fun buildPlaybackRequest(recording: DvrRecordingModel): PlaybackRequest? {
+        if (recording.filePath.isBlank()) return null
+        val url = if (recording.storageId == DvrSettings.SMB_STORAGE_ID) {
+            smbProxy.prepareUrl(recording.storageId, recording.filePath)
+        } else {
+            val file = storage.localFile(recording.storageId, recording.filePath) ?: return null
+            if (!file.exists()) return null
+            Uri.fromFile(file).toString()
+        }
+        val subtitle = buildString {
+            append(recording.channelName)
+            if (recording.isRecording) append(" · Recording in progress") else append(" · Recorded")
+        }
+        return PlaybackRequest(
+            itemKey = "$RECORDING_KEY_PREFIX${recording.id}",
+            title = recording.title,
+            subtitle = subtitle,
+            mediaType = MediaType.MOVIE,
+            sources = listOf(
+                SourceOption(
+                    sourceId = "dvr:${recording.id}",
+                    streamUrl = url,
+                    label = "${recording.channelName} (${recording.storageKind.label})",
+                    rawTitle = recording.title,
+                    languageTag = "",
+                    qualityLabel = "DVR",
+                    isCam = false,
+                    isPrimary = true,
+                ),
+            ),
+            startPositionMs = if (recording.isRecording || recording.watched) 0L else recording.positionMs,
+            isCatchUp = false,
+        )
+    }
+
+    suspend fun updatePlaybackProgress(recordingId: Long, positionMs: Long, durationMs: Long) =
+        withContext(Dispatchers.IO) {
+            val watched = durationMs > 0L && positionMs >= (durationMs * 0.92).toLong()
+            dao.updatePlaybackProgress(recordingId, positionMs, durationMs, watched)
+        }
+
+    fun updateSettings(next: DvrSettings) {
+        prefs.edit()
+            .putString(KEY_STORAGE_ID, next.storageId)
+            .putInt(KEY_START_PAD, next.startPaddingMin)
+            .putInt(KEY_END_PAD, next.endPaddingMin)
+            .putInt(KEY_MAX_CONN, next.maxConnections)
+            .putBoolean(KEY_AUTO_DELETE, next.autoDeleteOldestWatched)
+            .putString(KEY_SMB_HOST, next.smb.host.trim())
+            .putString(KEY_SMB_SHARE, next.smb.share.trim())
+            .putString(KEY_SMB_FOLDER, next.smb.folder.trim())
+            .putString(KEY_SMB_USER, next.smb.username.trim())
+            .putString(KEY_SMB_DOMAIN, next.smb.domain.trim())
+            .apply()
+        secrets.put(SECRET_SMB_PASS, next.smb.password.ifEmpty { null })
+        _settings.value = next
+        scope.launch { refreshStorageVolumes() }
+    }
+
+    suspend fun testAndSaveSmb(config: DvrSmbConfig, selectAsDefault: Boolean = true): Result<DvrStorageVolume> {
+        val tested = storage.testSmb(config)
+        if (tested.isSuccess) {
+            val current = _settings.value
+            updateSettings(
+                current.copy(
+                    smb = config,
+                    storageId = if (selectAsDefault) DvrSettings.SMB_STORAGE_ID else current.storageId,
+                ),
+            )
+            refreshStorageVolumes()
+        }
+        return tested
+    }
+
+    fun clearSmb() {
+        val current = _settings.value
+        updateSettings(
+            current.copy(
+                smb = DvrSmbConfig(),
+                storageId = if (current.storageId == DvrSettings.SMB_STORAGE_ID) DvrSettings.INTERNAL_STORAGE_ID else current.storageId,
+            ),
+        )
+    }
+
+    fun close() {
+        runCatching { smbProxy.stop() }
+    }
+
+    private fun loadSettings(): DvrSettings = DvrSettings(
+        storageId = prefs.getString(KEY_STORAGE_ID, DvrSettings.INTERNAL_STORAGE_ID) ?: DvrSettings.INTERNAL_STORAGE_ID,
+        startPaddingMin = prefs.getInt(KEY_START_PAD, 1),
+        endPaddingMin = prefs.getInt(KEY_END_PAD, 5),
+        maxConnections = prefs.getInt(KEY_MAX_CONN, 1),
+        autoDeleteOldestWatched = prefs.getBoolean(KEY_AUTO_DELETE, false),
+        smb = DvrSmbConfig(
+            host = prefs.getString(KEY_SMB_HOST, "").orEmpty(),
+            share = prefs.getString(KEY_SMB_SHARE, "").orEmpty(),
+            folder = prefs.getString(KEY_SMB_FOLDER, "SLATE Recordings").orEmpty(),
+            username = prefs.getString(KEY_SMB_USER, "").orEmpty(),
+            password = secrets.get(SECRET_SMB_PASS).orEmpty(),
+            domain = prefs.getString(KEY_SMB_DOMAIN, "").orEmpty(),
+        ),
+    )
+
+    companion object {
+        const val RECORDING_KEY_PREFIX = "DVR:"
+        private const val KEY_STORAGE_ID = "storage_id"
+        private const val KEY_START_PAD = "start_padding_min"
+        private const val KEY_END_PAD = "end_padding_min"
+        private const val KEY_MAX_CONN = "max_connections"
+        private const val KEY_AUTO_DELETE = "auto_delete_watched"
+        private const val KEY_SMB_HOST = "smb_host"
+        private const val KEY_SMB_SHARE = "smb_share"
+        private const val KEY_SMB_FOLDER = "smb_folder"
+        private const val KEY_SMB_USER = "smb_user"
+        private const val KEY_SMB_DOMAIN = "smb_domain"
+        private const val SECRET_SMB_PASS = "dvr_smb_password"
+
+        fun recordingIdFromItemKey(itemKey: String): Long? =
+            if (itemKey.startsWith(RECORDING_KEY_PREFIX)) {
+                itemKey.removePrefix(RECORDING_KEY_PREFIX).toLongOrNull()
+            } else {
+                null
+            }
+    }
+}
+
+private fun DvrRecordingEntity.toModel() = DvrRecordingModel(
+    id = id,
+    scheduleId = scheduleId,
+    channelKey = channelKey,
+    channelName = channelName,
+    channelLogoUrl = channelLogoUrl,
+    title = title,
+    description = description,
+    startMs = startMs,
+    endMs = endMs,
+    actualStartMs = actualStartMs,
+    actualEndMs = actualEndMs,
+    filePath = filePath,
+    storageId = storageId,
+    storageKind = enumOr(storageKind, DvrStorageKind.INTERNAL),
+    bytesWritten = bytesWritten,
+    status = enumOr(status, DvrRecordingStatus.COMPLETED),
+    errorMessage = errorMessage,
+    positionMs = positionMs,
+    durationMs = durationMs,
+    watched = watched,
+)
+
+private fun DvrScheduleEntity.toModel() = DvrScheduleModel(
+    id = id,
+    channelKey = channelKey,
+    channelName = channelName,
+    channelLogoUrl = channelLogoUrl,
+    streamUrl = streamUrl,
+    epgChannelId = epgChannelId,
+    title = title,
+    description = description,
+    startMs = startMs,
+    endMs = endMs,
+    startPaddingMin = startPaddingMin,
+    endPaddingMin = endPaddingMin,
+    repeatRule = enumOr(repeatRule, DvrRepeatRule.ONCE),
+    enabled = enabled,
+    lastTriggeredMs = lastTriggeredMs,
+)

@@ -144,6 +144,10 @@ fun GuideGrid(
     onManageKidsChannels: (() -> Unit)? = null,
     selection: GuideSelection? = null,
     overlay: GuideOverlay? = null,
+    /** `"$channelKey:$startMs"` keys for programmes currently scheduled or recording. */
+    scheduledProgrammeKeys: Set<String> = emptySet(),
+    /** Called when clicking an upcoming show (startMs > nowMs) to offer DVR scheduling. */
+    onSelectFutureProgramme: ((GuideChannelModel, GuideProgrammeModel) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -351,11 +355,15 @@ fun GuideGrid(
                         compact = overlay != null,
                         selectionStatus = selection?.statusOf?.invoke(channel.channelKey),
                         isAllowed = selection?.isAllowed?.invoke(channel.channelKey) == true,
+                        scheduledProgrammeKeys = scheduledProgrammeKeys,
                         onSelect = { prog ->
                             when {
                                 selection != null -> selection.onToggle(channel.channelKey)
                                 prog.endMs <= nowMs && canReplay(channel, prog, nowMs) -> scope.launch {
                                     repository.buildCatchUpPlaybackRequest(channel.channelKey, prog)?.let(onPlayRequest)
+                                }
+                                prog.startMs > nowMs && onSelectFutureProgramme != null -> {
+                                    onSelectFutureProgramme(channel, prog)
                                 }
                                 prog.endMs > nowMs -> onPlayLive(channel.channelKey)
                             }
@@ -579,6 +587,7 @@ private fun GuideRow(
     selectionStatus: String? = null,
     isAllowed: Boolean = false,
     compact: Boolean = false,
+    scheduledProgrammeKeys: Set<String> = emptySet(),
 ) {
     val colors = SlateTheme.colors
     val type = SlateTheme.typography
@@ -779,6 +788,7 @@ private fun GuideRow(
                                         nowMs = nowMs,
                                         hScroll = hScroll,
                                         replayable = slot.prog.endMs <= nowMs && canReplay(channel, slot.prog, nowMs),
+                                        scheduled = "${channel.channelKey}:${slot.prog.startMs}" in scheduledProgrammeKeys,
                                         compact = compact,
                                         onExitLeft = {
                                             exitingLeftToRail = true
@@ -819,6 +829,7 @@ private fun GuideCell(
     nowMs: Long,
     hScroll: ScrollState,
     replayable: Boolean,
+    scheduled: Boolean = false,
     compact: Boolean,
     onExitLeft: () -> Unit,
     onMoveVertical: (Int) -> Boolean,
@@ -866,6 +877,7 @@ private fun GuideCell(
         isNow = prog.startMs <= nowMs && prog.endMs > nowMs,
         isPast = prog.endMs <= nowMs,
         replayable = replayable,
+        scheduled = scheduled,
         compact = compact,
         onFocus = {
             val isHorizontal = keys.horizontal
@@ -886,6 +898,7 @@ private fun ProgrammeCell(
     isNow: Boolean,
     isPast: Boolean,
     replayable: Boolean,
+    scheduled: Boolean = false,
     compact: Boolean,
     onFocus: () -> Unit,
     onClick: () -> Unit,
@@ -942,7 +955,7 @@ private fun ProgrammeCell(
                 .padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s6),
         ) {
             Text(
-                text = prog.title,
+                text = (if (scheduled) "● " else "") + prog.title,
                 style = type.cardTitle,
                 color = if (inverted) colors.ctaPrimaryInk else colors.inkPrimary,
                 maxLines = 1,
@@ -950,9 +963,9 @@ private fun ProgrammeCell(
                 modifier = if (compact) Modifier.padding(vertical = SlateSpace.s6) else Modifier,
             )
             if (!compact) Text(
-                text = (if (replayable) "↺ " else "") + timeRange(prog),
+                text = (if (scheduled) "REC · " else if (replayable) "↺ " else "") + timeRange(prog),
                 style = type.techReadout,
-                color = if (isNow) colors.stateLive else colors.inkMuted,
+                color = if (scheduled || isNow) colors.stateLive else colors.inkMuted,
                 maxLines = 1,
             )
         }

@@ -7,10 +7,14 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.cloud.BillingProvider
 import com.slate.tv.data.cloud.DefaultAccountRepository
 import com.slate.tv.data.cloud.KeystoreSecretStore
 import com.slate.tv.data.cloud.createAccountRepository
+import com.slate.tv.data.cloud.createBillingProvider
+import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.domain.DvrFormatting
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -45,6 +49,10 @@ class SlateApp : Application(), ImageLoaderFactory {
 
     /** Account, plan and sync, for the UI. */
     lateinit var accountRepository: DefaultAccountRepository
+        private set
+
+    /** Local Live TV DVR recordings, schedules, and storage (internal, USB/SD, SMB LAN). */
+    lateinit var dvrRepository: DvrRepository
         private set
 
     private lateinit var coilImageLoader: ImageLoader
@@ -89,6 +97,14 @@ class SlateApp : Application(), ImageLoaderFactory {
 
         val secrets = KeystoreSecretStore(this)
 
+        dvrRepository = DvrRepository(
+            context = this,
+            database = database,
+            secrets = secrets,
+            scope = appScope,
+        )
+        dvrRepository.start()
+
         // Started by the setup screens only (see MainActivity), never for the life of the app
         qrSetupServer = LocalQrSetupServer(
             context = this,
@@ -100,6 +116,11 @@ class SlateApp : Application(), ImageLoaderFactory {
                     is PlaylistSetupSubmission.M3u -> accountRepository.refusalFor("", "", submission.m3uUrl)
                     is PlaylistSetupSubmission.Stalker ->
                         accountRepository.refusalFor(submission.portalUrl, submission.macAddress, "")
+                }
+            },
+            onSmbSubmitted = { smb ->
+                dvrRepository.testAndSaveSmb(smb).map { vol ->
+                    "${smb.displayPath} (${DvrFormatting.formatEstimatedHours(vol.freeBytes)})"
                 }
             },
         )
@@ -124,6 +145,9 @@ class SlateApp : Application(), ImageLoaderFactory {
         appScope.launch { repository.playbackSettings.drop(1).collect { accountRepository.noteLocalChange() } }
     }
 
+    /** Payment rail for Slate Premium (direct Stripe QR now; Play Billing placeholder in Play builds). */
+    val billingProvider: BillingProvider by lazy { createBillingProvider() }
+
     /** Direct builds only: a store build is updated by its store. It only tells the viewer. */
     val updateChecker: UpdateChecker? by lazy {
         if (BuildConfig.STORE != "direct") return@lazy null
@@ -134,6 +158,7 @@ class SlateApp : Application(), ImageLoaderFactory {
 
     override fun onTerminate() {
         runCatching { qrSetupServer.close() }
+        runCatching { dvrRepository.close() }
         runCatching { playerManager.stopAndRelease() }
         super.onTerminate()
     }

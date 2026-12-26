@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.slate.tv.BuildConfig
+import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.domain.ChannelListRef
 import com.slate.tv.domain.EpisodeModel
@@ -67,6 +68,8 @@ data class SlateUiState(
     val lastPlayedKey: String? = null,
     val showQrSetup: Boolean = false,
     val showProfiles: Boolean = false,
+    /** Non-null while the full-screen Slate Premium buy overlay is open. */
+    val premiumFeature: PremiumFeature? = null,
     /** Kids profile whose Live TV allowlist a parent is editing; only set after the PIN gate. */
     val kidsLiveEditor: ProfileModel? = null,
     val pinPrompt: PinPromptState? = null,
@@ -182,6 +185,15 @@ class SlateViewModel(
 
     fun closeProfiles() {
         _uiState.update { if (it.startLocked) it else it.copy(showProfiles = false) }
+    }
+
+    fun openPremium(feature: PremiumFeature = PremiumFeature.GENERAL) {
+        if (activeProfile.value?.isKids == true) return
+        _uiState.update { it.copy(premiumFeature = feature) }
+    }
+
+    fun closePremium() {
+        _uiState.update { it.copy(premiumFeature = null) }
     }
 
     private fun unlockPrompt(target: ProfileModel) = PinPromptState.SwitchProfile(
@@ -365,6 +377,7 @@ class SlateViewModel(
                 lastPlayedKey = null,
                 startLocked = false,
                 showProfiles = false,
+                premiumFeature = if (target.isKids) null else state.premiumFeature,
                 pinPrompt = null,
                 pinErrorMessage = null,
                 refreshNonce = state.refreshNonce + 1,
@@ -585,6 +598,10 @@ class SlateViewModel(
                 lastPlayedKey = playedKey,
             )
         }
+    }
+
+    fun showBanner(message: String) {
+        _uiState.update { it.copy(bannerMessage = message) }
     }
 
     fun playLive(channelKey: String) {

@@ -17,6 +17,7 @@ class FakeCloud {
     var now = 1_800_000_000_000L
     var limitsEnforced = false
     var premium = true
+    var trialDays: Int? = 14
     var offline = false
     var pageSize = 500
     val household = CloudCrypto.randomBytes(16)
@@ -118,6 +119,7 @@ class FakeCloud {
             "/v1/config" -> return ok(
                 JSONObject().put("limits_enforced", limitsEnforced).put("premium_available", true)
                     .put("price", JSONObject().put("monthly", "$3").put("yearly", JSONObject.NULL).put("lifetime", "$40"))
+                    .put("trial_days", trialDays ?: JSONObject.NULL)
                     .put("account_url", "https://account.example"),
             )
             "/v1/link/start" -> {

@@ -75,6 +75,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.slate.tv.data.db.LiveCategoryEntity
+import com.slate.tv.data.dvr.DvrRepository
+import com.slate.tv.domain.GuideChannelModel
+import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.LiveCuration
 import com.slate.tv.domain.LiveSubTab
@@ -115,6 +118,10 @@ fun LiveTvScreen(
     onPlayRequest: (PlaybackRequest) -> Unit = {},
     /** Opens the parent channel picker (behind the PIN). Null when no one can unlock it from here. */
     onManageKidsChannels: (() -> Unit)? = null,
+    dvr: DvrRepository? = null,
+    canRecordDvr: Boolean = false,
+    onRequireDvrPremium: () -> Unit = {},
+    onShowBanner: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
@@ -152,6 +159,17 @@ fun LiveTvScreen(
     var groupingFor by remember { mutableStateOf<LiveCardModel?>(null) }
     var namingGroup by remember { mutableStateOf(false) }
     var pickingFor by remember { mutableStateOf<Long?>(null) }
+    var guideRecordTarget by remember { mutableStateOf<Pair<GuideChannelModel, GuideProgrammeModel>?>(null) }
+    var manualScheduleFor by remember { mutableStateOf<LiveCardModel?>(null) }
+    val dvrRecordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
+    val dvrSchedules = dvr?.schedules?.collectAsState()?.value.orEmpty()
+    val dvrSettings = dvr?.settings?.collectAsState()?.value
+    val scheduledKeys = remember(dvrSchedules, dvrRecordings) {
+        buildSet {
+            dvrSchedules.forEach { add("${it.channelKey}:${it.startMs}") }
+            dvrRecordings.filter { it.isRecording }.forEach { add("${it.channelKey}:${it.startMs}") }
+        }
+    }
     // Where focus goes once a menu has closed: that channel, "" for whatever the list has
     var returnTo by remember { mutableStateOf<String?>(null) }
     val selectedChip = remember { FocusRequester() }
@@ -262,7 +280,8 @@ fun LiveTvScreen(
         movingKey = null
     }
 
-    val overlayOpen = menuFor != null || groupingFor != null || namingGroup || pickingFor != null
+    val overlayOpen = menuFor != null || groupingFor != null || namingGroup || pickingFor != null ||
+        guideRecordTarget != null || manualScheduleFor != null
     LaunchedEffect(returnTo, overlayOpen) {
         val key = returnTo ?: return@LaunchedEffect
         if (overlayOpen) return@LaunchedEffect
@@ -357,6 +376,12 @@ fun LiveTvScreen(
                     isKidsProfile = isKidsProfile,
                     onManageKidsChannels = onManageKidsChannels,
                     guideEnterRequester = guideEnterRequester,
+                    scheduledProgrammeKeys = scheduledKeys,
+                    onSelectFutureProgramme = if (!isKidsProfile && dvr != null) {
+                        { ch, prog -> guideRecordTarget = ch to prog }
+                    } else {
+                        null
+                    },
                 )
             }
 
@@ -494,6 +519,48 @@ fun LiveTvScreen(
                 title = channel.channelName,
                 items = buildList {
                     add(ChannelMenuItem("Watch") { menuFor = null; onPlayLive(channel.channelKey) })
+                    if (!isKidsProfile && dvr != null) {
+                        val activeRec = dvrRecordings.firstOrNull { it.isRecording && it.channelKey == channel.channelKey }
+                        if (activeRec != null) {
+                            add(
+                                ChannelMenuItem("Stop recording") {
+                                    menuFor = null
+                                    dvr.stopRecording(activeRec.id)
+                                    onShowBanner("Stopped recording ${channel.channelName}")
+                                },
+                            )
+                        } else {
+                            add(
+                                ChannelMenuItem(if (canRecordDvr) "Record now" else "Record now · Premium") {
+                                    menuFor = null
+                                    if (!canRecordDvr) {
+                                        onRequireDvrPremium()
+                                    } else {
+                                        scope.launch {
+                                            val endMs = System.currentTimeMillis() + 2 * 60 * 60_000L
+                                            dvr.startInstantRecording(
+                                                channel = channel,
+                                                title = channel.nowTitle.ifBlank { channel.channelName },
+                                                description = channel.nowDescription,
+                                                endAtMs = endMs,
+                                            )
+                                            onShowBanner("Recording ${channel.channelName}")
+                                        }
+                                    }
+                                },
+                            )
+                            add(
+                                ChannelMenuItem(if (canRecordDvr) "Schedule recording…" else "Schedule recording · Premium") {
+                                    menuFor = null
+                                    if (!canRecordDvr) {
+                                        onRequireDvrPremium()
+                                    } else {
+                                        manualScheduleFor = channel
+                                    }
+                                },
+                            )
+                        }
+                    }
                     if (orderable && channels.size > 1) {
                         add(ChannelMenuItem("Move") { menuFor = null; startMove(channel) })
                     }
@@ -569,6 +636,96 @@ fun LiveTvScreen(
                     returnTo = selectedChannel?.channelKey.orEmpty()
                 }
             }
+        }
+
+        guideRecordTarget?.let { (guideChannel, prog) ->
+            val existingSchedule = dvrSchedules.firstOrNull {
+                it.channelKey == guideChannel.channelKey && it.startMs == prog.startMs
+            }
+            val nowMs = System.currentTimeMillis()
+            GuideRecordPanel(
+                channel = guideChannel,
+                programme = prog,
+                defaultEndPaddingMin = dvrSettings?.endPaddingMin ?: 5,
+                alreadyScheduled = existingSchedule != null,
+                isAiringNow = prog.startMs <= nowMs && prog.endMs > nowMs,
+                onConfirmRecord = { endPad, repeat ->
+                    guideRecordTarget = null
+                    if (!canRecordDvr) {
+                        onRequireDvrPremium()
+                    } else if (dvr != null) {
+                        scope.launch {
+                            val liveChannels = repository.getLiveChannels(LiveSubTab.ALL, null)
+                            val live = liveChannels.firstOrNull { it.channelKey == guideChannel.channelKey }
+                            if (live != null) {
+                                dvr.scheduleProgramme(
+                                    channelKey = live.channelKey,
+                                    channelName = live.channelName,
+                                    channelLogoUrl = live.logoUrl,
+                                    streamUrl = live.streamUrl,
+                                    epgChannelId = live.epgChannelId,
+                                    title = prog.title,
+                                    description = prog.description,
+                                    startMs = prog.startMs,
+                                    endMs = prog.endMs,
+                                    endPaddingMin = endPad,
+                                    repeatRule = repeat,
+                                )
+                                onShowBanner("Scheduled ${prog.title}")
+                            }
+                        }
+                    }
+                },
+                onCancelScheduled = {
+                    guideRecordTarget = null
+                    if (existingSchedule != null && dvr != null) {
+                        scope.launch {
+                            dvr.cancelSchedule(existingSchedule.id)
+                            onShowBanner("Cancelled ${prog.title}")
+                        }
+                    }
+                },
+                onWatchChannel = {
+                    guideRecordTarget = null
+                    onPlayLive(guideChannel.channelKey)
+                },
+                onDismiss = { guideRecordTarget = null },
+            )
+        }
+
+        manualScheduleFor?.let { channel ->
+            ManualSchedulePanel(
+                channel = channel,
+                onSchedule = { delayMin, durationMin, repeat ->
+                    manualScheduleFor = null
+                    if (!canRecordDvr) {
+                        onRequireDvrPremium()
+                    } else if (dvr != null) {
+                        scope.launch {
+                            val startMs = System.currentTimeMillis() + delayMin * 60_000L
+                            val endMs = startMs + durationMin * 60_000L
+                            dvr.scheduleProgramme(
+                                channelKey = channel.channelKey,
+                                channelName = channel.channelName,
+                                channelLogoUrl = channel.logoUrl,
+                                streamUrl = channel.streamUrl,
+                                epgChannelId = channel.epgChannelId,
+                                title = channel.nowTitle.ifBlank { channel.channelName },
+                                description = channel.nowDescription,
+                                startMs = startMs,
+                                endMs = endMs,
+                                startPaddingMin = if (delayMin == 0) 0 else (dvrSettings?.startPaddingMin ?: 1),
+                                endPaddingMin = dvrSettings?.endPaddingMin ?: 5,
+                                repeatRule = repeat,
+                            )
+                            onShowBanner(
+                                if (delayMin == 0) "Recording ${channel.channelName}" else "Scheduled ${channel.channelName}",
+                            )
+                        }
+                    }
+                },
+                onDismiss = { manualScheduleFor = null },
+            )
         }
     }
 }

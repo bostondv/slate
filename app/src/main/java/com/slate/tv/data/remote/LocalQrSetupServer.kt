@@ -5,6 +5,7 @@ import android.graphics.Color
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.Redactor
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.runBlocking
@@ -62,6 +63,11 @@ class LocalQrSetupServer(
         Result.failure(IllegalStateException("Restore is not configured."))
     },
     private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
+    private val onSmbSubmitted: suspend (DvrSmbConfig) -> Result<String> = {
+        Result.failure(IllegalStateException("Network folder recording is not configured."))
+    },
+    /** Pre-filled virtual MAG MAC (`00:1A:79:XX:XX:XX`) for this TV; user can overwrite it. */
+    private val defaultMac: String = "",
     /** When set, this is the only page served: a locked TV must not hand out backups or take a playlist. */
     private val pinReset: PinReset? = null,
     private val onCredentialsSubmitted: (PlaylistSetupSubmission) -> Unit,
@@ -124,6 +130,10 @@ class LocalQrSetupServer(
 
         if (session.method == Method.POST && (uri == "/api/restore" || uri == "/restore")) {
             return handleRestorePost(session)
+        }
+
+        if (session.method == Method.POST && (uri == "/api/smb" || uri == "/smb")) {
+            return handleSmbPost(session)
         }
 
         if (session.method == Method.POST && (uri == "/setup" || uri == "/")) {
@@ -205,7 +215,11 @@ class LocalQrSetupServer(
             )
         }
 
-        val initialTab = if (uri == "/backup" || uri == "/restore") "BACKUP" else "XTREAM"
+        val initialTab = when (uri) {
+            "/backup", "/restore" -> "BACKUP"
+            "/smb", "/network" -> "SMB"
+            else -> "XTREAM"
+        }
         return newFixedLengthResponse(
             Response.Status.OK,
             "text/html; charset=utf-8",
@@ -750,9 +764,80 @@ class LocalQrSetupServer(
         </header>
     """.trimIndent()
 
+    private fun handleSmbPost(session: IHTTPSession): Response {
+        val files = HashMap<String, String>()
+        try {
+            session.parseBody(files)
+        } catch (e: Exception) {
+            return newFixedLengthResponse(
+                Response.Status.BAD_REQUEST,
+                "text/html; charset=utf-8",
+                renderErrorPage("Invalid submission: ${escapeHtml(e.message ?: "parse error")}", "/$accessCode/smb"),
+            )
+        }
+        val params = session.parameters
+        val config = DvrSmbConfig(
+            host = params["smb_host"]?.firstOrNull()?.trim().orEmpty(),
+            share = params["smb_share"]?.firstOrNull()?.trim().orEmpty(),
+            folder = params["smb_folder"]?.firstOrNull()?.trim().orEmpty().ifBlank { "SLATE Recordings" },
+            username = params["smb_user"]?.firstOrNull()?.trim().orEmpty(),
+            password = params["smb_pass"]?.firstOrNull().orEmpty(),
+            domain = params["smb_domain"]?.firstOrNull()?.trim().orEmpty(),
+        )
+        if (!config.isConfigured) {
+            return newFixedLengthResponse(
+                Response.Status.BAD_REQUEST,
+                "text/html; charset=utf-8",
+                renderErrorPage("Enter both the server address (IP or hostname) and share name.", "/$accessCode/smb"),
+            )
+        }
+        val result = runBlocking { onSmbSubmitted(config) }
+        return if (result.isSuccess) {
+            newFixedLengthResponse(
+                Response.Status.OK,
+                "text/html; charset=utf-8",
+                renderSmbSuccessPage(result.getOrNull() ?: config.displayPath),
+            )
+        } else {
+            val err = result.exceptionOrNull()?.message ?: "Could not connect to that network folder."
+            newFixedLengthResponse(
+                Response.Status.BAD_REQUEST,
+                "text/html; charset=utf-8",
+                renderErrorPage(err, "/$accessCode/smb"),
+            )
+        }
+    }
+
+    private fun renderSmbSuccessPage(summary: String): String {
+        return """
+            <!doctype html>
+            <html lang="en">
+            <head>
+              <meta charset="utf-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+              <meta name="theme-color" content="#0C0C0E" />
+              <title>SLATE · Network Folder Connected</title>
+              ${sharedStyles()}
+            </head>
+            <body>
+              <div class="shell">
+                ${brandHeaderHtml("Connected")}
+                <main class="status-card" role="status" aria-live="polite">
+                  <div class="status-badge ok"><span class="status-dot" aria-hidden="true"></span>Verified &amp; Saved</div>
+                  <h1>Network Folder Ready</h1>
+                  <p class="sub" style="margin-block-end:0;"><strong>${escapeHtml(summary)}</strong> is connected and set as your DVR recording folder on this TV.</p>
+                  <a href="/$accessCode/smb" class="btn btn-secondary">Back to Setup</a>
+                </main>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
     private fun renderFormPage(initialTab: String = "XTREAM"): String {
         val isBackupInit = initialTab == "BACKUP"
-        val isXtreamInit = !isBackupInit
+        val isSmbInit = initialTab == "SMB"
+        val isXtreamInit = !isBackupInit && !isSmbInit
         return """
             <!doctype html>
             <html lang="en">
@@ -774,10 +859,11 @@ class LocalQrSetupServer(
                     <button type="button" role="tab" id="tab-xtream" aria-selected="${if (isXtreamInit) "true" else "false"}" onclick="setMode('XTREAM')">Xtream Codes</button>
                     <button type="button" role="tab" id="tab-m3u" aria-selected="false" onclick="setMode('M3U')">M3U + XMLTV</button>
                     <button type="button" role="tab" id="tab-stalker" aria-selected="false" onclick="setMode('STALKER')">MAC Portal</button>
+                    <button type="button" role="tab" id="tab-smb" aria-selected="${if (isSmbInit) "true" else "false"}" onclick="setMode('SMB')">Network Folder</button>
                     <button type="button" role="tab" id="tab-backup" aria-selected="${if (isBackupInit) "true" else "false"}" onclick="setMode('BACKUP')">Backup</button>
                   </div>
 
-                  <section class="panel" id="playlist-panel" role="tabpanel" aria-labelledby="${if (isXtreamInit) "tab-xtream" else "tab-m3u"}"${if (isBackupInit) " hidden" else ""}>
+                  <section class="panel" id="playlist-panel" role="tabpanel" aria-labelledby="${if (isXtreamInit) "tab-xtream" else "tab-m3u"}"${if (isBackupInit || isSmbInit) " hidden" else ""}>
                     <form method="POST" action="/$accessCode/setup" id="playlist-form" aria-label="Playlist credentials">
                       <input type="hidden" name="mode" id="mode-input" value="XTREAM" />
 
@@ -826,7 +912,8 @@ class LocalQrSetupServer(
 
                         <div class="field">
                           <label for="mac-input">MAC Address <span class="req" aria-hidden="true">*</span></label>
-                          <input type="text" id="mac-input" name="mac_address" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" placeholder="00:1A:79:12:34:56" />
+                          <input type="text" id="mac-input" name="mac_address" value="${escapeHtml(defaultMac)}" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" placeholder="00:1A:79:12:34:56" />
+                          <p class="hint" style="margin:0.35rem 0 0;">Pre-filled with this TV's virtual MAG MAC. Replace it if your provider registered a different MAC.</p>
                         </div>
 
                         <div class="field">
@@ -849,6 +936,37 @@ class LocalQrSetupServer(
                       </div>
 
                       <button type="submit" class="btn btn-primary" id="playlist-submit">Send to TV</button>
+                    </form>
+                  </section>
+
+                  <section class="panel" id="smb-panel" role="tabpanel" aria-labelledby="tab-smb"${if (isSmbInit) "" else " hidden"}>
+                    <h2>Network Recording Folder (SMB / LAN)</h2>
+                    <p class="hint" style="margin:0 0 0.75rem;">Save Live TV recordings over Wi-Fi to a shared folder on your Mac, Windows PC, or NAS (SMB2/SMB3). Tested immediately before saving.</p>
+                    <form method="POST" action="/$accessCode/api/smb" id="smb-form" aria-label="SMB network folder">
+                      <div class="field">
+                        <label for="smb-host">Server IP or Hostname <span class="req" aria-hidden="true">*</span></label>
+                        <input type="text" id="smb-host" name="smb_host" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="192.168.1.50" required />
+                      </div>
+                      <div class="field">
+                        <label for="smb-share">Shared Folder Name <span class="req" aria-hidden="true">*</span></label>
+                        <input type="text" id="smb-share" name="smb_share" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Recordings" required />
+                      </div>
+                      <div class="field">
+                        <label for="smb-folder">Subfolder <span class="req">(optional)</span></label>
+                        <input type="text" id="smb-folder" name="smb_folder" value="SLATE Recordings" autocorrect="off" autocapitalize="none" spellcheck="false" />
+                      </div>
+                      <div class="field">
+                        <label for="smb-user">Username <span class="req">(leave blank for guest)</span></label>
+                        <input type="text" id="smb-user" name="smb_user" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" />
+                      </div>
+                      <div class="field">
+                        <label for="smb-pass">Password</label>
+                        <div class="pw-wrap">
+                          <input type="password" id="smb-pass" name="smb_pass" autocomplete="current-password" autocorrect="off" autocapitalize="none" spellcheck="false" />
+                          <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" onclick="togglePw('smb-pass', this)">Show</button>
+                        </div>
+                      </div>
+                      <button type="submit" class="btn btn-primary" id="smb-submit">Test &amp; Save to TV</button>
                     </form>
                   </section>
 
@@ -895,18 +1013,22 @@ class LocalQrSetupServer(
               <script>
                 function setMode(m) {
                   var isBackup = m === 'BACKUP';
+                  var isSmb = m === 'SMB';
                   var isXtream = m === 'XTREAM';
                   var isM3u = m === 'M3U';
                   var isStalker = m === 'STALKER';
                   var playlistPanel = document.getElementById('playlist-panel');
+                  var smbPanel = document.getElementById('smb-panel');
                   var backupPanel = document.getElementById('backup-panel');
-                  playlistPanel.hidden = isBackup;
+                  playlistPanel.hidden = isBackup || isSmb;
+                  smbPanel.hidden = !isSmb;
                   backupPanel.hidden = !isBackup;
                   document.getElementById('tab-xtream').setAttribute('aria-selected', String(isXtream));
                   document.getElementById('tab-m3u').setAttribute('aria-selected', String(isM3u));
                   document.getElementById('tab-stalker').setAttribute('aria-selected', String(isStalker));
+                  document.getElementById('tab-smb').setAttribute('aria-selected', String(isSmb));
                   document.getElementById('tab-backup').setAttribute('aria-selected', String(isBackup));
-                  if (!isBackup) {
+                  if (!isBackup && !isSmb) {
                     playlistPanel.setAttribute('aria-labelledby', isXtream ? 'tab-xtream' : (isM3u ? 'tab-m3u' : 'tab-stalker'));
                     document.getElementById('mode-input').value = m;
                     document.getElementById('xtream-fields').hidden = !isXtream;
@@ -937,7 +1059,12 @@ class LocalQrSetupServer(
                   btn.disabled = true;
                   btn.textContent = 'Restoring to TV\u2026';
                 });
-                setMode('${if (isBackupInit) "BACKUP" else "XTREAM"}');
+                document.getElementById('smb-form').addEventListener('submit', function() {
+                  var btn = document.getElementById('smb-submit');
+                  btn.disabled = true;
+                  btn.textContent = 'Testing connection\u2026';
+                });
+                setMode('${when { isBackupInit -> "BACKUP"; isSmbInit -> "SMB"; else -> "XTREAM" }}');
               </script>
             </body>
             </html>

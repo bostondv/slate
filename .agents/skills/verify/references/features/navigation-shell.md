@@ -1,9 +1,9 @@
 # Navigation, Shell & History Stack
 
 ## What exists
-- **Collapsible left sidebar rail:** 6 destinations (`Search`, `Home`, `Live TV`, `Movies`, `Series`, `Library`) plus bottom `Profile` and `Settings`. Collapses to a slim icon strip while browsing content.
+- **Collapsible left sidebar rail:** 7 destinations (`Search`, `Home`, `Live TV`, `Movies`, `Series`, `Library`, `Recordings` — tinted live red while a recording is active) plus bottom optional `Update` (direct builds when an update is available), optional `Get Premium` (direct builds only when `!plan.premium && plan.premiumAvailable && !isKids`), `Profile`, and `Settings`. Collapses to a slim icon strip while browsing content.
 - **Screen header:** title, quiet count and text tabs on `Live TV`, `Movies`, `Series`. The line under the selected tab is red, green and blue. `Library` and `Settings` have no tabs.
-- **Back & overlay unwind stack:** Always unwinds one layer at a time: Player overlays → Player exit → PIN modal → QR modal (when ≥1 playlist exists) → Profiles screen → Detail history stack (arbitrary depth) → top-level content opens the left sidebar rail → rail `BACK` on Home exits app.
+- **Back & overlay unwind stack:** Always unwinds one layer at a time: Player overlays → Player exit → PIN modal → Premium buy overlay (step 2 returns to step 1, step 1 closes) → QR modal (when ≥1 playlist exists) → Profiles screen → Detail history stack (arbitrary depth) → top-level content opens the left sidebar rail → rail `BACK` on Home exits app.
 - **Focus invariants:** Focused rows, buttons and tabs fill white; focused artwork gets a white ring; 0px layout shift; returning from any overlay or rail restores focus cleanly to the prior content element.
 
 ## Entry points

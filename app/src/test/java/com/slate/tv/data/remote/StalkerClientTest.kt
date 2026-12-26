@@ -20,6 +20,12 @@ class StalkerClientTest {
         assertTrue(StalkerClient.isValidMac("00:1A:79:01:02:03"))
         assertFalse(StalkerClient.isValidMac("00:1A:79:ZZ:02:03"))
         assertFalse(StalkerClient.isValidMac("00:1A:79"))
+
+        val mac1 = StalkerClient.defaultVirtualMac("tv-device-42")
+        val mac2 = StalkerClient.defaultVirtualMac("tv-device-42")
+        assertEquals(mac1, mac2)
+        assertTrue(mac1.startsWith("00:1A:79:"))
+        assertTrue(StalkerClient.isValidMac(mac1))
     }
 
     @Test

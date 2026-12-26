@@ -126,6 +126,20 @@ class DefaultAccountRepository(
         secrets.get(TOKEN)?.let { _syncStatus.value = _syncStatus.value.copy(lastSyncMs = engine.lastSyncMs()) }
     }
 
+    override suspend fun pollForPremium(intervalMs: Long) {
+        val step = intervalMs.coerceAtLeast(10L)
+        while (!_plan.value.premium) {
+            if (secrets.get(TOKEN) != null) {
+                refreshAccount()
+                if (_plan.value.premium) {
+                    syncNow()
+                    return
+                }
+            }
+            delay(step)
+        }
+    }
+
     // ---- Config and entitlement
 
     private suspend fun refreshConfig(force: Boolean = false) {
@@ -149,6 +163,7 @@ class DefaultAccountRepository(
         val entitlement = entitlement()
         val price = server.optJSONObject("price")
         fun label(name: String) = price?.let { if (it.isNull(name)) null else it.optString(name).ifBlank { null } }
+        val rawTrial = if (server.has("trial_days") && !server.isNull("trial_days")) server.optInt("trial_days", 0) else 0
         return PlanState(
             premium = entitlement?.premium == true,
             premiumUntil = entitlement?.premiumUntil ?: 0,
@@ -158,6 +173,7 @@ class DefaultAccountRepository(
             maxPlaylists = if (!limits) 0 else entitlement?.maxPlaylists ?: FREE_PLAYLISTS,
             maxDevices = entitlement?.maxDevices,
             price = if (config.playStore || price == null) null else Price(label("monthly"), label("yearly"), label("lifetime")),
+            trialDays = if (config.playStore || rawTrial <= 0) null else rawTrial,
             accountUrl = if (config.playStore) null else server.optString("account_url").ifBlank { null },
         )
     }
@@ -186,12 +202,12 @@ class DefaultAccountRepository(
 
     // ---- Linking
 
-    override fun startLinking(deviceName: String) {
+    override fun startLinking(deviceName: String, afterLinkPlan: String?) {
         linkJob?.cancel()
         _linking.value = LinkingState.Starting
         linkJob = scope.launch {
             try {
-                link(deviceName)
+                link(deviceName, afterLinkPlan)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -207,7 +223,7 @@ class DefaultAccountRepository(
 
     private val playSuffix get() = if (config.playStore) "&s=play" else ""
 
-    private suspend fun link(deviceName: String) {
+    private suspend fun link(deviceName: String, afterLinkPlan: String?) {
         val pair = CloudCrypto.newKeyPair()
         val publicKey = CloudCrypto.encodePublicKey(pair.public)
         val started = transport.call(
@@ -230,10 +246,12 @@ class DefaultAccountRepository(
         val expiresAt = clock() + (started.body.getLong("expires_at") - serverNow)
         val interval = started.body.optLong("interval_ms", 3_000).coerceAtLeast(1_000)
         val number = CloudCrypto.checkNumber(publicKey)
+        val normalizedPlan = BillingPlan.fromId(afterLinkPlan)?.id
+        val upgradeSuffix = if (!config.playStore && normalizedPlan != null) "&next=upgrade&plan=$normalizedPlan" else ""
         _linking.value = LinkingState.Waiting(
             code = "${code.take(4)}-${code.drop(4)}",
             checkNumber = "${number.take(3)} ${number.drop(3)}",
-            qrContent = "${config.host}/link#c=$code&p=${CloudCrypto.b64(publicKey)}$playSuffix",
+            qrContent = "${config.host}/link#c=$code&p=${CloudCrypto.b64(publicKey)}$playSuffix$upgradeSuffix",
             typedUrl = config.host.substringAfter("://") + "/link" + if (config.playStore) "#s=play" else "",
             expiresAt = expiresAt,
         )

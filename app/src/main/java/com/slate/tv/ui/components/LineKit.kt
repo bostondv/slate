@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
@@ -462,7 +463,11 @@ fun SlateEmptyState(
 
 /** The mark's three squares lighting in turn, in the middle of the space whose content is on its way. */
 @Composable
-fun SlateSpinner(modifier: Modifier = Modifier) {
+fun SlateSpinner(
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 40.dp,
+    fillParent: Boolean = true,
+) {
     val colors = SlateTheme.colors
     val turn = if (SlateTheme.isReducedMotion) null else {
         rememberInfiniteTransition(label = "spinner").animateFloat(
@@ -472,8 +477,9 @@ fun SlateSpinner(modifier: Modifier = Modifier) {
             label = "spinnerTurn",
         )
     }
-    Box(modifier.fillMaxSize().semantics { contentDescription = "Loading" }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(40.dp)) {
+    val containerModifier = if (fillParent) modifier.fillMaxSize() else modifier
+    Box(containerModifier.semantics { contentDescription = "Loading" }, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(iconSize)) {
             val u = size.minDimension / 256f
             val r = 52f * u
             listOf(Triple(95f, 68f, colors.rgbRed), Triple(155f, 128f, colors.rgbGreen), Triple(95f, 188f, colors.rgbBlue))

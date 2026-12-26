@@ -27,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -193,7 +194,9 @@ class AccountSyncTest {
         val play = tv("play", playStore = true)
         for (it in listOf(direct, play)) it.account.refresh()
         assertEquals(Price("$3", null, "$40"), direct.account.plan.value.price)
+        assertEquals(14, direct.account.plan.value.trialDays)
         assertNull(play.account.plan.value.price)
+        assertNull(play.account.plan.value.trialDays)
         assertNull(play.account.plan.value.accountUrl)
 
         play.account.startLinking("Den")
@@ -701,6 +704,65 @@ class AccountSyncTest {
         a.sync()
         b.sync()
         assertNull(b.group())
+    }
+
+    @Test
+    fun `one-scan checkout link encodes next and plan on direct builds, never on play`() = runBlocking<Unit> {
+        val direct = tv("direct")
+        direct.account.startLinking("Living Room", afterLinkPlan = "yearly")
+        val directWaiting = withTimeout(5_000) {
+            direct.account.linking.first { it is LinkingState.Waiting }
+        } as LinkingState.Waiting
+        assertTrue(directWaiting.qrContent.contains("&next=upgrade&plan=yearly"))
+        direct.account.cancelLinking()
+
+        // Unknown plan names are ignored instead of injected into the QR fragment
+        direct.account.startLinking("Living Room", afterLinkPlan = "bogus")
+        val bogusWaiting = withTimeout(5_000) {
+            direct.account.linking.first { it is LinkingState.Waiting }
+        } as LinkingState.Waiting
+        assertFalse(bogusWaiting.qrContent.contains("next=upgrade"))
+        direct.account.cancelLinking()
+
+        val play = tv("play", playStore = true)
+        play.account.startLinking("Den", afterLinkPlan = "yearly")
+        val playWaiting = withTimeout(5_000) {
+            play.account.linking.first { it is LinkingState.Waiting }
+        } as LinkingState.Waiting
+        assertTrue(playWaiting.qrContent.endsWith("&s=play"))
+        assertFalse(playWaiting.qrContent.contains("next=upgrade"))
+        assertFalse(playWaiting.qrContent.contains("plan="))
+        play.account.cancelLinking()
+    }
+
+    @Test
+    fun `pollForPremium detects upgrade on account refresh and starts syncing`() = runBlocking<Unit> {
+        cloud.limitsEnforced = true
+        cloud.premium = false
+        val a = tv("a")
+        seedProfile(a)
+        a.account.refresh()
+        a.account.startLinking("Living Room")
+        val waiting = withTimeout(5_000) { a.account.linking.first { it is LinkingState.Waiting } } as LinkingState.Waiting
+        cloud.approve(waiting.code)
+        withTimeout(5_000) { a.account.linking.first { it is LinkingState.Linked } }
+        withTimeout(5_000) { a.account.syncStatus.first { it.phase == SyncStatus.Phase.PAUSED } }
+        assertFalse(a.account.plan.value.premium)
+
+        // Flip account to Premium on the server shortly after polling starts
+        val beforeSyncPosts = cloud.syncPosts
+        val flipJob = launch(Dispatchers.Default) {
+            delay(60)
+            cloud.premium = true
+        }
+        try {
+            withTimeout(5_000) { a.account.pollForPremium(intervalMs = 20L) }
+        } finally {
+            flipJob.cancel()
+        }
+        assertTrue(a.account.plan.value.premium)
+        assertTrue(cloud.syncPosts > beforeSyncPosts)
+        assertEquals(SyncStatus.Phase.IDLE, a.account.syncStatus.value.phase)
     }
 }
 

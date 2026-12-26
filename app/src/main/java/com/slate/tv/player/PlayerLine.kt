@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
@@ -211,6 +212,7 @@ private fun PlayerControl.icon(paused: Boolean, favorite: Boolean): ImageVector 
     PlayerControl.FORWARD_10 -> Icons.Outlined.Forward10
     PlayerControl.NEXT_EPISODE -> Icons.Outlined.SkipNext
     PlayerControl.LIVE_START_OVER -> Icons.Outlined.History
+    PlayerControl.RECORD -> Icons.Outlined.FiberManualRecord
     PlayerControl.FAVORITE -> if (favorite) Icons.Rounded.Star else Icons.Outlined.StarBorder
     PlayerControl.EPISODES -> Icons.Outlined.ViewCarousel
     PlayerControl.SUBTITLES -> Icons.Outlined.ClosedCaption
@@ -225,16 +227,19 @@ internal fun ControlsRow(
     focused: PlayerControl?,
     paused: Boolean,
     favorite: Boolean,
+    recording: Boolean = false,
     reserveEpisodeSlots: Boolean,
     label: (PlayerControl) -> String,
     onClick: (PlayerControl) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = SlateTheme.colors
     val button: @Composable (PlayerControl) -> Unit = { control ->
         ControlButton(
             icon = control.icon(paused, favorite),
             label = label(control),
             focused = control == focused,
+            iconTintOverride = if (control == PlayerControl.RECORD && recording) colors.stateLive else null,
             iconSize = if (control == PlayerControl.PLAY_PAUSE) 26.dp else 22.dp,
             labelAlignment = when (control) {
                 controls.first() -> Alignment.Start
@@ -270,6 +275,7 @@ private fun ControlButton(
     iconSize: Dp,
     labelAlignment: Alignment.Horizontal,
     onClick: () -> Unit,
+    iconTintOverride: Color? = null,
 ) {
     val colors = SlateTheme.colors
     Box(modifier = Modifier.size(CONTROL_WIDTH, CONTROL_HEIGHT)) {
@@ -285,7 +291,12 @@ private fun ControlButton(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (focused) colors.ctaPrimaryInk else colors.inkPrimary,
+                tint = when {
+                    focused && iconTintOverride != null -> iconTintOverride
+                    focused -> colors.ctaPrimaryInk
+                    iconTintOverride != null -> iconTintOverride
+                    else -> colors.inkPrimary
+                },
                 modifier = Modifier.size(iconSize),
             )
         }

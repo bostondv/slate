@@ -5,6 +5,11 @@ import com.slate.tv.domain.ChannelGroupModel
 import androidx.activity.compose.BackHandler
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.cloud.LinkingState
+import com.slate.tv.data.cloud.PremiumFeature
+import com.slate.tv.data.cloud.SyncStatus
+import com.slate.tv.data.dvr.DvrRepository
+import com.slate.tv.domain.DvrFormatting
+import com.slate.tv.domain.DvrSettings
 import com.slate.tv.ui.components.updateProblem
 import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.AccountRepository
@@ -72,6 +77,7 @@ enum class SettingsSection(val label: String) {
     PLAYBACK("Playback"),
     SUBTITLES("Subtitles and audio"),
     LIVE_TV("Live TV"),
+    RECORDING("Recording"),
     PROFILES("Profiles and Kids"),
     BACKUP("Backup"),
     ABOUT("About"),
@@ -117,14 +123,21 @@ fun SettingsScreen(
     setupUrl: String,
     onOpenQrSetup: () -> Unit,
     onOpenBackupQrSetup: () -> Unit = onOpenQrSetup,
+    onOpenSmbQrSetup: () -> Unit = onOpenQrSetup,
     onOpenProfiles: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     modifier: Modifier = Modifier,
     onChannelGroupsChanged: () -> Unit = {},
     account: AccountRepository? = null,
+    dvr: DvrRepository? = null,
+    canOfferPremium: Boolean = false,
+    onOpenPremium: (PremiumFeature) -> Unit = {},
+    suppressLinkingOverlay: Boolean = false,
     updateChecker: UpdateChecker? = null,
     openAboutInitially: Boolean = false,
     onConsumedOpenAbout: () -> Unit = {},
+    openRecordingInitially: Boolean = false,
+    onConsumedOpenRecording: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     val scope = rememberCoroutineScope()
@@ -155,6 +168,9 @@ fun SettingsScreen(
     val rowRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val sectionRequester = remember { FocusRequester() }
 
+    val dvrSettings = dvr?.settings?.collectAsState()?.value
+    val dvrVolumes = dvr?.storageVolumes?.collectAsState()?.value.orEmpty()
+
     LaunchedEffect(openAboutInitially) {
         if (openAboutInitially) {
             section = SettingsSection.ABOUT
@@ -163,8 +179,17 @@ fun SettingsScreen(
         }
     }
 
+    LaunchedEffect(openRecordingInitially) {
+        if (openRecordingInitially) {
+            section = SettingsSection.RECORDING
+            returnKey = "dvr_storage"
+            onConsumedOpenRecording()
+        }
+    }
+
     LaunchedEffect(section) {
         if (section == SettingsSection.ACCOUNT) account?.refresh()
+        if (section == SettingsSection.RECORDING) dvr?.refreshStorageVolumes()
         if (section == SettingsSection.ABOUT) updateChecker?.checkIfDue()
         if (section == SettingsSection.LIVE_TV) {
             groups = repository.getChannelGroups()
@@ -196,7 +221,8 @@ fun SettingsScreen(
         openRowKey = null
     }
     // Put focus back on the row that opened the list
-    val overlayOpen = removing != null || unlinking || addingTv || renamingTv || (linking != null && linking != LinkingState.Idle)
+    val overlayOpen = removing != null || unlinking || addingTv || renamingTv ||
+        (!suppressLinkingOverlay && linking != null && linking != LinkingState.Idle)
     LaunchedEffect(returnKey, overlayOpen) {
         val key = returnKey ?: return@LaunchedEffect
         if (overlayOpen) return@LaunchedEffect
@@ -285,8 +311,25 @@ fun SettingsScreen(
                     },
                 )
             }
-            rows += SettingRow("add", "Add a playlist", help = "Scan a code with your phone and enter the details there.") {
-                scope.launch { if (account == null || account.canAddPlaylist()) onOpenQrSetup() }
+            val syncedCount = playlists.count { it.lastSyncEpochMs > 0 }
+            val atPlaylistLimit = plan != null && plan.maxPlaylists > 0 && syncedCount >= plan.maxPlaylists
+            rows += SettingRow(
+                key = "add",
+                label = "Add a playlist",
+                value = if (atPlaylistLimit && canOfferPremium) "Premium" else "",
+                help = if (atPlaylistLimit && canOfferPremium) {
+                    val max = plan.maxPlaylists
+                    "Your plan allows $max ${if (max == 1) "playlist" else "playlists"}. Upgrade to Premium for unlimited playlists."
+                } else {
+                    "Scan a code with your phone and enter the details there."
+                },
+            ) {
+                if (atPlaylistLimit && canOfferPremium) {
+                    returnKey = "add"
+                    onOpenPremium(PremiumFeature.MULTIPLE_PLAYLISTS)
+                } else {
+                    scope.launch { if (account == null || account.canAddPlaylist()) onOpenQrSetup() }
+                }
             }
             if (playlists.isNotEmpty()) {
                 rows += SettingRow("sync_all", "Update all now", help = "Fetches new movies, episodes, channels and guide times.") {
@@ -301,6 +344,17 @@ fun SettingsScreen(
         SettingsSection.ACCOUNT -> if (account != null && plan != null && showAccount) {
             val state = accountState
             if (state !is AccountState.Linked) {
+                if (canOfferPremium) {
+                    rows += SettingRow(
+                        key = "get_premium",
+                        label = "Get Premium",
+                        value = plan.price?.yearly.orEmpty(),
+                        help = "Up to 5 TVs, unlimited playlists, and encrypted sync between TVs.",
+                    ) {
+                        returnKey = "get_premium"
+                        onOpenPremium(PremiumFeature.GENERAL)
+                    }
+                }
                 rows += SettingRow(
                     key = "link",
                     label = "Link this TV",
@@ -316,18 +370,40 @@ fun SettingsScreen(
                     key = "plan",
                     label = "Plan",
                     value = when {
+                        !plan.premium && canOfferPremium -> "Free · Upgrade"
                         !plan.premium -> "Free"
                         plan.premiumUntil > 0 -> "Premium until ${formatDay(plan.premiumUntil)}"
                         else -> "Premium"
                     },
-                    help = plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }.orEmpty(),
-                )
+                    help = if (!plan.premium && canOfferPremium) {
+                        "Upgrade to Slate Premium for up to 5 TVs, unlimited playlists, and sync."
+                    } else {
+                        plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }.orEmpty()
+                    },
+                ) {
+                    if (!plan.premium && canOfferPremium) {
+                        returnKey = "plan"
+                        onOpenPremium(PremiumFeature.GENERAL)
+                    }
+                }
+                val syncPaused = syncStatus?.phase == SyncStatus.Phase.PAUSED
                 rows += SettingRow(
                     key = "sync",
                     label = "Sync now",
                     value = syncStatus?.let(::syncLabel).orEmpty(),
-                    help = syncStatus?.error ?: "Last synced ${formatWhen(syncStatus?.lastSyncMs ?: 0)}.",
-                ) { scope.launch { account.syncNow() } }
+                    help = if (syncPaused && canOfferPremium) {
+                        "Upgrade to Premium to sync playlists, profiles, progress, and favorites across TVs."
+                    } else {
+                        syncStatus?.error ?: "Last synced ${formatWhen(syncStatus?.lastSyncMs ?: 0)}."
+                    },
+                ) {
+                    if (syncPaused && canOfferPremium) {
+                        returnKey = "sync"
+                        onOpenPremium(PremiumFeature.TV_SYNC)
+                    } else {
+                        scope.launch { account.syncNow() }
+                    }
+                }
                 devices.forEach { tv ->
                     rows += SettingRow(
                         key = "tv_${tv.id}",
@@ -336,9 +412,24 @@ fun SettingsScreen(
                         help = if (tv.thisTv) "" else "Other TVs can be removed on your account page.",
                     )
                 }
-                rows += SettingRow("add_tv", "Add another TV", help = "Shows a code for your phone.") {
+                val atTvLimit = !plan.premium && plan.limitsEnforced &&
+                    devices.size.coerceAtLeast(1) >= (plan.maxDevices ?: 1)
+                rows += SettingRow(
+                    key = "add_tv",
+                    label = "Add another TV",
+                    value = if (atTvLimit && canOfferPremium) "Premium" else "",
+                    help = if (atTvLimit && canOfferPremium) {
+                        "The free plan covers 1 TV. Upgrade to Premium for up to 5 TVs."
+                    } else {
+                        "Shows a code for your phone."
+                    },
+                ) {
                     returnKey = "add_tv"
-                    addingTv = true
+                    if (atTvLimit && canOfferPremium) {
+                        onOpenPremium(PremiumFeature.MULTI_TV)
+                    } else {
+                        addingTv = true
+                    }
                 }
                 val name = devices.firstOrNull { it.thisTv }?.name.orEmpty()
                 rows += SettingRow("rename", "Rename this TV", name, "The name shown in your TV list.") {
@@ -448,6 +539,88 @@ fun SettingsScreen(
             }
         }
 
+        SettingsSection.RECORDING -> if (dvr != null && dvrSettings != null) {
+            val activeVol = dvrVolumes.firstOrNull { it.id == dvrSettings.storageId } ?: dvrVolumes.firstOrNull()
+            val storageLabel = activeVol?.let {
+                val space = if (it.available) DvrFormatting.formatEstimatedHours(it.freeBytes) else "Offline"
+                "${it.label} ($space)"
+            } ?: "TV internal storage"
+            val storageChoices = dvrVolumes.map { vol ->
+                val free = if (vol.available) {
+                    "${DvrFormatting.formatBytes(vol.freeBytes)} · ${DvrFormatting.formatEstimatedHours(vol.freeBytes)}"
+                } else {
+                    "Offline"
+                }
+                SlateChoice(vol.id, vol.label, free)
+            }.ifEmpty { listOf(SlateChoice(DvrSettings.INTERNAL_STORAGE_ID, "TV internal storage")) }
+
+            rows += SettingRow(
+                key = "dvr_storage",
+                label = "Storage location",
+                value = storageLabel,
+                help = "Save recordings to this TV, a plugged-in USB/SD drive, or a shared network folder on your Wi-Fi.",
+            ) { openRowKey = "dvr_storage" }
+            choices["dvr_storage"] = OpenChoice(
+                rowKey = "dvr_storage",
+                title = "Storage location",
+                note = "Plug in a USB drive or SD card, or set up a network folder (SMB) from your phone.",
+                choices = storageChoices,
+                selected = dvrSettings.storageId,
+                onChoose = { picked ->
+                    dvr.updateSettings(dvrSettings.copy(storageId = picked))
+                    closeChoice()
+                },
+            )
+
+            rows += SettingRow(
+                key = "dvr_smb",
+                label = "Network folder (SMB)",
+                value = if (dvrSettings.smb.isConfigured) dvrSettings.smb.displayPath else "Set up from phone",
+                help = "Connect a shared folder on your Mac, Windows PC, or NAS over local Wi-Fi.",
+            ) { onOpenSmbQrSetup() }
+
+            if (dvrSettings.smb.isConfigured) {
+                rows += SettingRow(
+                    key = "dvr_smb_remove",
+                    label = "Remove network folder",
+                    help = "Stops saving to the network share. Files already on it stay untouched.",
+                ) { dvr.clearSmb() }
+            }
+
+            add(
+                choice(
+                    "dvr_start_pad", "Start early",
+                    "Starts scheduled recordings ahead of the guide start time.",
+                    listOf(0 to "On time", 1 to "1 minute", 2 to "2 minutes", 5 to "5 minutes"),
+                    dvrSettings.startPaddingMin,
+                ) { dvr.updateSettings(dvrSettings.copy(startPaddingMin = it)) },
+            )
+            add(
+                choice(
+                    "dvr_end_pad", "End late",
+                    "Extends scheduled recordings past the guide end time for live shows and sports.",
+                    listOf(0 to "On time", 5 to "5 minutes", 15 to "15 minutes", 30 to "30 minutes"),
+                    dvrSettings.endPaddingMin,
+                ) { dvr.updateSettings(dvrSettings.copy(endPaddingMin = it)) },
+            )
+            add(
+                choice(
+                    "dvr_max_conn", "Provider connections",
+                    "Set to 1 unless your IPTV plan explicitly allows watching and recording at the same time.",
+                    listOf(1 to "1 (Safe default)", 2 to "2 connections", 3 to "3 connections"),
+                    dvrSettings.maxConnections,
+                ) { dvr.updateSettings(dvrSettings.copy(maxConnections = it)) },
+            )
+            add(
+                choice(
+                    "dvr_auto_delete", "Auto-delete oldest watched",
+                    "Automatically frees space when storage runs low by removing your oldest watched recording.",
+                    listOf(false to "Off", true to "On"),
+                    dvrSettings.autoDeleteOldestWatched,
+                ) { dvr.updateSettings(dvrSettings.copy(autoDeleteOldestWatched = it)) },
+            )
+        }
+
         SettingsSection.PROFILES -> rows += SettingRow(
             key = "profiles",
             label = "Profiles",
@@ -541,6 +714,7 @@ fun SettingsScreen(
                 ) {
                     SettingsSection.entries
                         .filter { it != SettingsSection.ACCOUNT || showAccount }
+                        .filter { it != SettingsSection.RECORDING || dvr != null }
                         .forEach { entry ->
                             SlateRow(
                                 label = entry.label,
@@ -598,7 +772,17 @@ fun SettingsScreen(
                                 SlateRow(
                                     label = row.label,
                                     detail = row.value,
-                                    tint = if (row.key == "install_update") colors.rgbGreen else null,
+                                    tint = when (row.key) {
+                                        "install_update" -> colors.rgbGreen
+                                        "get_premium" -> colors.rgbBlue
+                                        else -> null
+                                    },
+                                    detailTint = when {
+                                        row.key == "install_update" -> colors.rgbGreen
+                                        row.key == "get_premium" -> colors.rgbBlue
+                                        row.value == "Premium" || row.value == "Free · Upgrade" -> colors.rgbBlue
+                                        else -> null
+                                    },
                                     onClick = row.onClick,
                                     onFocused = { focusedKey = row.key },
                                     modifier = Modifier.focusRequester(
@@ -651,7 +835,7 @@ fun SettingsScreen(
                     onClose = { renamingTv = false },
                 )
             }
-            LinkingScreen(account, deviceName)
+            if (!suppressLinkingOverlay) LinkingScreen(account, deviceName)
             if (unlinking) {
                 SlateConfirmPanel(
                     title = "Unlink this TV?",

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.slate.tv.data.cloud.AccountRepository
 import com.slate.tv.data.cloud.LimitPrompt
 import com.slate.tv.data.cloud.LinkingState
+import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.cloud.SyncStatus
 import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.RequestFocusOnce
@@ -206,7 +207,11 @@ internal fun AddTvScreen(account: AccountRepository, onClose: () -> Unit) {
 
 /** A plan limit, in words. Nothing is removed or locked. The caller keeps it off playback. */
 @Composable
-fun LimitPromptPanel(account: AccountRepository) {
+fun LimitPromptPanel(
+    account: AccountRepository,
+    canOfferPremium: Boolean = false,
+    onGetPremium: (PremiumFeature) -> Unit = {},
+) {
     val prompt by account.limitPrompt.collectAsState()
     val plan by account.plan.collectAsState()
     val current = prompt ?: return
@@ -214,6 +219,7 @@ fun LimitPromptPanel(account: AccountRepository) {
     val scope = rememberCoroutineScope()
     val first = remember { FocusRequester() }
     val elsewhere = current is LimitPrompt.ActiveElsewhere
+    val showPremiumAction = canOfferPremium && plan.premiumAvailable && !plan.premium
     RequestFocusOnce(first, elsewhere)
 
     SlateBottomPanel(onDismiss = account::dismissLimitPrompt) {
@@ -229,18 +235,38 @@ fun LimitPromptPanel(account: AccountRepository) {
                 is LimitPrompt.PlaylistLimit ->
                     "Your plan allows ${current.max} ${if (current.max == 1) "playlist" else "playlists"}. " +
                         "Everything you have stays; remove one in Settings to add another."
-            } + plan.accountUrl?.let { " Plans are at ${it.removePrefix("https://")}." }.orEmpty(),
+            } + if (showPremiumAction) "" else plan.accountUrl?.let { " Plans are at ${it.removePrefix("https://")}." }.orEmpty(),
         )
         Spacer(Modifier.height(SlateSpace.s20))
         SlateActionRow {
-            SlateActionButton(
-                onClick = {
-                    if (elsewhere) scope.launch { account.useOnThisTv() } else account.dismissLimitPrompt()
-                },
-                modifier = Modifier.focusRequester(first),
-            ) { ink -> ActionLabel(if (elsewhere) "Use it on this TV" else "OK", ink) }
             if (elsewhere) {
+                SlateActionButton(
+                    onClick = { scope.launch { account.useOnThisTv() } },
+                    modifier = Modifier.focusRequester(first),
+                ) { ink -> ActionLabel("Use it on this TV", ink) }
+                if (showPremiumAction) {
+                    SlateActionButton(
+                        onClick = {
+                            account.dismissLimitPrompt()
+                            onGetPremium(PremiumFeature.MULTI_TV)
+                        },
+                    ) { ink -> ActionLabel("Get Premium", ink) }
+                }
                 SlateActionButton(onClick = account::dismissLimitPrompt) { ink -> ActionLabel("Not now", ink) }
+            } else {
+                if (showPremiumAction) {
+                    SlateActionButton(
+                        onClick = {
+                            account.dismissLimitPrompt()
+                            onGetPremium(PremiumFeature.MULTIPLE_PLAYLISTS)
+                        },
+                        modifier = Modifier.focusRequester(first),
+                    ) { ink -> ActionLabel("Get Premium", ink) }
+                }
+                SlateActionButton(
+                    onClick = account::dismissLimitPrompt,
+                    modifier = if (showPremiumAction) Modifier else Modifier.focusRequester(first),
+                ) { ink -> ActionLabel("OK", ink) }
             }
         }
     }

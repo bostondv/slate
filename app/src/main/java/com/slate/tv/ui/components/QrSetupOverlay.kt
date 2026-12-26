@@ -57,6 +57,7 @@ fun QrSetupOverlay(
     onDismiss: () -> Unit,
     onLoadDevPlaylist: () -> Unit,
     isBackupMode: Boolean = false,
+    isSmbMode: Boolean = false,
     /** Name of the profile whose forgotten PIN this code replaces. */
     resetPinOf: String? = null,
     /** For a TV joining an account that already has playlists; null hides the choice. */
@@ -67,7 +68,7 @@ fun QrSetupOverlay(
     val closeButtonRequester = remember { FocusRequester() }
     var overlayHasFocus by remember { mutableStateOf(false) }
 
-    val addsPlaylist = !isBackupMode && resetPinOf == null
+    val addsPlaylist = !isBackupMode && !isSmbMode && resetPinOf == null
     LaunchedEffect(addsPlaylist, canDismiss, onLinkAccount != null) {
         if ((canDismiss || onLinkAccount != null) && (!addsPlaylist || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
             repeat(8) {
@@ -115,6 +116,7 @@ fun QrSetupOverlay(
             Text(
                 text = when {
                     resetPinOf != null -> "Reset $resetPinOf's PIN"
+                    isSmbMode -> "Network recording folder"
                     isBackupMode -> "Back up or restore"
                     else -> "Add your playlist"
                 }.uppercase(),
@@ -127,6 +129,7 @@ fun QrSetupOverlay(
                 "Scan the code, or open the address below.",
                 when {
                     resetPinOf != null -> "Enter your playlist's password and a new PIN."
+                    isSmbMode -> "Choose Network Folder, enter your Mac, PC or NAS share, and save."
                     isBackupMode -> "Choose Backup, then save or restore."
                     else -> "Enter your playlist details and send them."
                 },
@@ -151,7 +154,7 @@ fun QrSetupOverlay(
             // Progress and problems in words; the space is always there
             Box(modifier = Modifier.padding(top = SlateSpace.s16).height(44.dp)) {
                 val status = when {
-                    resetPinOf != null -> ""
+                    resetPinOf != null || isSmbMode -> ""
                     syncProgress.isRunning -> syncProgress.detail.ifBlank { syncProgress.stage }
                     !syncProgress.error.isNullOrBlank() ->
                         "That didn't work: ${syncProgress.error}\nCheck the playlist details, then send them again."

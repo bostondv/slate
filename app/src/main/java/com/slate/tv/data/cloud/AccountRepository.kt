@@ -17,8 +17,9 @@ data class PlanState(
     val maxPlaylists: Int = 0,
     /** Null until the account has told us. */
     val maxDevices: Int? = null,
-    /** Always null in the Play build, as is [accountUrl]. */
+    /** Always null in the Play build, as is [accountUrl] and [trialDays]. */
     val price: Price? = null,
+    val trialDays: Int? = null,
     val accountUrl: String? = null,
 )
 
@@ -83,12 +84,14 @@ interface AccountRepository {
     val syncStatus: StateFlow<SyncStatus>
     val limitPrompt: StateFlow<LimitPrompt?>
 
-    fun startLinking(deviceName: String)
+    fun startLinking(deviceName: String, afterLinkPlan: String? = null)
     fun cancelLinking()
     /** QR content that hands this household's key to a new TV's phone page; null when not linked. */
     fun addAnotherTvUrl(): String?
     /** Re-reads the plan and the TV list (for the account screen). */
     suspend fun refresh()
+    /** Polls `/v1/me` while waiting for a phone checkout to finish, returning once Premium is active. */
+    suspend fun pollForPremium(intervalMs: Long = 4_000L)
     suspend fun syncNow()
     suspend fun rename(name: String): Boolean
     suspend fun unlink()
@@ -112,11 +115,12 @@ class FakeAccountRepository(
     override val syncStatus: MutableStateFlow<SyncStatus> = MutableStateFlow(SyncStatus()),
     override val limitPrompt: MutableStateFlow<LimitPrompt?> = MutableStateFlow(null),
 ) : AccountRepository {
-    override fun startLinking(deviceName: String) {
+    override fun startLinking(deviceName: String, afterLinkPlan: String?) {
+        val upgradeSuffix = if (!afterLinkPlan.isNullOrBlank()) "&next=upgrade&plan=$afterLinkPlan" else ""
         linking.value = LinkingState.Waiting(
             "ABCD-2345",
             "123 456",
-            "https://account.getslate.fyi/link#c=ABCD2345",
+            "https://account.getslate.fyi/link#c=ABCD2345$upgradeSuffix",
             "account.getslate.fyi/link",
             System.currentTimeMillis() + 15 * 60_000,
         )
@@ -128,6 +132,7 @@ class FakeAccountRepository(
 
     override fun addAnotherTvUrl(): String? = "https://account.getslate.fyi/link#h=preview"
     override suspend fun refresh() = Unit
+    override suspend fun pollForPremium(intervalMs: Long) = Unit
     override suspend fun syncNow() = Unit
     override suspend fun rename(name: String) = true
     override suspend fun unlink() {

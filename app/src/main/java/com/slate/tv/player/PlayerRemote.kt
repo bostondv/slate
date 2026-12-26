@@ -15,7 +15,7 @@ enum class PlayerLevel { WATCHING, LINE, CONTROLS, PANEL, EPISODES, CHANNELS, GU
 /** Declaration order is the on-screen order, left to right. */
 enum class PlayerControl {
     START_OVER, GUIDE, CHANNELS, LAST_CHANNEL,
-    PREVIOUS_EPISODE, BACK_10, PLAY_PAUSE, FORWARD_10, NEXT_EPISODE, LIVE_START_OVER, FAVORITE,
+    PREVIOUS_EPISODE, BACK_10, PLAY_PAUSE, FORWARD_10, NEXT_EPISODE, LIVE_START_OVER, RECORD, FAVORITE,
     EPISODES, SUBTITLES, AUDIO, SOURCE,
 }
 
@@ -292,6 +292,7 @@ fun playerControls(
     hasLastChannel: Boolean = false,
     canStartOver: Boolean = false,
     canFavorite: Boolean = false,
+    canRecord: Boolean = false,
 ): List<PlayerControl> {
     val wanted = buildSet {
         add(PlayerControl.SOURCE)
@@ -302,6 +303,7 @@ fun playerControls(
             add(PlayerControl.CHANNELS)
             if (hasLastChannel) add(PlayerControl.LAST_CHANNEL)
             if (canStartOver) add(PlayerControl.LIVE_START_OVER)
+            if (canRecord) add(PlayerControl.RECORD)
             if (canFavorite) add(PlayerControl.FAVORITE)
         } else {
             add(PlayerControl.START_OVER)

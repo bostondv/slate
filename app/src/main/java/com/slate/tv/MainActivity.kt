@@ -79,6 +79,8 @@ class MainActivity : ComponentActivity() {
                     playerManager = app.playerManager,
                     setupUrl = setupUrl ?: app.qrSetupServer.baseUrl,
                     account = app.accountRepository,
+                    billingProvider = app.billingProvider,
+                    dvr = app.dvrRepository,
                     updateChecker = app.updateChecker,
                 )
             }

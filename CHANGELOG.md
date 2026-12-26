@@ -2,6 +2,13 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v2026.12.26.1 - 2026-12-26
+
+**New**
+- Upgrade to Slate Premium right inside the app from the side menu, Settings, or whenever you reach a free limit — compare plans and finish checkout on your phone with a single QR scan, and your TV unlocks automatically.
+- Record Live TV locally with Slate Premium: record what you're watching or pick any upcoming show in the Guide for one-time or recurring recordings (daily, weekdays, weekly, or same show) with overtime padding, and watch from the start even while recording.
+- Save recordings to TV storage, a plugged-in USB stick or SD card, or a shared network folder (SMB) on your Wi-Fi set up from your phone, with automatic low-space protection and connection safety prompts.
+
 ## v2026.12.26 - 2026-12-26
 
 **Changed**
