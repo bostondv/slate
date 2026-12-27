@@ -35,12 +35,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         UpcomingTitleEntity::class,
         NextEpisodeEntity::class,
         TitleVoteEntity::class,
+        ReminderEntity::class,
         CustomGroupEntity::class,
         CustomGroupChannelEntity::class,
         DvrRecordingEntity::class,
         DvrScheduleEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
@@ -53,6 +54,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AutoMigration(from = 8, to = 9),
         AutoMigration(from = 9, to = 10),
         AutoMigration(from = 10, to = 11),
+        AutoMigration(from = 11, to = 12, spec = SlateDatabase.Migration11To12::class),
     ],
 )
 abstract class SlateDatabase : RoomDatabase() {
@@ -74,6 +76,7 @@ abstract class SlateDatabase : RoomDatabase() {
     abstract fun titleVoteDao(): TitleVoteDao
     abstract fun customGroupDao(): CustomGroupDao
     abstract fun dvrDao(): DvrDao
+    abstract fun reminderDao(): ReminderDao
 
     /**
      * v2 introduces profiles. Existing history/saved/affinity rows default to profile 1,
@@ -101,6 +104,25 @@ abstract class SlateDatabase : RoomDatabase() {
                 SELECT cp.profileId, 'CHANNEL', cp.channelKey FROM channel_prefs cp
                 INNER JOIN profiles p ON p.id = cp.profileId
                 WHERE p.isKids = 1 AND cp.isFavorite = 1
+                """.trimIndent(),
+            )
+        }
+    }
+
+    /**
+     * Until v12 "Remind me" saved the title. What was saved before the library had it becomes a reminder too; it
+     * stays saved, as which button was pressed isn't known.
+     */
+    class Migration11To12 : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                INSERT OR IGNORE INTO reminders
+                    (profileId, itemKey, mediaType, title, posterUrl, releaseDate, releaseYear, season, remindedAtMs)
+                SELECT s.profileId, s.itemKey, s.mediaType, u.title, u.posterUrl, u.releaseDate, u.releaseYear, 0, s.savedAtMs
+                FROM saved_items s
+                INNER JOIN upcoming_titles u ON u.mediaType || ':tmdb:' || u.tmdbId = s.itemKey
+                WHERE s.itemKey NOT IN (SELECT itemKey FROM vod_items)
                 """.trimIndent(),
             )
         }

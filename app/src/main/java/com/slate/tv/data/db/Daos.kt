@@ -944,15 +944,15 @@ interface TitleLinkDao {
         """
         INSERT OR REPLACE INTO title_links (titleKey, itemKey, mediaType, name, releaseYear)
         SELECT itemKey, itemKey, mediaType, normalizedTitle, releaseYear FROM vod_items
-        WHERE itemKey IN (SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items UNION SELECT itemKey FROM title_votes)
+        WHERE itemKey IN (SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items UNION SELECT itemKey FROM title_votes UNION SELECT itemKey FROM reminders)
         """,
     )
     suspend fun remember()
 
-    /** Nothing is kept about a title once its history, saved entry and vote are gone. */
+    /** Nothing is kept about a title once its history, saved entry, reminder and vote are gone. */
     @Query(
         "DELETE FROM title_links WHERE itemKey NOT IN " +
-            "(SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items UNION SELECT itemKey FROM title_votes)",
+            "(SELECT itemKey FROM watch_history UNION SELECT itemKey FROM saved_items UNION SELECT itemKey FROM title_votes UNION SELECT itemKey FROM reminders)",
     )
     suspend fun prune()
 
@@ -1011,6 +1011,12 @@ interface SyncDao {
 
     @Query("DELETE FROM saved_items WHERE itemKey = :old")
     suspend fun dropSaved(old: String)
+
+    @Query("UPDATE OR IGNORE reminders SET itemKey = :new WHERE itemKey = :old")
+    suspend fun moveReminders(old: String, new: String)
+
+    @Query("DELETE FROM reminders WHERE itemKey = :old")
+    suspend fun dropReminders(old: String)
 
     /** As with history: of two votes on what is now one title, the later stays. */
     @Query(

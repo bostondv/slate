@@ -1,5 +1,6 @@
 package com.slate.tv.data.repo
 
+import com.slate.tv.data.db.ReminderEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.UpcomingTitleEntity
@@ -9,6 +10,7 @@ import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.TitleDetailModel
+import com.slate.tv.domain.TitleNormalizer
 import com.slate.tv.domain.TitleState
 import com.slate.tv.domain.UpcomingShelves
 import java.time.ZoneId
@@ -33,6 +35,7 @@ internal class UpcomingReads(
     private val savedDao = database.savedItemDao()
     private val historyDao = database.watchHistoryDao()
     private val voteDao = database.titleVoteDao()
+    private val reminderDao = database.reminderDao()
 
     fun today(): LocalDate = Instant.fromEpochMilliseconds(now()).toLocalDateTime(timeZone()).date
 
@@ -65,6 +68,80 @@ internal class UpcomingReads(
         )
     }
 
+    /** [find] for one this profile saved or asked about: a reminder still opens once every list has dropped it. */
+    private suspend fun absent(mediaType: String, tmdbId: Int, saved: Boolean, reminder: ReminderEntity?) =
+        find(mediaType, tmdbId, saved || reminder != null) ?: reminder?.let {
+            UpcomingTitleEntity(
+                mediaType = mediaType,
+                tmdbId = tmdbId,
+                title = it.title,
+                normalizedTitle = TitleNormalizer.normalizeTitle(it.title),
+                releaseDate = it.releaseDate,
+                releaseYear = it.releaseYear,
+                runtime = 0,
+                genreIdsCsv = "",
+                certification = "",
+                posterUrl = it.posterUrl,
+                backdropUrl = "",
+                overview = "",
+                company = "",
+                score = 0f,
+            )
+        }
+
+    /**
+     * The reminder "Remind me" would set now, or null when there is nothing to wait for. [owned] is the library's
+     * copy: of a show, only a new season can be waited for.
+     */
+    suspend fun reminderFor(itemKey: String, profileId: Long, owned: VodItemEntity?): ReminderEntity? {
+        val (mediaType, tmdbId) = UpcomingShelves.parseKey(itemKey) ?: return null
+        val nowMs = now()
+        if (owned == null) {
+            val title = find(mediaType, tmdbId, savedDao.isSaved(profileId, itemKey)) ?: return null
+            return ReminderEntity(
+                profileId, itemKey, mediaType, title.title, title.posterUrl, title.releaseDate, title.releaseYear, 0, nowMs,
+            )
+        }
+        if (mediaType != "SERIES") return null
+        val episode = extrasDao.getNextEpisode(tmdbId) ?: return null
+        if (episode.episodeNumber != 1 || episode.seasonNumber <= 1) return null
+        val day = UpcomingShelves.airDay(episode, timeZone())?.takeIf { it >= today() } ?: return null
+        return ReminderEntity(
+            profileId, itemKey, mediaType, owned.title, owned.posterUrl, day.toString(), owned.releaseYear,
+            episode.seasonNumber, nowMs,
+        )
+    }
+
+    /** The reminded shelves. [dueOnly] is Home's: only what has arrived or whose day has come. */
+    suspend fun reminded(
+        profileId: Long,
+        dueOnly: Boolean,
+    ): List<ShelfRowModel> {
+        val reminders = reminderDao.getAll(profileId).map { current(it) }
+        if (reminders.isEmpty()) return emptyList()
+        val owned = reminders.map { it.itemKey }.chunked(IN_LIMIT)
+            .flatMap { vodDao.getItemsByKeys(it) }
+            .associateBy { it.itemKey }
+        val today = today()
+        return listOfNotNull(
+            UpcomingShelves.reminded(MediaType.MOVIE, reminders, owned, today, dueOnly),
+            UpcomingShelves.reminded(MediaType.SERIES, reminders, owned, today, dueOnly),
+        )
+    }
+
+    /** A date that has moved since the reminder was set. */
+    private suspend fun current(reminder: ReminderEntity): ReminderEntity {
+        val (mediaType, tmdbId) = UpcomingShelves.parseKey(reminder.itemKey) ?: return reminder
+        val date = if (reminder.season == 0) {
+            extrasDao.getUpcomingTitle(mediaType, tmdbId)?.releaseDate
+        } else {
+            extrasDao.getNextEpisode(tmdbId)
+                ?.takeIf { it.episodeNumber == 1 && it.seasonNumber == reminder.season }
+                ?.let { UpcomingShelves.airDay(it, timeZone())?.toString() }
+        }
+        return if (date.isNullOrBlank()) reminder else reminder.copy(releaseDate = date)
+    }
+
     /** Lets [TitleLinks.relink] find a title saved before the playlist had it. */
     suspend fun rememberByName(itemKey: String) {
         val (mediaType, tmdbId) = UpcomingShelves.parseKey(itemKey) ?: return
@@ -76,7 +153,8 @@ internal class UpcomingReads(
     suspend fun detail(itemKey: String, profileId: Long, genreName: (Int) -> String?): TitleDetailModel? {
         val (mediaType, tmdbId) = UpcomingShelves.parseKey(itemKey) ?: return null
         val saved = savedDao.isSaved(profileId, itemKey)
-        val title = find(mediaType, tmdbId, saved) ?: return null
+        val reminder = reminderDao.get(profileId, itemKey)
+        val title = absent(mediaType, tmdbId, saved, reminder) ?: return null
         val today = today()
         val card = UpcomingShelves.card(title, today)
         // A day still to come is worth saying; "not added yet" is for shelves
@@ -88,6 +166,8 @@ internal class UpcomingReads(
             genres = title.genreIdsCsv.split(',').mapNotNull { it.trim().toIntOrNull()?.let(genreName) },
             certification = title.certification,
             isSaved = saved,
+            isReminded = reminder != null,
+            canRemind = true,
             sources = emptyList(),
             releaseDate = title.releaseDate,
             company = title.company,
@@ -99,7 +179,8 @@ internal class UpcomingReads(
     suspend fun state(itemKey: String, profileId: Long): TitleState? {
         val (mediaType, tmdbId) = UpcomingShelves.parseKey(itemKey) ?: return null
         val saved = savedDao.isSaved(profileId, itemKey)
-        val title = find(mediaType, tmdbId, saved) ?: return null
+        val reminder = reminderDao.get(profileId, itemKey)
+        val title = absent(mediaType, tmdbId, saved, reminder) ?: return null
         return TitleState(
             title = title.title,
             mediaType = if (mediaType == "SERIES") MediaType.SERIES else MediaType.MOVIE,
@@ -108,6 +189,8 @@ internal class UpcomingReads(
             isWatched = false,
             canResume = false,
             isUpcoming = true,
+            isReminded = reminder != null,
+            canRemind = true,
         )
     }
 
@@ -117,7 +200,7 @@ internal class UpcomingReads(
     }
 
     /** The "Coming soon" shelf of Movies or Series, or null. */
-    suspend fun comingSoon(mediaType: MediaType): ShelfRowModel? {
+    suspend fun comingSoon(mediaType: MediaType, profileId: Long): ShelfRowModel? {
         val today = today()
         val type = mediaType.name
         val upcoming = extrasDao.getUpcoming(type, today.toString())
@@ -127,7 +210,10 @@ internal class UpcomingReads(
         val ownedNames = upcoming.map { it.normalizedTitle }.distinct().chunked(IN_LIMIT)
             .flatMap { linkDao.getNamed(type, it) }
             .mapTo(HashSet()) { it.normalizedTitle to it.releaseYear }
-        return UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, premieres(mediaType, today), today, timeZone())
+        val row = UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, premieres(mediaType, today), today, timeZone())
+            ?: return null
+        val reminded = reminderDao.getAll(profileId).mapTo(HashSet()) { it.itemKey }
+        return row.copy(vodItems = row.vodItems.map { it.copy(isReminded = it.itemKey in reminded) })
     }
 
     private suspend fun premieres(mediaType: MediaType, today: LocalDate) =
@@ -161,8 +247,10 @@ internal class UpcomingReads(
 
     /** Library's shelves of saved titles that [have] (the keys the library has) doesn't cover. */
     suspend fun waiting(profileId: Long, have: Set<String>): List<ShelfRowModel> {
+        val reminded = reminderDao.getAll(profileId).mapTo(HashSet()) { it.itemKey }
         val titles = savedDao.getAll(profileId)
-            .filterNot { it.itemKey in have }
+            // A reminded one already has its own shelf
+            .filterNot { it.itemKey in have || it.itemKey in reminded }
             .mapNotNull { saved ->
                 UpcomingShelves.parseKey(saved.itemKey)?.let { (type, id) -> find(type, id, saved = true) }
             }

@@ -17,6 +17,7 @@ import com.slate.tv.data.db.LiveCategoryEntity
 import com.slate.tv.data.db.LiveChannelEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.ProfileEntity
+import com.slate.tv.data.db.ReminderEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SearchIndexFts
 import com.slate.tv.data.db.SlateDatabase
@@ -794,7 +795,7 @@ class SlateRepository(
             name = "home",
             maxAgeMs = ON_NOW_MAX_AGE_MS,
             // Shelf order follows the hour
-            inputs = listOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY), hiddenGroups()),
+            inputs = listOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY), hiddenGroups(), upcoming.today()),
             build = ::readHomeFeed,
         ).value
 
@@ -875,7 +876,12 @@ class SlateRepository(
                     emptyList()
                 },
                 disliked = VoteTaste.disliked(votes),
-            ).also {
+            ).let { (hero, rows) ->
+                // Under Continue watching, else first
+                val reminded = if (isKids) emptyList() else upcoming.reminded(builtFor, dueOnly = true)
+                val at = rows.indexOfLast { it.id.startsWith("continue_") } + 1
+                hero to rows.take(at) + reminded + rows.drop(at)
+            }.also {
                 // A build that raced a profile switch or allowlist edit must not be replayed later
                 val current = builtFor == profileId && generation == kidsAllowGeneration.get()
                 if (it.second.isNotEmpty() && current) {
@@ -940,7 +946,7 @@ class SlateRepository(
         val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
         val affinitiesD = async { userAffinityDao.getAll(profileId).associate { it.tagKey to it.score } }
         val comingSoonD = async {
-            if (subTab == CatalogSubTab.DISCOVER && !isKids) upcoming.comingSoon(mediaType) else null
+            if (subTab == CatalogSubTab.DISCOVER && !isKids) upcoming.comingSoon(mediaType, profileId) else null
         }
         var categories = categoriesD.await()
         // `categoryId` is a category key (one playlist) or a bare provider id (any playlist)
@@ -1090,7 +1096,14 @@ class SlateRepository(
                 saved = saved.filter { it.itemKey in safeKeys }
             }
 
-            RowEngine.buildLibraryFeed(
+            // Kids cannot set reminders, and has none shown
+            val remindedRows = if (subTab == LibrarySubTab.SAVED && !isKids) {
+                upcoming.reminded(profileId, dueOnly = false)
+            } else {
+                emptyList()
+            }
+
+            remindedRows + RowEngine.buildLibraryFeed(
                 subTab = subTab,
                 movies = movies,
                 series = series,
@@ -1729,6 +1742,8 @@ class SlateRepository(
                 genres = genres,
                 certification = cert,
                 isSaved = isSaved,
+                isReminded = !isKids && database.reminderDao().get(profileId, itemKey) != null,
+                canRemind = !isKids && upcoming.reminderFor(itemKey, profileId, vod) != null,
                 sources = sources.map { it.toSourceOption() },
                 seasons = seasonsMap,
                 relatedPlayable = relatedPlayable,
@@ -2141,6 +2156,10 @@ class SlateRepository(
         prefs.edit().remove(searchHistoryKey()).apply()
     }
 
+    override suspend fun toggleReminder(itemKey: String): Boolean = withContext(Dispatchers.IO) {
+        !isKidsProfileActive() && activity.toggleReminder(itemKey)
+    }
+
     override suspend fun toggleSaved(itemKey: String, mediaType: MediaType): Boolean =
         activity.toggleSaved(itemKey, mediaType)
 
@@ -2155,6 +2174,8 @@ class SlateRepository(
             title = vod.title,
             mediaType = if (vod.mediaType == "SERIES") MediaType.SERIES else MediaType.MOVIE,
             isSaved = savedItemDao.isSaved(profileId, itemKey),
+            isReminded = !isKids && database.reminderDao().get(profileId, itemKey) != null,
+            canRemind = !isKids && upcoming.reminderFor(itemKey, profileId, vod) != null,
             vote = titleVoteDao.get(profileId, itemKey) ?: 0,
             isWatched = history?.completed == true && !next,
             canResume = next || (history != null && !history.completed && history.positionMs > 0L),
@@ -2508,6 +2529,7 @@ class SlateRepository(
                 kidsLiveAllowDao.deleteForProfile(profileId)
                 watchHistoryDao.deleteForProfile(profileId)
                 savedItemDao.deleteForProfile(profileId)
+                database.reminderDao().deleteForProfile(profileId)
                 userAffinityDao.deleteForProfile(profileId)
                 titleVoteDao.deleteForProfile(profileId)
             }
@@ -2646,6 +2668,7 @@ class SlateRepository(
             val channelPrefs = channelPrefsDao.getAllEntries()
             val affinities = userAffinityDao.getAllEntries()
             val votes = titleVoteDao.getAllEntries()
+            val reminders = database.reminderDao().getAllEntries()
             val kidsAllows = kidsLiveAllowDao.getAllEntries()
             titles.remember()
             val links = database.titleLinkDao().getAll().associateBy { it.itemKey }
@@ -2756,6 +2779,27 @@ class SlateRepository(
                                     put("mediaType", s.mediaType)
                                     put("savedAtMs", s.savedAtMs)
                                     links[s.itemKey]?.let { put("name", it.name).put("year", it.releaseYear) }
+                                },
+                            )
+                        }
+                    },
+                )
+                put(
+                    "reminders",
+                    JSONArray().apply {
+                        reminders.forEach { r ->
+                            put(
+                                JSONObject().apply {
+                                    put("profileId", r.profileId)
+                                    put("itemKey", r.itemKey)
+                                    put("mediaType", r.mediaType)
+                                    put("title", r.title)
+                                    put("posterUrl", r.posterUrl)
+                                    put("releaseDate", r.releaseDate)
+                                    put("releaseYear", r.releaseYear)
+                                    put("season", r.season)
+                                    put("remindedAtMs", r.remindedAtMs)
+                                    links[r.itemKey]?.let { put("name", it.name).put("year", it.releaseYear) }
                                 },
                             )
                         }
@@ -2952,6 +2996,27 @@ class SlateRepository(
                                     itemKey = remapItemKey(obj.getString("itemKey"), restoredPlaylistIds),
                                     mediaType = obj.getString("mediaType"),
                                     savedAtMs = obj.optLong("savedAtMs", 0L),
+                                ),
+                            )
+                            restoreLink(obj, restoredPlaylistIds)
+                        }
+                    }
+
+                    val reminderArr = root.optJSONArray("reminders")
+                    if (reminderArr != null) {
+                        for (i in 0 until reminderArr.length()) {
+                            val obj = reminderArr.getJSONObject(i)
+                            database.reminderDao().upsert(
+                                ReminderEntity(
+                                    profileId = obj.optLong("profileId", ProfileEntity.DEFAULT_ID),
+                                    itemKey = remapItemKey(obj.getString("itemKey"), restoredPlaylistIds),
+                                    mediaType = obj.getString("mediaType"),
+                                    title = obj.getString("title"),
+                                    posterUrl = obj.optString("posterUrl"),
+                                    releaseDate = obj.optString("releaseDate"),
+                                    releaseYear = obj.optInt("releaseYear"),
+                                    season = obj.optInt("season"),
+                                    remindedAtMs = obj.optLong("remindedAtMs", 0L),
                                 ),
                             )
                             restoreLink(obj, restoredPlaylistIds)

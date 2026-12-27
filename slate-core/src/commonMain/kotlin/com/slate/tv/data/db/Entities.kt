@@ -306,6 +306,24 @@ data class SavedItemEntity(
 )
 
 /**
+ * A title this profile asked to be reminded of. Separate from saving, and kept past its release date until it is
+ * watched or the reminder is turned off. It carries enough to draw its card if every list drops the title.
+ */
+@Entity(tableName = "reminders", primaryKeys = ["profileId", "itemKey"])
+data class ReminderEntity(
+    @ColumnInfo(defaultValue = "1") val profileId: Long = ProfileEntity.DEFAULT_ID,
+    val itemKey: String,
+    val mediaType: String, // "MOVIE" or "SERIES"
+    val title: String,
+    val posterUrl: String,
+    val releaseDate: String, // "YYYY-MM-DD"
+    val releaseYear: Int,
+    /** The new season waited for, on a show the library has; 0 for a title that isn't out yet. */
+    val season: Int,
+    val remindedAtMs: Long,
+)
+
+/**
  * What a watched or saved title is, in words. Catalogues number titles differently, so this is what finds it again
  * after the catalogue source, its ids or the playlist change.
  */

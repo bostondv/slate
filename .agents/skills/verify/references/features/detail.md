@@ -12,7 +12,7 @@
 - **Related titles:** `More like this` shelf that pushes onto the Detail stack.
 - **Person page:** opened from the cast shelf. Photo, name, counts, then `Movies` and `Series` shelves of this playlist's titles (newest first, no camera-only copies, Kids filter). It sits on the Detail stack (`PERSON:<id>`), so title → person → title chains go on without limit. With nothing to show it says `Nothing else here` and offers `Back`.
 - **Trailer:** YouTube's IFrame player in a WebView, full screen in its own window with nothing of Slate's over it. `OK` / play-pause toggles, `LEFT` / `RIGHT` skip 10 s, `BACK` closes onto `Trailer`, and it closes by itself at the end or when Slate leaves the screen. Captions and YouTube's control bar are off. An error, no playback within 15 s or no WebView shows `Trailer can't play here` with `Open in YouTube` (when a YouTube app can take it) and `Close`.
-- **Not out yet:** the same page with `Coming Friday 18 December 2026`, the company, `Remind me` / `Reminder set` (first focus), `Trailer`, the cast, and `It will appear in Library when your playlist adds it.` No play, sources or episodes.
+- **Not out yet:** the same page with `Coming Friday 18 December 2026`, the company, `Remind me` / `Reminder set` (first focus), `Trailer`, the cast, and `Save`/`Saved`, and a footer (`Set a reminder to see it on Home and Library when it arrives.`; once set, `You'll see it on Home and Library when it arrives.`) No play, sources or episodes.
 - **Rating:** in the default build, a film rated by the catalogue shows `critics` after the star rating. Series, and films showing the playlist's rating, show the number alone.
 
 ## Entry points

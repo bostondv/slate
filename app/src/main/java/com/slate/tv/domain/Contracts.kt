@@ -139,6 +139,9 @@ interface SlateRepositoryContract {
     suspend fun recordSearchQuery(query: String): List<String> = emptyList()
     suspend fun clearSearchHistory() {}
 
+    /** "Remind me", apart from saving. Returns whether the title is reminded of now. */
+    suspend fun toggleReminder(itemKey: String): Boolean = false
+
     suspend fun toggleSaved(itemKey: String, mediaType: MediaType): Boolean
     suspend fun toggleFavoriteChannel(channelKey: String): Boolean
 

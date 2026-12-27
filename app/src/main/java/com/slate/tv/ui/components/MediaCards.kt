@@ -195,6 +195,19 @@ private fun Poster(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            // Over the picture, so the card is the same size with or without it
+            if (card.isReminded) {
+                Text(
+                    text = "Reminded",
+                    style = SlateTheme.typography.metaTabular,
+                    color = colors.inkPrimary,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(SlateSpace.s6)
+                        .background(colors.canvas.copy(alpha = 0.86f), SlateShapes.sm)
+                        .padding(horizontal = SlateSpace.s6),
+                )
+            }
         }
     }
 }

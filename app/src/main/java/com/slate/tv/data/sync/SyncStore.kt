@@ -7,6 +7,7 @@ import com.slate.tv.data.db.CustomGroupEntity
 import com.slate.tv.data.db.KidsLiveAllowEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.ProfileEntity
+import com.slate.tv.data.db.ReminderEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.SyncAliasEntity
@@ -42,6 +43,7 @@ object Collections {
     const val KIDS = "kids_channel"
     const val GROUP = "channel_group"
     const val VOTE = "vote"
+    const val REMINDER = "reminder"
 
     /** Playlists and profiles first: the other records are keyed by them. */
     val IDENTITIES = setOf(PLAYLIST, PROFILE)
@@ -64,7 +66,7 @@ internal data class LocalRecord(
 
     companion object {
         /** Content fields that hold a clock time and travel in server time. */
-        val TIME_FIELDS = listOf("lastWatched", "savedAt", "hidden", "votedAt")
+        val TIME_FIELDS = listOf("lastWatched", "savedAt", "hidden", "votedAt", "remindedAt")
     }
 }
 
@@ -73,6 +75,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     private val playlistDao = database.playlistDao()
     private val profileDao = database.profileDao()
     private val historyDao = database.watchHistoryDao()
+    private val reminderDao = database.reminderDao()
     private val savedDao = database.savedItemDao()
     private val voteDao = database.titleVoteDao()
     private val prefsDao = database.channelPrefsDao()
@@ -213,6 +216,16 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             val link = waiting[s.itemKey]?.takeIf { s.itemKey !in moved }
             if (link != null && records.size > sent) content.put("name", link.name).put("year", link.releaseYear)
         }
+        for (r in reminderDao.getAllEntries()) {
+            val content = JSONObject().put("mediaType", r.mediaType).put("title", r.title).put("poster", r.posterUrl)
+                .put("releaseDate", r.releaseDate).put("releaseYear", r.releaseYear).put("season", r.season)
+                .put("remindedAt", r.remindedAtMs).named(r.itemKey)
+            val sent = records.size
+            add(Collections.REMINDER, r.profileId, itemKey(r.itemKey), "${r.profileId}|${r.itemKey}", content, r.remindedAtMs)
+            // As for a saved title: added after the hash
+            val link = waiting[r.itemKey]?.takeIf { r.itemKey !in moved }
+            if (link != null && records.size > sent) content.put("name", link.name).put("year", link.releaseYear)
+        }
         for (v in voteDao.getAllEntries()) {
             add(
                 Collections.VOTE,
@@ -300,6 +313,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             Collections.PROGRESS -> historyDao.getForItem(profileId, rest) != null
             Collections.SAVED -> savedDao.isSaved(profileId, rest)
             Collections.VOTE -> voteDao.get(profileId, rest) != null
+            Collections.REMINDER -> reminderDao.get(profileId, rest) != null
             Collections.FAVORITE -> prefsDao.get(profileId, rest)?.isFavorite == true
             Collections.GROUP -> groupDao.getAll(profileId).any { it.syncId == rest }
             Collections.KIDS -> kidsDao.getForProfile(profileId)
@@ -321,7 +335,9 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                 if (!deleted) actions.applySetting(plainKey, json.getString("value"))
                 plainKey
             }
-            Collections.PROGRESS, Collections.SAVED, Collections.VOTE, Collections.FAVORITE, Collections.KIDS ->
+            Collections.PROGRESS, Collections.SAVED, Collections.VOTE, Collections.REMINDER, Collections.FAVORITE,
+            Collections.KIDS,
+            ->
                 applyProfileRecord(collection, plainKey, json, deleted, ids)
             Collections.GROUP -> applyGroup(plainKey, json, deleted, ids)
             else -> "" // a collection this version does not know; leave it alone
@@ -406,6 +422,17 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             } else {
                 voteDao.upsert(
                     TitleVoteEntity(profileId, local, json.getString("mediaType"), json.getInt("vote"), json.optLong("votedAt")),
+                )
+            }
+            Collections.REMINDER -> if (deleted) {
+                reminderDao.delete(profileId, local)
+            } else {
+                reminderDao.upsert(
+                    ReminderEntity(
+                        profileId, local, json.getString("mediaType"), json.getString("title"), json.optString("poster"),
+                        json.optString("releaseDate"), json.optInt("releaseYear"), json.optInt("season"),
+                        json.optLong("remindedAt"),
+                    ),
                 )
             }
             Collections.FAVORITE -> {

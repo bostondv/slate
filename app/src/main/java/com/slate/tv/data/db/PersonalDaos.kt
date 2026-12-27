@@ -27,6 +27,30 @@ interface TitleVoteDao {
 }
 
 @Dao
+interface ReminderDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(reminder: ReminderEntity)
+
+    @Query("DELETE FROM reminders WHERE profileId = :profileId AND itemKey = :itemKey")
+    suspend fun delete(profileId: Long, itemKey: String)
+
+    /** Watched or started: any reminder for a new title, a new season's once that season is reached. */
+    @Query("DELETE FROM reminders WHERE profileId = :profileId AND itemKey = :itemKey AND season <= :watchedSeason")
+    suspend fun consume(profileId: Long, itemKey: String, watchedSeason: Int)
+
+    @Query("SELECT * FROM reminders WHERE profileId = :profileId AND itemKey = :itemKey")
+    suspend fun get(profileId: Long, itemKey: String): ReminderEntity?
+
+    @Query("SELECT * FROM reminders WHERE profileId = :profileId ORDER BY remindedAtMs DESC")
+    suspend fun getAll(profileId: Long): List<ReminderEntity>
+
+    @Query("SELECT * FROM reminders")
+    suspend fun getAllEntries(): List<ReminderEntity>
+
+    @Query("DELETE FROM reminders WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: Long)
+}
+
+@Dao
 interface CustomGroupDao {
     @Insert suspend fun insert(group: CustomGroupEntity): Long
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertChannels(rows: List<CustomGroupChannelEntity>)

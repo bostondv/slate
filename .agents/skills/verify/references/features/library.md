@@ -1,9 +1,9 @@
 # Library
 
 ## What exists
-- One page (no tabs) of shelves with counts: continue watching, coming up, saved, coming soon, favorite channels and history, all scoped to the active profile. Empty library shows one left-aligned message.
+- One page (no tabs) of shelves with counts: continue watching, coming up, reminded, saved, favorite channels and history, all scoped to the active profile. Empty library shows one left-aligned message.
 - **`Coming up`:** series saved, or watched in the last six months, whose next episode airs within 45 days, soonest first (`S23 E7` over `7 January`). OK opens the show. Hidden when empty.
-- **`Series coming soon` / `Movies coming soon`:** saved titles the playlist doesn't have, with their date, or `Not added yet` once out. They move to `Saved` by themselves when a playlist update brings them. Never shown to Kids.
+- **`Reminded movies` / `Reminded series`:** titles with a reminder, ahead of `Saved`: `Now available`, `Season N is out`, `Not added yet` or the date, each with a `Reminded` badge. They stay past the release date until watched or started, dismissed (hold OK, `Dismiss reminder`) or toggled off. Separate from `Saved`. Never shown to Kids.
 
 ## Entry points
 - Sidebar → `Library`.
@@ -18,7 +18,7 @@
   - Saving a title on Detail adds it to `Saved`; unsaving removes it cleanly without losing focus.
   - Favoriting a Live TV channel adds it to `Channels`, and clicking it launches live playback.
   - All library state survives a cold app restart.
-- **Saved coming titles:** save one from `Coming soon`, open Library, unsave it from its page: the shelf updates on return without losing focus. It survives a cold restart.
+- **Reminders:** set one from `Coming soon`, open Library, turn it off from its page: the shelf updates on return without losing focus. It survives a cold restart.
 - **Navigation & empty states:** `DPAD_LEFT` from column 0 opens the sidebar rail; an empty Library still reaches the rail.
 
 ## What usually lies

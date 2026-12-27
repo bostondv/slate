@@ -195,6 +195,7 @@ fun ShelfRowSection(
     val menu = LocalCardMenu.current
     val cardShelf = when {
         row.cardStyle == ShelfCardStyle.CONTINUE_16_9 -> if (onContinueClick != null) CardShelf.CONTINUE else CardShelf.HISTORY
+        row.id.startsWith("reminded_") -> CardShelf.REMINDED
         row.id.startsWith("lib_saved") || row.id.startsWith("saved_") || row.id.startsWith("lib_waiting_") -> CardShelf.SAVED
         else -> CardShelf.OTHER
     }

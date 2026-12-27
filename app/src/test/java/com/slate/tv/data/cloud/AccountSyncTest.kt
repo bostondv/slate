@@ -9,6 +9,7 @@ import com.slate.tv.data.db.CustomGroupEntity
 import com.slate.tv.data.db.KidsLiveAllowEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.ProfileEntity
+import com.slate.tv.data.db.ReminderEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TitleLinkEntity
@@ -186,6 +187,25 @@ class AccountSyncTest {
         first.db.vodDao().insertItems(listOf(rawItem("MOVIE:tmdb:901", 1, "9")))
         first.sync()
         assertFalse(first.saved("MOVIE:tmdb:901"))
+    }
+
+    @Test
+    fun `a reminder and its dismissal travel to the other TV`() = runBlocking {
+        val first = tv("first")
+        val second = tv("second")
+        listOf(first, second).forEach { seedProfile(it) }
+        val reminder = ReminderEntity(1, "MOVIE:tmdb:901", "MOVIE", "Raw", "p", "2027-01-02", 2027, 0, 5)
+        first.db.reminderDao().upsert(reminder)
+        first.link()
+        second.link()
+        second.sync()
+        assertEquals(reminder.title, second.db.reminderDao().get(1, "MOVIE:tmdb:901")?.title)
+        assertFalse(second.saved("MOVIE:tmdb:901"))
+
+        second.db.reminderDao().delete(1, "MOVIE:tmdb:901")
+        second.sync()
+        first.sync()
+        assertTrue(first.db.reminderDao().getAllEntries().isEmpty())
     }
 
     @Test

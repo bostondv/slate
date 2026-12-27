@@ -81,6 +81,7 @@ internal class UserActivityStore(
     private val upcoming = UpcomingReads(database)
     private val titleVoteDao = database.titleVoteDao()
     private val syncDao = database.syncDao()
+    private val reminderDao = database.reminderDao()
 
     private val profileId: Long get() = activeProfileId()
 
@@ -104,6 +105,18 @@ internal class UserActivityStore(
                 true
             }
         }
+
+    suspend fun toggleReminder(itemKey: String): Boolean = withContext(Dispatchers.IO) {
+        if (reminderDao.get(profileId, itemKey) != null) {
+            reminderDao.delete(profileId, itemKey)
+            return@withContext false
+        }
+        val owned = vodDao.getItem(itemKey)
+        val reminder = upcoming.reminderFor(itemKey, profileId, owned) ?: return@withContext false
+        reminderDao.upsert(reminder)
+        if (owned == null) upcoming.rememberByName(itemKey)
+        true
+    }
 
     suspend fun toggleFavoriteChannel(channelKey: String): Boolean =
         withContext(Dispatchers.IO) {
@@ -159,6 +172,7 @@ internal class UserActivityStore(
                 ?.let { if (it.completed) it.nextEpisodeId else it.episodeId }
             val watchedAt = previous?.lastWatchedAtMs?.takeIf { shown == episode?.episodeId && shown != null }
             putFinished(item, target, next, previous, watchedAt ?: System.currentTimeMillis())
+            reminderDao.consume(profileId, item.itemKey, target?.seasonNumber ?: 0)
             if (previous?.completed != true) bumpVodAffinities(item, delta = 1.0f)
         } else {
             val before = if (episode != null) episodes.getOrNull(index - 1) else null
@@ -259,6 +273,7 @@ internal class UserActivityStore(
                 nextEpisodeTitle = nextEpisode?.title ?: carried?.nextEpisodeTitle.orEmpty(),
             ),
         )
+        reminderDao.consume(profileId, itemKey, seasonNumber)
         // Progress is saved every few seconds; taste is one signal per sitting, not one per save
         val newSitting = previous == null || previous.episodeId != episodeId ||
             nowMs - previous.lastWatchedAtMs > SITTING_GAP_MS

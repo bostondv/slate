@@ -1,6 +1,7 @@
 package com.slate.tv.domain
 
 import com.slate.tv.data.db.NextEpisodeEntity
+import com.slate.tv.data.db.ReminderEntity
 import com.slate.tv.data.db.UpcomingTitleEntity
 import com.slate.tv.data.db.VodItemEntity
 import kotlinx.datetime.DateTimeUnit
@@ -195,6 +196,72 @@ object UpcomingShelves {
             mediaType,
             cards,
         )
+    }
+
+    /**
+     * The titles asked to be reminded of: those the library has, newest first, then those out but not in it, then
+     * those still to come, soonest first. [owned] is by item key; [dueOnly] leaves out what there is no news of.
+     */
+    fun reminded(
+        mediaType: MediaType,
+        reminders: List<ReminderEntity>,
+        owned: Map<String, VodItemEntity>,
+        today: LocalDate,
+        dueOnly: Boolean,
+    ): ShelfRowModel? {
+        val now = today.toString()
+        fun arrived(it: ReminderEntity) = it.itemKey in owned && (it.season == 0 || it.releaseDate <= now)
+        fun rank(it: ReminderEntity) = when {
+            arrived(it) -> 0
+            it.releaseDate <= now -> 1
+            else -> 2
+        }
+        val cards = reminders
+            .filter { it.mediaType == mediaType.name && (!dueOnly || rank(it) < 2) }
+            .sortedWith { a, b ->
+                val byRank = rank(a).compareTo(rank(b))
+                when {
+                    byRank != 0 -> byRank
+                    rank(a) == 2 -> a.releaseDate.compareTo(b.releaseDate)
+                    else -> b.releaseDate.compareTo(a.releaseDate)
+                }
+            }
+            .map { reminderCard(it, owned[it.itemKey], today) }
+        if (cards.isEmpty()) return null
+        val series = mediaType == MediaType.SERIES
+        return posterRow(
+            if (series) "reminded_series" else "reminded_movies",
+            if (series) "Reminded series" else "Reminded movies",
+            mediaType,
+            cards,
+        )
+    }
+
+    private fun reminderCard(reminder: ReminderEntity, item: VodItemEntity?, today: LocalDate): MediaCardModel {
+        val day = parseDate(reminder.releaseDate)
+        val out = day == null || day <= today
+        val label = when {
+            reminder.season > 0 && out -> "Season ${reminder.season} is out"
+            reminder.season > 0 -> "Season ${reminder.season} · ${dayLabel(day!!, today)}"
+            item != null -> "Now available"
+            day == null || day < today -> "Not added yet"
+            else -> dayLabel(day, today)
+        }
+        val card = item?.let(::plainCard) ?: MediaCardModel(
+            itemKey = reminder.itemKey,
+            mediaType = if (reminder.mediaType == "SERIES") MediaType.SERIES else MediaType.MOVIE,
+            tmdbId = parseKey(reminder.itemKey)?.second,
+            title = reminder.title,
+            year = reminder.releaseYear,
+            rating = 0f,
+            runtime = 0,
+            posterUrl = reminder.posterUrl,
+            backdropUrl = "",
+            qualityBadge = "",
+            sourceCount = 0,
+            synopsis = "",
+        )
+        return card.copy(dateLabel = label, isReminded = true)
     }
 
     /** A playlist title on a shelf about dates: nothing about its copies or how far it was watched. */

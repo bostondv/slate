@@ -63,6 +63,7 @@ data class MediaCardModel(
     val certification: String = "",
     /** A day to show under the title: when it comes out, or when its next episode airs. "" for most cards. */
     val dateLabel: String = "",
+    val isReminded: Boolean = false,
 )
 
 data class LiveCardModel(
@@ -219,6 +220,9 @@ data class TitleDetailModel(
     /** A finished film, or a series finished to its last episode. */
     val isWatched: Boolean = false,
     val inContinueWatching: Boolean = false,
+    val isReminded: Boolean = false,
+    /** Not out yet, or a show with a new season on the way. */
+    val canRemind: Boolean = false,
 ) {
     val isUpcoming: Boolean get() = releaseDate.isNotEmpty()
 }
@@ -236,6 +240,8 @@ data class TitleState(
     val resumeEpisode: EpisodeModel? = null,
     /** Not in the playlist yet: there is nothing to play or mark, only a reminder to set. */
     val isUpcoming: Boolean = false,
+    val isReminded: Boolean = false,
+    val canRemind: Boolean = false,
 )
 
 enum class PersonRole { CAST, DIRECTOR, CREATOR }
