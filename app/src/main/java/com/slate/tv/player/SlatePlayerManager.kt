@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.slate.tv.data.remote.ExternalSubtitleResult
 import com.slate.tv.data.remote.StalkerClient
+import com.slate.tv.data.source.MediaSourceUri
 import com.slate.tv.data.remote.SubtitleClient
 import com.slate.tv.data.remote.providerErrorMessage
 import com.slate.tv.domain.MediaType
@@ -1321,7 +1322,7 @@ class SlatePlayerManager(
         resolveJob?.cancel()
         resolveJob = null
         val rawUrl = source.streamUrl
-        if (!rawUrl.startsWith("${StalkerClient.SCHEME}://")) {
+        if (!rawUrl.startsWith("${StalkerClient.SCHEME}://") && MediaSourceUri.parse(rawUrl) == null) {
             lastResolvedUrl = rawUrl
             onReady(rawUrl)
             return

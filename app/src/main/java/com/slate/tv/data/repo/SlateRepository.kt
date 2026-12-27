@@ -32,6 +32,7 @@ import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.source.MediaSourceAdapter
 import com.slate.tv.data.source.MediaSourceRegistry
 import com.slate.tv.data.source.MediaSourceUri
 import com.slate.tv.data.source.SourceProtocol
@@ -119,6 +120,7 @@ class SlateRepository(
         context: Context,
         db: SlateDatabase,
         httpClient: OkHttpClient,
+        sources: MediaSourceRegistry = MediaSourceRegistry(),
     ) : this(
         context = context,
         database = db,
@@ -128,6 +130,7 @@ class SlateRepository(
         tmdbSnapshotClient = TmdbSnapshotClient(context, httpClient),
         skipTimes = SkipTimesClient(httpClient),
         extrasClient = httpClient,
+        sources = sources,
     )
 
     private val playlistDao = database.playlistDao()
@@ -1738,6 +1741,10 @@ class SlateRepository(
                 ?: history?.takeUnless { it.isWatched(orderedEpisodes) }?.resumeEpisodeId()?.takeIf { it.isNotBlank() }?.let { epId ->
                     orderedEpisodes.firstOrNull { it.episodeId == epId }
                 }
+                // A source added since has its own episode ids, so go by the numbers
+                ?: history?.takeUnless { it.completed && it.nextEpisodeId.isBlank() }?.let { h ->
+                    orderedEpisodes.firstOrNull { h.isResumeNumber(it) }
+                }
                 ?: orderedEpisodes.firstOrNull()
 
             val nextEpisode = if (targetEpisode != null) {
@@ -1757,16 +1764,17 @@ class SlateRepository(
                 sourceOptions
             }
 
-            val startPos = if (
+            val localPos = if (
                 history != null &&
                 !history.completed &&
                 targetEpisode != null &&
-                history.episodeId == targetEpisode.episodeId
+                (history.episodeId == targetEpisode.episodeId || history.isResumeNumber(targetEpisode))
             ) {
                 history.positionMs
             } else {
                 0L
             }
+            val startPos = targetEpisode?.let { serverPosition(sources.first(), it.episodeId, history) } ?: localPos
 
             val epSubtitle = if (targetEpisode != null) {
                 "S${targetEpisode.seasonNumber} E${targetEpisode.episodeNumber} · ${targetEpisode.title}"
@@ -1791,7 +1799,8 @@ class SlateRepository(
                 tmdbId = vod.tmdbId,
             )
         } else {
-            val startPos = if (history != null && !history.completed) history.positionMs else 0L
+            val startPos = serverPosition(sources.first(), sources.first().streamId, history)
+                ?: if (history != null && !history.completed) history.positionMs else 0L
             val subtitle = listOfNotNull(
                 vod.releaseYear.takeIf { it > 0 }?.toString(),
                 vod.bestQualityLabel.takeIf { it.isNotBlank() },
@@ -2141,6 +2150,14 @@ class SlateRepository(
             val vod = vodDao.getItem(itemKey) ?: return@withContext
             val episodes = if (vod.mediaType == "SERIES") getSeriesEpisodes(itemKey).inOrder() else emptyList()
             activity.setWatched(vod, episode, watched, episodes)
+            if (sources.adapters.isNotEmpty()) {
+                scope.launch {
+                    val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@launch
+                    withSource(copy) { adapter, source ->
+                        adapter.setWatched(source, episode?.episodeId ?: copy.streamId, watched)
+                    }
+                }
+            }
             // The cached episodes say what had been watched
             seriesSeasonsCache.remove(itemKey)
             val row = watchHistoryDao.getForItem(profileId, itemKey)
@@ -2205,14 +2222,8 @@ class SlateRepository(
         if (sources.adapters.isEmpty()) return
         scope.launch {
             val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@launch
-            val source = playlistDao.getById(copy.playlistId) ?: return@launch
-            val adapter = sources[source.protocol] ?: return@launch
-            try {
+            withSource(copy) { adapter, source ->
                 adapter.reportProgress(source, episodeId.ifBlank { copy.streamId }, positionMs, durationMs)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Progress report failed: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -2222,6 +2233,40 @@ class SlateRepository(
         val ordered = seasons.entries.sortedBy { it.key }.flatMap { s -> s.value.sortedBy { it.episodeNumber } }
         val index = ordered.indexOfFirst { it.episodeId == episodeId }
         return if (index >= 0) ordered.getOrNull(index + 1) else null
+    }
+
+    private fun WatchHistoryEntity.isResumeNumber(episode: EpisodeModel): Boolean {
+        val season = if (completed) nextSeasonNumber else seasonNumber
+        val number = if (completed) nextEpisodeNumber else episodeNumber
+        return number > 0 && episode.seasonNumber == season && episode.episodeNumber == number
+    }
+
+    /**
+     * Where the personal source says [streamId] was left, when that is newer than this TV's history; null to
+     * go by the history. A server has one viewer, taken to be the first profile.
+     */
+    private suspend fun serverPosition(copy: VodSourceEntity, streamId: String, history: WatchHistoryEntity?): Long? {
+        if (profileId != ProfileEntity.DEFAULT_ID) return null
+        val state = withSource(copy) { adapter, source -> adapter.watchState(source, streamId) } ?: return null
+        if (state.updatedAtMs <= (history?.lastWatchedAtMs ?: 0L)) return null
+        return if (state.watched) 0L else state.positionMs
+    }
+
+    /** Runs [block] when [copy] is a personal source's. A server that can't be reached never stops the app. */
+    private suspend fun <T> withSource(
+        copy: VodSourceEntity,
+        block: suspend (MediaSourceAdapter, PlaylistConfigEntity) -> T,
+    ): T? {
+        val source = playlistDao.getById(copy.playlistId) ?: return null
+        val adapter = sources[source.protocol] ?: return null
+        return try {
+            block(adapter, source)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "${source.protocol} watch state failed: ${e.javaClass.simpleName}")
+            null
+        }
     }
 
     private fun WatchHistoryEntity.resumeEpisodeId() =
@@ -3066,7 +3111,9 @@ class SlateRepository(
                 "STALKER" -> runCatching {
                     stalkerClient.getSeriesInfo(playlist.id, playlist.host, playlist.username, source.streamId)
                 }.getOrNull()
-                else -> null
+                else -> this@SlateRepository.sources[playlist.protocol]?.let { adapter ->
+                    runCatching { adapter.seriesInfo(playlist, source.streamId) }.getOrNull()
+                }
             }
             if (info != null && info.seasons.isNotEmpty()) {
                 return info.seasons.mapValues { (_, eps) ->
