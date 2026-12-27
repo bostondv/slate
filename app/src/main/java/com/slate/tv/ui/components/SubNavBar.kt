@@ -16,9 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
@@ -30,8 +33,29 @@ data class SubNavTabItem<T>(
     val accentHex: Long? = null,
 )
 
+private fun Modifier.subNavScrim(canvas: Color, overHero: Boolean, solid: Boolean): Modifier = drawWithCache {
+    val brush = if (overHero && !solid) {
+        Brush.verticalGradient(
+            0f to canvas.copy(alpha = 0.92f),
+            0.48f to canvas.copy(alpha = 0.68f),
+            0.8f to canvas.copy(alpha = 0.24f),
+            1f to Color.Transparent,
+        )
+    } else {
+        null
+    }
+    onDrawBehind {
+        if (brush != null) {
+            drawRect(brush)
+        } else if (solid) {
+            drawRect(canvas)
+        }
+    }
+}
+
 /**
- * Screen header: the title with a quiet count, then one row of text tabs, on the bare canvas.
+ * Screen header: the title with a quiet count, then one row of text tabs, on the bare canvas
+ * (or over a flush-top hero with a top gradient scrim when [overHero] is true).
  * Up from content lands on the selected tab.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -44,12 +68,18 @@ fun <T> SubNavBar(
     selectedTab: T,
     onSelectTab: (T) -> Unit,
     statusCue: String = "",
+    overHero: Boolean = false,
+    solidBackdrop: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     val activeTabFocusRequester = remember { FocusRequester() }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .subNavScrim(colors.canvas, overHero = overHero, solid = solidBackdrop),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
