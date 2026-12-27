@@ -25,6 +25,8 @@ import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.source.MediaSourceRegistry
+import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.CatalogSubTab
@@ -82,6 +84,7 @@ internal class CatalogSyncer(
     private val appUpdatedMs: () -> Long,
     private val snapshotHttpClient: OkHttpClient = XtreamClient.defaultClient(),
     private val stalkerClient: StalkerClient = StalkerClient(),
+    private val sources: MediaSourceRegistry = MediaSourceRegistry(),
 ) {
     private val playlistDao = database.playlistDao()
     private val tmdbCatalogDao = database.tmdbCatalogDao()
@@ -231,6 +234,19 @@ internal class CatalogSyncer(
                     liveCounts[playlist.id] = m3u.channels.size
                     movies[playlist.id] = VodSection(m3u.movieCategories, m3u.movies)
                     series[playlist.id] = VodSection(m3u.seriesCategories, m3u.series)
+                } else if (playlist.protocol in SourceProtocol.PERSONAL) {
+                    // A source this build can't read (synced from a newer one) keeps the rows it has
+                    val adapter = sources[playlist.protocol] ?: throw IOException("No adapter for ${playlist.protocol}")
+                    stage(SourceProtocol.label(playlist.protocol), "Updating library…")
+                    val catalog = adapter.syncCatalog(playlist)
+                    movies[playlist.id] = VodSection(
+                        catalog.movieCategories,
+                        movieMatcher.matchAndCollapse(playlist.id, catalog.movies, prefLang, nowMs),
+                    )
+                    series[playlist.id] = VodSection(
+                        catalog.seriesCategories,
+                        seriesMatcher.matchAndCollapse(playlist.id, catalog.series, prefLang, nowMs),
+                    )
                 } else if (playlist.protocol == "STALKER") {
                     val failures = ArrayList<Throwable>()
                     fun <T> Result<T>.orRecord(label: String): T? {

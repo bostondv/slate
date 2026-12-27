@@ -118,7 +118,7 @@ fun QrSetupOverlay(
                     resetPinOf != null -> "Reset $resetPinOf's PIN"
                     isSmbMode -> "Network recording folder"
                     isBackupMode -> "Back up or restore"
-                    else -> "Add your playlist"
+                    else -> "Add your source"
                 }.uppercase(),
                 style = SlateTheme.typography.displayHero,
                 color = colors.inkPrimary,
@@ -131,7 +131,7 @@ fun QrSetupOverlay(
                     resetPinOf != null -> "Enter your playlist's password and a new PIN."
                     isSmbMode -> "Choose Network Folder, enter your Mac, PC or NAS share, and save."
                     isBackupMode -> "Choose Backup, then save or restore."
-                    else -> "Enter your playlist details and send them."
+                    else -> "Enter your source details and send them."
                 },
             )
             steps.forEachIndexed { index, step ->

@@ -9,6 +9,7 @@ import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
+import com.slate.tv.data.source.effectivePriority
 import com.slate.tv.domain.MatchedVodResult
 
 /** One playlist's freshly fetched movies or series. */
@@ -63,7 +64,7 @@ internal class CatalogWriter(private val database: SlateDatabase) {
     suspend fun writeVod(mediaType: String, fresh: Map<Long, VodSection>): Map<String, String> {
         if (fresh.isEmpty()) return emptyMap()
         val playlists = playlistDao.getAll().sortedWith(
-            compareByDescending<PlaylistConfigEntity> { it.isActive }.thenByDescending { it.priority }.thenBy { it.id },
+            compareByDescending<PlaylistConfigEntity> { it.isActive }.thenByDescending { it.effectivePriority }.thenBy { it.id },
         )
         val oldItems = vodDao.getAllByType(mediaType).associateBy { it.itemKey }
         val oldSources = vodDao.getAllSourcesByType(mediaType)

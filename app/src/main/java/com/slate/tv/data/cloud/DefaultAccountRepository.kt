@@ -446,8 +446,16 @@ class DefaultAccountRepository(
                 CloudCrypto.normaliseHost(it.host) == CloudCrypto.normaliseHost(host) && it.username == username.trim()
             }
         }
-        if (existing || canAddPlaylist()) return null
-        return "Your plan allows one playlist on this TV. Remove it first" +
+        return refusalUnless(existing)
+    }
+
+    /** As [refusalFor], for a personal source: [isSame] says whether a stored row is the one being sent. */
+    suspend fun refusalForSource(protocol: String, isSame: (PlaylistConfigEntity) -> Boolean): String? =
+        refusalUnless(database.playlistDao().getAll().any { it.protocol == protocol && isSame(it) })
+
+    private suspend fun refusalUnless(alreadyHere: Boolean): String? {
+        if (alreadyHere || canAddPlaylist()) return null
+        return "Your plan allows one source on this TV. Remove it first" +
             if (config.playStore) "." else ", or get Premium."
     }
 

@@ -1,0 +1,104 @@
+package com.slate.tv.data.source
+
+import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.data.db.VodCategoryEntity
+import com.slate.tv.domain.RawProviderVodEntry
+
+/** Values of [PlaylistConfigEntity.protocol]. */
+object SourceProtocol {
+    const val XTREAM = "XTREAM"
+    const val M3U = "M3U"
+    const val STALKER = "STALKER"
+    const val PLEX = "PLEX"
+    const val JELLYFIN = "JELLYFIN"
+    const val SMB = "SMB"
+
+    /** The viewer's own media, served through a [MediaSourceAdapter]; in the order setup lists them. */
+    val PERSONAL = listOf(PLEX, JELLYFIN, SMB)
+
+    fun label(protocol: String): String = when (protocol) {
+        PLEX -> "Plex"
+        JELLYFIN -> "Jellyfin"
+        SMB -> "Shared Folder (SMB)"
+        else -> protocol
+    }
+
+    /** Personal copies of a title win over IPTV copies. */
+    fun defaultPriority(protocol: String): Int = when (protocol) {
+        SMB -> 30
+        PLEX, JELLYFIN -> 20
+        else -> 0
+    }
+}
+
+/** A priority set on the source itself, else the one its kind has. */
+val PlaylistConfigEntity.effectivePriority: Int
+    get() = if (priority != 0) priority else SourceProtocol.defaultPriority(protocol)
+
+/** One input of a source's tab on the phone setup page. */
+data class SetupField(
+    val name: String,
+    val label: String,
+    val type: String = "text",
+    val required: Boolean = true,
+    val placeholder: String = "",
+)
+
+/**
+ * What a source holds, before catalogue matching. Entry ids must be stable between syncs, and a playable
+ * entry's stream URL is a [MediaSourceUri].
+ */
+data class SourceCatalog(
+    val movieCategories: List<VodCategoryEntity> = emptyList(),
+    val movies: List<RawProviderVodEntry> = emptyList(),
+    val seriesCategories: List<VodCategoryEntity> = emptyList(),
+    val series: List<RawProviderVodEntry> = emptyList(),
+)
+
+/** A personal media source. IPTV protocols keep their own clients. */
+interface MediaSourceAdapter {
+    /** One of [SourceProtocol.PERSONAL]. */
+    val protocol: String
+
+    /** The inputs its setup tab asks for. */
+    val setupFields: List<SetupField>
+
+    /** Whether [fields] describe the source already stored as [existing] (same [protocol]). */
+    fun isSameSource(existing: PlaylistConfigEntity, fields: Map<String, String>): Boolean
+
+    /** Signs in with [fields] and returns the source to store; id, name, language and priority are filled in by the caller. */
+    suspend fun connect(fields: Map<String, String>): PlaylistConfigEntity
+
+    /** Everything the source holds. Throws rather than return a partial list, which would drop titles. */
+    suspend fun syncCatalog(source: PlaylistConfigEntity): SourceCatalog
+
+    /** The playable address for the [MediaSourceUri.ref] of one of this source's entries. */
+    suspend fun resolvePlayback(source: PlaylistConfigEntity, ref: String): String
+
+    suspend fun reportProgress(source: PlaylistConfigEntity, streamId: String, positionMs: Long, durationMs: Long) {}
+}
+
+/** The adapters this build has; a source's setup tab shows only when its adapter is here. */
+class MediaSourceRegistry(adapters: List<MediaSourceAdapter> = emptyList()) {
+    private val byProtocol = adapters.associateBy { it.protocol }
+
+    val adapters: List<MediaSourceAdapter> = SourceProtocol.PERSONAL.mapNotNull { byProtocol[it] }
+
+    operator fun get(protocol: String): MediaSourceAdapter? = byProtocol[protocol]
+}
+
+/** `slate-source://<sourceId>/<ref>`: a stream only its adapter can turn into an address, just before playback. */
+data class MediaSourceUri(val sourceId: Long, val ref: String) {
+    override fun toString(): String = "$SCHEME$sourceId/$ref"
+
+    companion object {
+        private const val SCHEME = "slate-source://"
+
+        fun parse(url: String): MediaSourceUri? {
+            if (!url.startsWith(SCHEME)) return null
+            val rest = url.removePrefix(SCHEME)
+            val id = rest.substringBefore('/').toLongOrNull() ?: return null
+            return MediaSourceUri(id, rest.substringAfter('/', ""))
+        }
+    }
+}

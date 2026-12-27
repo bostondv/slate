@@ -72,7 +72,7 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 enum class SettingsSection(val label: String) {
-    PLAYLISTS("Playlists"),
+    PLAYLISTS("Sources"),
     ACCOUNT("Account and TVs"),
     PLAYBACK("Playback"),
     SUBTITLES("Subtitles and audio"),
@@ -315,11 +315,11 @@ fun SettingsScreen(
             val atPlaylistLimit = plan != null && plan.maxPlaylists > 0 && syncedCount >= plan.maxPlaylists
             rows += SettingRow(
                 key = "add",
-                label = "Add a playlist",
+                label = "Add a source",
                 value = if (atPlaylistLimit && canOfferPremium) "Premium" else "",
                 help = if (atPlaylistLimit && canOfferPremium) {
                     val max = plan.maxPlaylists
-                    "Your plan allows $max ${if (max == 1) "playlist" else "playlists"}. Upgrade to Premium for unlimited playlists."
+                    "Your plan allows $max ${if (max == 1) "source" else "sources"}. Upgrade to Premium for unlimited sources."
                 } else {
                     "Scan a code with your phone and enter the details there."
                 },
@@ -349,7 +349,7 @@ fun SettingsScreen(
                         key = "get_premium",
                         label = "Get Premium",
                         value = plan.price?.yearly.orEmpty(),
-                        help = "Up to 5 TVs, unlimited playlists, and encrypted sync between TVs.",
+                        help = "Up to 5 TVs, unlimited sources, and encrypted sync between TVs.",
                     ) {
                         returnKey = "get_premium"
                         onOpenPremium(PremiumFeature.GENERAL)
@@ -376,7 +376,7 @@ fun SettingsScreen(
                         else -> "Premium"
                     },
                     help = if (!plan.premium && canOfferPremium) {
-                        "Upgrade to Slate Premium for up to 5 TVs, unlimited playlists, and sync."
+                        "Upgrade to Slate Premium for up to 5 TVs, unlimited sources, and sync."
                     } else {
                         plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }.orEmpty()
                     },
