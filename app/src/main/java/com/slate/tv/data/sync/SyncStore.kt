@@ -559,7 +559,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             com.slate.tv.data.remote.StalkerClient.normalizePortalUrl(p.host),
             com.slate.tv.data.remote.StalkerClient.normalizeMac(p.username).ifEmpty { p.username.trim() },
         )
-        SourceProtocol.PLEX, SourceProtocol.JELLYFIN ->
+        SourceProtocol.PLEX, SourceProtocol.JELLYFIN, SourceProtocol.EMBY ->
             CloudCrypto.mergeId(p.protocol.lowercase(), p.host, p.username)
         SourceProtocol.SMB -> CloudCrypto.mergeId("smb", p.host, CloudCrypto.join(p.username, p.extraConfigJson))
         else -> CloudCrypto.mergeId("xtream", XtreamClient.normalizeHost(p.host), p.username)

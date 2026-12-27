@@ -16,13 +16,15 @@ object SourceProtocol {
     const val PLEX = "PLEX"
     const val JELLYFIN = "JELLYFIN"
     const val SMB = "SMB"
+    const val EMBY = "EMBY"
 
     /** The viewer's own media, served through a [MediaSourceAdapter]; in the order setup lists them. */
-    val PERSONAL = listOf(PLEX, JELLYFIN, SMB)
+    val PERSONAL = listOf(PLEX, JELLYFIN, EMBY, SMB)
 
     fun label(protocol: String): String = when (protocol) {
         PLEX -> "Plex"
         JELLYFIN -> "Jellyfin"
+        EMBY -> "Emby"
         SMB -> "Shared Folder (SMB)"
         else -> protocol
     }
@@ -30,7 +32,7 @@ object SourceProtocol {
     /** Personal copies of a title win over IPTV copies. */
     fun defaultPriority(protocol: String): Int = when (protocol) {
         SMB -> 30
-        PLEX, JELLYFIN -> 20
+        PLEX, JELLYFIN, EMBY -> 20
         else -> 0
     }
 }

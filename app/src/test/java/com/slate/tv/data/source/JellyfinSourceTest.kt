@@ -32,7 +32,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /** A tiny Jellyfin server on localhost: a film library, a show library with two episodes and one Live TV channel. */
-private class FakeJellyfin : NanoHTTPD("127.0.0.1", 0) {
+internal class FakeJellyfin(
+    /** Whether a call's headers carry the token; Emby sends it its own way. */
+    private val authorised: (Map<String, String>) -> Boolean = { "Token=\"$TOKEN\"" in it["authorization"].orEmpty() },
+) : NanoHTTPD("127.0.0.1", 0) {
     val host get() = "http://127.0.0.1:$listeningPort"
 
     /** Every call that changes something on the server: method, path and what matters of the body. */
@@ -56,7 +59,7 @@ private class FakeJellyfin : NanoHTTPD("127.0.0.1", 0) {
             "Users/AuthenticateWithQuickConnect" ->
                 return if (json?.optString("Secret") == "shh") signedIn() else refused()
         }
-        if ("Token=\"$TOKEN\"" !in session.headers["authorization"].orEmpty()) return refused()
+        if (!authorised(session.headers)) return refused()
         return when {
             path == "Users/u1/Views" -> listing(view("films", "movies"), view("shows", "tvshows"), view("songs", "music"))
             path == "Users/u1/Items" -> when (session.parameters["ParentId"]?.first()) {
