@@ -47,9 +47,9 @@ flowchart TD
 
 | Package | Responsibility | Must NOT Do |
 | :--- | :--- | :--- |
-| `data/remote` | Streaming HTTP/JSON/XMLTV/M3U/Stalker/Subtitle clients (`XtreamClient`, `StalkerClient`, `TmdbSnapshotClient`, `XmltvParser`, `SubtitleClient`, `LocalQrSetupServer`) | Hold UI state, write directly to Room, or buffer multi-MB payloads in RAM |
-| `data/cloud` | Account server client, protocol cryptography, entitlement check, linking, free-tier check (`AccountRepository`; contract: the server's `PROTOCOL.md`) | Block the UI, fail anything because the server is down, or send playlist details unencrypted |
-| `data/sync` | `SyncEngine`/`SyncStore` (account sync over portable keys, state in `sync_state`), encrypted backup, Trakt | Delete local data on a first link |
+| `data/remote` | Streaming HTTP/JSON/XMLTV/M3U/Stalker/Subtitle clients (`XtreamClient`, `StalkerClient`, `TmdbSnapshotClient`, `XmltvParser`, `SubtitleClient`, `LocalQrSetupServer`). All but `LocalQrSetupServer` are in `:slate-core` over Ktor; `:app` and `jvmMain` add `OkHttpClient` factories under the same names | Hold UI state, write directly to Room, or buffer multi-MB payloads in RAM |
+| `data/cloud` | Account server client, protocol cryptography, entitlement check, linking, free-tier check (`AccountRepository`; contract: the server's `PROTOCOL.md`). Protocol crypto, entitlement check and transport are in `:slate-core` (Apple AES-GCM and P-256 are not implemented yet) | Block the UI, fail anything because the server is down, or send playlist details unencrypted |
+| `data/sync` | `SyncEngine`/`SyncStore` (account sync over portable keys, state in `sync_state`), encrypted backup, Trakt. The engine and backup codec are in `:slate-core`; `SyncStore` implements `SyncRecords` and Room's `SyncDao` implements `SyncLedger` | Delete local data on a first link |
 | `data/db` | Room `SlateDatabase` (WAL + FTS4), DAOs, schema exports (`app/schemas/`); entity classes live in `:slate-core` | Perform network I/O or UI formatting |
 | `data/repo` | `SlateRepository`, `CatalogSyncer`, `UserActivityStore` — single source of truth & sync orchestration | Expose raw DAOs to UI or block main thread |
 | `data/sync` | Encrypted `.slate` household backup/restore (`AES-256-GCM` + `PBKDF2WithHmacSHA256`) | Transmit credentials unencrypted or to third-party servers |

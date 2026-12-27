@@ -9,7 +9,7 @@ import com.slate.tv.domain.ExternalIds
 import com.slate.tv.domain.RawProviderVodEntry
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
-import org.json.JSONObject
+import com.slate.tv.core.JSONObject
 
 /**
  * Movies and shows of a Plex Media Server, reached by its address and an `X-Plex-Token`. Entry and episode

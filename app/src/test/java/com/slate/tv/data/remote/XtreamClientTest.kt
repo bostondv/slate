@@ -1,18 +1,16 @@
 package com.slate.tv.data.remote
 
+import kotlinx.io.writeString
+import kotlinx.io.Buffer
 import kotlinx.coroutines.test.runTest
-import org.json.JSONArray
-import org.json.JSONObject
-import org.json.JSONTokener
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.ByteArrayInputStream
-import java.io.InputStream
 import java.nio.charset.StandardCharsets
 
 class XtreamClientTest {
 
-    private val client = XtreamClient(cursorFactory = { OrgJsonCursor(it) })
+    private val client = XtreamClient()
 
     @Test
     fun `parses live streams from JSON array with standard fields`() = runTest {
@@ -33,7 +31,7 @@ class XtreamClientTest {
 
         val items = mutableListOf<XtreamLiveStream>()
         client.streamLiveStreamsFromStream(
-            inputStream = ByteArrayInputStream(json.toByteArray(StandardCharsets.UTF_8)),
+            inputStream = Buffer().apply { writeString(json) },
             baseHost = "http://provider.example:8080",
             username = "alice",
             password = "secret",
@@ -71,7 +69,7 @@ class XtreamClientTest {
 
         val items = mutableListOf<XtreamLiveStream>()
         client.streamLiveStreamsFromStream(
-            inputStream = ByteArrayInputStream(json.toByteArray(StandardCharsets.UTF_8)),
+            inputStream = Buffer().apply { writeString(json) },
             baseHost = "https://cinder.example",
             username = "bob",
             password = "pw",
@@ -105,10 +103,10 @@ class XtreamClientTest {
         """.trimIndent()
 
         val fromObj = client.parseCategoriesFromStream(
-            ByteArrayInputStream(objectMapJson.toByteArray(StandardCharsets.UTF_8)),
+            Buffer().apply { writeString(objectMapJson) },
         )
         val fromArr = client.parseCategoriesFromStream(
-            ByteArrayInputStream(arrayJson.toByteArray(StandardCharsets.UTF_8)),
+            Buffer().apply { writeString(arrayJson) },
         )
 
         assertEquals(2, fromObj.size)
@@ -154,116 +152,5 @@ class XtreamClientTest {
 
         assertEquals("MOVIE", entries[3].mediaKind)
         assertEquals("Cinema", entries[3].groupTitle)
-    }
-
-    private class OrgJsonCursor(inputStream: InputStream) : JsonCursor {
-        private sealed class Frame
-        private class RootFrame(val value: Any?, var consumed: Boolean = false) : Frame()
-        private class ArrayFrame(val array: JSONArray, var idx: Int = 0) : Frame()
-        private class ObjectFrame(
-            val obj: JSONObject,
-            val keys: List<String>,
-            var idx: Int = 0,
-            var expectingValue: Boolean = false,
-        ) : Frame()
-
-        private val stack = ArrayDeque<Frame>()
-
-        init {
-            val text = inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
-            val root = JSONTokener(text).nextValue()
-            stack.addLast(RootFrame(root))
-        }
-
-        override fun peek(): CursorToken {
-            val top = stack.lastOrNull() ?: return CursorToken.END_DOCUMENT
-            return when (top) {
-                is RootFrame -> if (top.consumed) CursorToken.END_DOCUMENT else tokenOf(top.value)
-                is ArrayFrame -> if (top.idx < top.array.length()) tokenOf(top.array.get(top.idx)) else CursorToken.END_ARRAY
-                is ObjectFrame -> when {
-                    !top.expectingValue -> if (top.idx < top.keys.size) CursorToken.NAME else CursorToken.END_OBJECT
-                    else -> tokenOf(top.obj.get(top.keys[top.idx]))
-                }
-            }
-        }
-
-        override fun beginArray() {
-            val arr = consumeValue() as JSONArray
-            stack.addLast(ArrayFrame(arr))
-        }
-
-        override fun endArray() {
-            check(stack.removeLast() is ArrayFrame)
-        }
-
-        override fun beginObject() {
-            val obj = consumeValue() as JSONObject
-            val keys = buildList {
-                val it = obj.keys()
-                while (it.hasNext()) add(it.next())
-            }
-            stack.addLast(ObjectFrame(obj, keys))
-        }
-
-        override fun endObject() {
-            check(stack.removeLast() is ObjectFrame)
-        }
-
-        override fun hasNext(): Boolean = when (val top = stack.lastOrNull()) {
-            is ArrayFrame -> top.idx < top.array.length()
-            is ObjectFrame -> top.idx < top.keys.size
-            else -> false
-        }
-
-        override fun nextName(): String {
-            val top = stack.last() as ObjectFrame
-            top.expectingValue = true
-            return top.keys[top.idx]
-        }
-
-        override fun nextString(): String {
-            val v = consumeValue()
-            return if (v == null || v === JSONObject.NULL) "" else v.toString()
-        }
-
-        override fun nextLong(): Long = (consumeValue() as Number).toLong()
-
-        override fun nextDouble(): Double = (consumeValue() as Number).toDouble()
-
-        override fun nextBoolean(): Boolean = consumeValue() as Boolean
-
-        override fun nextNull() {
-            consumeValue()
-        }
-
-        override fun skipValue() {
-            consumeValue()
-        }
-
-        override fun close() = Unit
-
-        private fun consumeValue(): Any? {
-            return when (val top = stack.last()) {
-                is RootFrame -> {
-                    top.consumed = true
-                    top.value
-                }
-                is ArrayFrame -> top.array.get(top.idx++)
-                is ObjectFrame -> {
-                    check(top.expectingValue)
-                    top.expectingValue = false
-                    top.obj.get(top.keys[top.idx++])
-                }
-            }
-        }
-
-        private fun tokenOf(v: Any?): CursorToken = when {
-            v == null || v === JSONObject.NULL -> CursorToken.NULL
-            v is JSONArray -> CursorToken.BEGIN_ARRAY
-            v is JSONObject -> CursorToken.BEGIN_OBJECT
-            v is Boolean -> CursorToken.BOOLEAN
-            v is Number -> CursorToken.NUMBER
-            else -> CursorToken.STRING
-        }
     }
 }

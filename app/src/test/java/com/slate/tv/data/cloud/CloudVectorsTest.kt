@@ -1,6 +1,7 @@
 package com.slate.tv.data.cloud
 
-import org.json.JSONObject
+import com.slate.tv.core.EcKeyPair
+import com.slate.tv.core.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -11,7 +12,6 @@ import org.robolectric.annotation.Config
 import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
-import java.security.KeyPair
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPrivateKeySpec
@@ -70,7 +70,7 @@ class CloudVectorsTest {
                 parameters.getParameterSpec(ECParameterSpec::class.java),
             ),
         )
-        val pair = KeyPair(CloudCrypto.decodePublicKey(CloudCrypto.unb64(wrap.getString("tv_public_key"))), private)
+        val pair = EcKeyPair(CloudCrypto.unb64(wrap.getString("tv_public_key")), private)
         val secret = CloudCrypto.unwrapSecret(pair, wrap.getString("code"), CloudCrypto.unb64(wrap.getString("wrapped")))
         assertEquals(wrap.getString("household_secret_hex"), CloudCrypto.hex(secret))
     }

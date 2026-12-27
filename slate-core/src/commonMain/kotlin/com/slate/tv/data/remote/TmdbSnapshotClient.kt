@@ -1,27 +1,22 @@
 package com.slate.tv.data.remote
 
-import android.content.Context
-import android.util.JsonReader
-import android.util.JsonToken
-import android.util.Log
-import com.slate.tv.BuildConfig
+import com.slate.tv.core.JSONObject
+import com.slate.tv.core.JsonReader
+import com.slate.tv.core.JsonToken
+import com.slate.tv.core.asSource
+import com.slate.tv.core.gunzipIfNeeded
+import com.slate.tv.core.platformHttpClient
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.domain.CatalogSource
-import com.slate.tv.domain.current
 import com.slate.tv.domain.TitleNormalizer
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.BufferedReader
-import java.io.FileNotFoundException
-import java.io.IOException
-import java.io.InputStream
-import java.io.InputStreamReader
-import java.nio.charset.StandardCharsets
-import java.util.Locale
-import java.util.zip.GZIPInputStream
+import kotlinx.io.Source
 
 data class TmdbDetailResult(
     val overview: String,
@@ -31,86 +26,79 @@ data class TmdbDetailResult(
 )
 
 class TmdbSnapshotClient(
-    private val context: Context,
-    private val okHttpClient: OkHttpClient = XtreamClient.defaultClient(),
+    private val http: HttpClient = platformHttpClient(15_000, 90_000, 240_000),
+    private val openAsset: (String) -> Source? = { null },
+    private val defaultSnapshotUrl: String = "",
+    private val defaultApiKey: String = "",
+    private val warn: (String) -> Unit = {},
+    private val buildSource: CatalogSource = CatalogSource.TVDB,
 ) {
     /**
-     * Streams gzipped `catalog.json.gz` from `BuildConfig.SNAPSHOT_URL` in 500-row batches.
+     * Streams gzipped `catalog.json.gz` from the build's snapshot address in 500-row batches.
      * Falls back to the seed bundled in assets if offline or URL is unavailable.
      */
     suspend fun streamCatalogSnapshot(
-        snapshotUrl: String = BuildConfig.SNAPSHOT_URL,
+        snapshotUrl: String = defaultSnapshotUrl,
         batchSize: Int = DEFAULT_BATCH_SIZE,
         onBatch: suspend (List<TmdbCatalogEntity>) -> Unit,
     ): Int {
         if (snapshotUrl.isNotBlank()) {
             try {
-                val request = Request.Builder()
-                    .url(snapshotUrl)
-                    .header("User-Agent", "SLATE-TV/0.1")
-                    .get()
-                    .build()
-                okHttpClient.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val body = response.body ?: throw IOException("Empty snapshot body")
-                        return parseSnapshotStream(body.byteStream(), batchSize, onBatch)
+                val count = http.prepareGet(snapshotUrl) { header("User-Agent", "SLATE-TV/0.1") }.execute { response ->
+                    if (response.status.isSuccess()) {
+                        parseSnapshotStream(response.bodyAsChannel().asSource(), batchSize, onBatch)
+                    } else {
+                        null
                     }
                 }
+                if (count != null) return count
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Snapshot download failed (${e.javaClass.simpleName}); using bundled seed")
+                warn("Snapshot download failed (${e::class.simpleName}); using bundled seed")
             }
         }
 
-        openSeed(CatalogSource.current.seedAsset)?.use { return parseSnapshotStream(it, batchSize, onBatch) }
-        Log.e(TAG, "No bundled catalog seed in APK; titles cannot be matched")
+        openSeed(buildSource.seedAsset)?.use { return parseSnapshotStream(it, batchSize, onBatch) }
+        warn("No bundled catalog seed in APK; titles cannot be matched")
         return 0
     }
 
     /** Ratings for this build's catalogue: the hosted file when [url] is given and works, else the bundled one. */
-    fun loadRatings(source: CatalogSource = CatalogSource.current, url: String = ""): TitleRatings {
+    suspend fun loadRatings(source: CatalogSource = buildSource, url: String = ""): TitleRatings {
         if (source.ratingsAsset.isEmpty()) return TitleRatings.NONE
         if (url.isNotBlank()) {
             try {
-                val request = Request.Builder().url(url).header("User-Agent", "SLATE-TV/0.1").get().build()
-                okHttpClient.newCall(request).execute().use { response ->
-                    val body = response.body
-                    if (response.isSuccessful && body != null) return TitleRatings.parse(unzipped(body.byteStream()))
+                val downloaded = http.prepareGet(url) { header("User-Agent", "SLATE-TV/0.1") }.execute { response ->
+                    if (response.status.isSuccess()) {
+                        TitleRatings.parse(response.bodyAsChannel().asSource().gunzipIfNeeded())
+                    } else {
+                        null
+                    }
                 }
+                if (downloaded != null) return downloaded
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Ratings download failed (${e.javaClass.simpleName}); using the bundled ones")
+                warn("Ratings download failed (${e::class.simpleName}); using the bundled ones")
             }
         }
-        return openSeed(source.ratingsAsset)?.use { TitleRatings.parse(unzipped(it)) } ?: TitleRatings.NONE
+        return openSeed(source.ratingsAsset)?.use { TitleRatings.parse(it.gunzipIfNeeded()) } ?: TitleRatings.NONE
     }
 
     /**
      * AAPT decompresses `.gz` assets at build time and drops the suffix, so the packaged name usually ends in
-     * `.json`; [unzipped] copes with either.
+     * `.json`; callers unzip only what is still zipped.
      */
-    internal fun openSeed(asset: String): InputStream? =
-        listOf(asset, asset.removeSuffix(".gz")).firstNotNullOfOrNull { name ->
-            try {
-                context.assets.open(name)
-            } catch (_: FileNotFoundException) {
-                null
-            }
-        }
-
-    internal fun unzipped(rawStream: InputStream): InputStream {
-        val buffered = BufferedInputStream(rawStream, 32 * 1024)
-        return if (isGzip(buffered)) GZIPInputStream(buffered, 32 * 1024) else buffered
-    }
+    fun openSeed(asset: String): Source? = openAsset(asset) ?: openAsset(asset.removeSuffix(".gz"))
 
     suspend fun parseSnapshotStream(
-        rawStream: InputStream,
+        rawStream: Source,
         batchSize: Int = DEFAULT_BATCH_SIZE,
         onBatch: suspend (List<TmdbCatalogEntity>) -> Unit,
     ): Int {
         var totalCount = 0
-        JsonReader(BufferedReader(InputStreamReader(unzipped(rawStream), StandardCharsets.UTF_8))).use { reader ->
-            reader.isLenient = true
+        JsonReader(rawStream.gunzipIfNeeded()).use { reader ->
             when (reader.peek()) {
                 JsonToken.BEGIN_ARRAY -> {
                     totalCount += readCatalogArray(reader, defaultMediaType = null, batchSize, onBatch)
@@ -142,10 +130,10 @@ class TmdbSnapshotClient(
     /**
      * Lazy detail fetch against TMDB v3 API (supports both v3 api_key and v4 Bearer token).
      */
-    fun fetchDetail(
+    suspend fun fetchDetail(
         tmdbId: Int,
         mediaType: String,
-        apiKey: String = BuildConfig.TMDB_API_KEY,
+        apiKey: String = defaultApiKey,
     ): TmdbDetailResult? {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isEmpty() || !CatalogSource.isTmdbId(tmdbId)) return null
@@ -161,18 +149,12 @@ class TmdbSnapshotClient(
             }
         }
 
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .get()
-        if (isBearerToken) {
-            reqBuilder.header("Authorization", "Bearer $trimmedKey")
-        }
-
         return try {
-            okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val jsonText = response.body?.string() ?: return null
+            val response = http.prepareGet(url) {
+                header("Accept", "application/json")
+                if (isBearerToken) header("Authorization", "Bearer $trimmedKey")
+            }.execute { response -> if (response.status.isSuccess()) response.bodyAsText() else null }
+            response?.let { jsonText ->
                 val json = JSONObject(jsonText)
 
                 val overview = json.optString("overview", "").trim()
@@ -206,6 +188,8 @@ class TmdbSnapshotClient(
                     runtime = runtime,
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -277,7 +261,7 @@ class TmdbSnapshotClient(
             when (reader.nextName()) {
                 "tmdbId", "tmdb_id", "id" -> tmdbId = reader.readIntSafe()
                 "mediaType", "media_type", "type", "t" -> {
-                    val raw = reader.readStringSafe().uppercase(Locale.US)
+                    val raw = reader.readStringSafe().uppercase()
                     mediaType = when (raw) {
                         "TV", "SERIES", "S" -> "SERIES"
                         else -> "MOVIE"
@@ -388,16 +372,7 @@ class TmdbSnapshotClient(
         return fallback
     }
 
-    private fun isGzip(buffered: BufferedInputStream): Boolean {
-        buffered.mark(2)
-        val b1 = buffered.read()
-        val b2 = buffered.read()
-        buffered.reset()
-        return b1 == 0x1F && b2 == 0x8B
-    }
-
     companion object {
-        private const val TAG = "TmdbSnapshotClient"
         const val DEFAULT_BATCH_SIZE = 500
     }
 }
@@ -408,7 +383,7 @@ private fun JsonReader.readStringSafe(): String {
             nextNull()
             ""
         }
-        JsonToken.STRING, JsonToken.NUMBER -> nextString().orEmpty()
+        JsonToken.STRING, JsonToken.NUMBER -> nextString()
         JsonToken.BOOLEAN -> nextBoolean().toString()
         else -> {
             skipValue()
@@ -468,7 +443,7 @@ private fun JsonReader.readIntCsvSafe(): String {
             nextNull()
             ""
         }
-        JsonToken.STRING -> nextString().orEmpty()
+        JsonToken.STRING -> nextString()
         JsonToken.BEGIN_ARRAY -> {
             val sb = StringBuilder()
             beginArray()

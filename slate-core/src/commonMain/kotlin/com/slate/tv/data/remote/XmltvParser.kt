@@ -1,32 +1,27 @@
 package com.slate.tv.data.remote
 
-import android.util.Xml
+import com.slate.tv.core.XmlPullParser
+import com.slate.tv.core.asSource
+import com.slate.tv.core.gunzipIfNeeded
+import com.slate.tv.core.platformHttpClient
 import com.slate.tv.data.db.EpgProgrammeEntity
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.xmlpull.v1.XmlPullParser
 import com.slate.tv.domain.TextCleaner
-import java.io.BufferedInputStream
-import java.io.IOException
-import java.io.InputStream
-import java.io.InputStreamReader
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
-import java.time.LocalDateTime
-import java.time.YearMonth
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.zip.GZIPInputStream
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.isSuccess
+import kotlinx.datetime.Clock
+import kotlinx.io.IOException
+import kotlinx.io.Source
 
 class XmltvParser(
-    private val okHttpClient: OkHttpClient = XtreamClient.defaultClient(),
-    private val parserFactory: () -> XmlPullParser = { Xml.newPullParser() },
+    private val http: HttpClient = platformHttpClient(15_000, 90_000, 240_000),
 ) {
     suspend fun fetchAndParse(
         xmltvUrl: String,
         activeChannelIds: Set<String>,
-        nowEpochMs: Long = System.currentTimeMillis(),
+        nowEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
         batchSize: Int = DEFAULT_BATCH_SIZE,
         movieMatcher: ((String) -> Pair<Int, String>?)? = null,
         catchUpChannelIds: Set<String> = emptySet(),
@@ -34,19 +29,12 @@ class XmltvParser(
     ): Int {
         if (xmltvUrl.isBlank() || activeChannelIds.isEmpty()) return 0
 
-        val request = Request.Builder()
-            .url(xmltvUrl)
-            .header("User-Agent", "SLATE-TV/0.1")
-            .get()
-            .build()
-
-        okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("XMLTV download failed (${response.code})")
+        return http.prepareGet(xmltvUrl) { header("User-Agent", "SLATE-TV/0.1") }.execute { response ->
+            if (!response.status.isSuccess()) {
+                throw IOException("XMLTV download failed (${response.status.value})")
             }
-            val body = response.body ?: throw IOException("Empty XMLTV response")
-            return parseStream(
-                inputStream = body.byteStream(),
+            parseStream(
+                source = response.bodyAsChannel().asSource(),
                 activeChannelIds = activeChannelIds,
                 nowEpochMs = nowEpochMs,
                 batchSize = batchSize,
@@ -58,9 +46,9 @@ class XmltvParser(
     }
 
     suspend fun parseStream(
-        inputStream: InputStream,
+        source: Source,
         activeChannelIds: Set<String>,
-        nowEpochMs: Long = System.currentTimeMillis(),
+        nowEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
         batchSize: Int = DEFAULT_BATCH_SIZE,
         movieMatcher: ((String) -> Pair<Int, String>?)? = null,
         catchUpChannelIds: Set<String> = emptySet(),
@@ -73,17 +61,11 @@ class XmltvParser(
         val catchUpWindowStartMs = nowEpochMs - CATCH_UP_PAST_WINDOW_MS
         val windowEndMs = nowEpochMs + FUTURE_WINDOW_MS
 
-        val buffered = BufferedInputStream(inputStream, 16 * 1024)
-        val effectiveStream = if (isGzipStream(buffered)) GZIPInputStream(buffered, 16 * 1024) else buffered
-
-        val parser = parserFactory()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(InputStreamReader(effectiveStream, StandardCharsets.UTF_8))
+        val parser = XmlPullParser(source.gunzipIfNeeded())
 
         // The same titles air on many channels all day, so clean and match each one once
-        val titles = object : LinkedHashMap<String, CleanTitle>(1024, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CleanTitle>?) = size > TITLE_CACHE_SIZE
-        }
+        // Least recently used first
+        val titles = LinkedHashMap<String, CleanTitle>(1024)
 
         var batch = ArrayList<EpgProgrammeEntity>(batchSize)
         var totalInserted = 0
@@ -103,9 +85,9 @@ class XmltvParser(
                 XmlPullParser.START_TAG -> {
                     val tag = parser.name.orEmpty()
                     if (tag == "programme") {
-                        val channel = parser.getAttributeValue(null, "channel")?.trim().orEmpty()
-                        val startRaw = parser.getAttributeValue(null, "start").orEmpty()
-                        val stopRaw = parser.getAttributeValue(null, "stop").orEmpty()
+                        val channel = parser.getAttributeValue("channel")?.trim().orEmpty()
+                        val startRaw = parser.getAttributeValue("start").orEmpty()
+                        val stopRaw = parser.getAttributeValue("stop").orEmpty()
 
                         if (channel.isNotEmpty() && channel in activeChannelIds) {
                             val startMs = parseXmltvTimestamp(startRaw)
@@ -131,7 +113,7 @@ class XmltvParser(
                     } else if (inTargetProgramme) {
                         activeTag = tag
                         if (tag == "icon") {
-                            val src = parser.getAttributeValue(null, "src").orEmpty()
+                            val src = parser.getAttributeValue("src").orEmpty()
                             if (src.isNotBlank() && currentIcon.isEmpty()) {
                                 currentIcon = src
                             }
@@ -157,10 +139,12 @@ class XmltvParser(
                     val tag = parser.name.orEmpty()
                     if (tag == "programme") {
                         if (inTargetProgramme && currentTitle.isNotBlank()) {
-                            val title = titles.getOrPut(currentTitle) {
+                            val title = titles.remove(currentTitle) ?: run {
                                 val cleaned = cleanText(currentTitle)
                                 CleanTitle(cleaned, if (cleaned.isBlank()) null else movieMatcher?.invoke(cleaned))
                             }
+                            titles[currentTitle] = title
+                            if (titles.size > TITLE_CACHE_SIZE) titles.remove(titles.keys.first())
                             if (title.text.isNotBlank()) {
                                 batch.add(
                                     EpgProgrammeEntity(
@@ -199,14 +183,6 @@ class XmltvParser(
 
     private class CleanTitle(val text: String, val movie: Pair<Int, String>?)
 
-    private fun isGzipStream(buffered: BufferedInputStream): Boolean {
-        buffered.mark(2)
-        val b1 = buffered.read()
-        val b2 = buffered.read()
-        buffered.reset()
-        return b1 == 0x1F && b2 == 0x8B
-    }
-
     companion object {
         const val DEFAULT_BATCH_SIZE = 500
         private const val TITLE_CACHE_SIZE = 8_192
@@ -215,11 +191,8 @@ class XmltvParser(
         private const val FUTURE_WINDOW_MS = 48L * 3600L * 1000L
         private const val DEFAULT_DURATION_MS = 30L * 60L * 1000L
 
-        private val COMPACT_DT_14 = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
-        private val COMPACT_DT_12 = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
-
         /** Runs the clean-up patterns only on text that has something for them to change. */
-        internal fun cleanText(raw: String): String =
+        fun cleanText(raw: String): String =
             if (isPlain(raw)) raw.trim() else TextCleaner.clean(cleanEpgText(raw))
 
         /** ASCII, no run of spaces, and no doubled full stop. */
@@ -258,14 +231,24 @@ class XmltvParser(
             val second = number(12, 14)
             val zoneHour = number(16, 18)
             val zoneMinute = number(18, 20)
-            if (year < 1970 || month !in 1..12 || day !in 1..28 && (day < 1 || day > YearMonth.of(year, month).lengthOfMonth())) return -1L
+            if (year < 1970 || month !in 1..12 || day !in 1..28 && (day < 1 || day > daysInMonth(year, month))) return -1L
             if (hour !in 0..23 || minute !in 0..59 || second !in 0..59 || zoneHour !in 0..17 || zoneMinute !in 0..59) return -1L
+            val offset = (zoneHour * 60 + zoneMinute) * if (raw[15] == '-') -1 else 1
+            return epochMs(year, month, day, hour, minute, second, offset * 60)
+        }
+
+        private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+            2 -> if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) 29 else 28
+            4, 6, 9, 11 -> 30
+            else -> 31
+        }
+
+        private fun epochMs(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int, offsetSeconds: Int): Long {
             // Days since 1970-01-01, counting years from March so a leap day comes last
             val y = if (month <= 2) year - 1 else year
             val dayOfYear = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
             val days = 365L * y + y / 4 - y / 100 + y / 400 + dayOfYear - 719_468L
-            val offset = (zoneHour * 60 + zoneMinute) * if (raw[15] == '-') -1 else 1
-            return ((days * 1_440L + hour * 60 + minute - offset) * 60L + second) * 1_000L
+            return ((days * 1_440L + hour * 60 + minute) * 60L + second - offsetSeconds) * 1_000L
         }
 
         fun parseXmltvTimestamp(raw: String): Long {
@@ -274,21 +257,23 @@ class XmltvParser(
             if (cleaned.length < 12) return 0L
 
             val parts = cleaned.split(Regex("""\s+"""), limit = 2)
-            val dtDigits = parts[0].filter { it.isDigit() }
-            if (dtDigits.length < 12) return 0L
+            val digits = parts[0].filter { it in '0'..'9' }
+            if (digits.length < 12) return 0L
+            fun number(from: Int, until: Int) = digits.substring(from, until).toInt()
 
-            val localDateTime = try {
-                if (dtDigits.length >= 14) {
-                    LocalDateTime.parse(dtDigits.substring(0, 14), COMPACT_DT_14)
-                } else {
-                    LocalDateTime.parse(dtDigits.substring(0, 12), COMPACT_DT_12)
-                }
-            } catch (_: Exception) {
-                return 0L
-            }
+            val year = number(0, 4)
+            val month = number(4, 6)
+            val day = number(6, 8)
+            val hour = number(8, 10)
+            val minute = number(10, 12)
+            val second = if (digits.length >= 14) number(12, 14) else 0
+            // 24:00:00 is the next midnight
+            val endOfDay = hour == 24 && minute == 0 && second == 0
+            if (month !in 1..12 || day !in 1..31 || (hour !in 0..23 && !endOfDay) || minute > 59 || second > 59) return 0L
 
-            val offset = if (parts.size > 1) parseZoneOffset(parts[1]) else ZoneOffset.UTC
-            return localDateTime.toInstant(offset).toEpochMilli()
+            val offset = if (parts.size > 1) parseZoneOffsetSeconds(parts[1]) else 0
+            // A day past the month's end means its last day
+            return epochMs(year, month, minOf(day, daysInMonth(year, month)), hour, minute, second, offset)
         }
 
         private val STRAY_C2_REGEX = Regex("""(^|\s)\u00C2(?=\s|$)""")
@@ -327,7 +312,7 @@ class XmltvParser(
          * Repairs double-encoded UTF-8-as-Latin-1/CP1252 mojibake (e.g. `Â\u00A0`, `â€™`, `Ã©`)
          * and strips stray `\u00C2` (`Â`) / non-breaking-space artifacts common in XMLTV feeds.
          */
-        internal fun cleanEpgText(raw: String): String {
+        fun cleanEpgText(raw: String): String {
             if (raw.isEmpty()) return raw
             val repaired = repairLatin1Mojibake(raw)
             return repaired
@@ -359,24 +344,24 @@ class XmltvParser(
                 }
             }
             return try {
-                val decoder = StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                val decoded = decoder.decode(ByteBuffer.wrap(bytes)).toString()
-                if (decoded != text) decoded else text
-            } catch (_: Exception) {
+                bytes.decodeToString(throwOnInvalidSequence = true)
+            } catch (_: CharacterCodingException) {
                 text
             }
         }
 
-        private fun parseZoneOffset(rawOffset: String): ZoneOffset {
-            val tz = rawOffset.trim().uppercase()
-            if (tz.isEmpty() || tz == "Z" || tz == "UTC" || tz == "GMT") return ZoneOffset.UTC
-            return try {
-                ZoneOffset.of(tz)
-            } catch (_: Exception) {
-                ZoneOffset.UTC
-            }
+        /** `Z`, `+1`, `+01`, `+0100`, `+01:00` or with seconds; anything else counts as UTC. */
+        private fun parseZoneOffsetSeconds(raw: String): Int {
+            val match = ZONE_OFFSET_REGEX.matchEntire(raw.trim()) ?: return 0
+            val (sign, hours, minutes, seconds) = match.destructured
+            val h = hours.toInt()
+            val m = minutes.toIntOrNull() ?: 0
+            val sec = seconds.toIntOrNull() ?: 0
+            if (h > 18 || m > 59 || sec > 59 || (h == 18 && (m > 0 || sec > 0))) return 0
+            val total = h * 3600 + m * 60 + sec
+            return if (sign == "-") -total else total
         }
+
+        private val ZONE_OFFSET_REGEX = Regex("""([+-])(\d{1,2})(?::?(\d{2})(?::?(\d{2}))?)?""")
     }
 }

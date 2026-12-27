@@ -6,7 +6,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.kxml2.io.KXmlParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
@@ -64,7 +63,7 @@ class XmltvParserTest {
             baos.toByteArray()
         }
 
-        val parser = XmltvParser(parserFactory = { KXmlParser() })
+        val parser = XmltvParser()
         val batches = mutableListOf<List<EpgProgrammeEntity>>()
 
         val count = parser.parseStream(

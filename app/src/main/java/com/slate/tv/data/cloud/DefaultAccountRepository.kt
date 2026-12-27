@@ -1,5 +1,6 @@
 package com.slate.tv.data.cloud
 
+import com.slate.tv.core.JSONObject
 import android.content.SharedPreferences
 import androidx.room.InvalidationTracker
 import com.slate.tv.data.db.PlaylistConfigEntity
@@ -21,7 +22,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import org.json.JSONObject
 
 data class CloudConfig(
     /** `https://account.getslate.fyi` or the staging host. */
@@ -225,7 +225,7 @@ class DefaultAccountRepository(
 
     private suspend fun link(deviceName: String, afterLinkPlan: String?) {
         val pair = CloudCrypto.newKeyPair()
-        val publicKey = CloudCrypto.encodePublicKey(pair.public)
+        val publicKey = pair.publicPoint
         val started = transport.call(
             "POST",
             "/v1/link/start",
@@ -276,7 +276,7 @@ class DefaultAccountRepository(
         _linking.value = LinkingState.Expired
     }
 
-    private suspend fun finishLink(pair: java.security.KeyPair, code: String, body: JSONObject) {
+    private suspend fun finishLink(pair: com.slate.tv.core.EcKeyPair, code: String, body: JSONObject) {
         val secret = CloudCrypto.unwrapSecret(pair, code, CloudCrypto.unb64(body.getString("wrapped")))
         check(CloudCrypto.HouseholdKeys(secret).keyId == body.getString("key_id")) { "wrong key" }
         accountLock.withLock {

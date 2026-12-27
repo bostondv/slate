@@ -1,15 +1,26 @@
 package com.slate.tv.data.remote
 
-import android.util.JsonReader
+import com.slate.tv.core.JsonReader
 import com.slate.tv.data.db.NextEpisodeEntity
 import com.slate.tv.data.db.PersonEntity
-import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TitlePersonEntity
 import com.slate.tv.data.db.TitleTrailerEntity
 import com.slate.tv.data.db.UpcomingTitleEntity
-import java.io.InputStream
-import java.io.InputStreamReader
-import java.nio.charset.StandardCharsets
+import kotlinx.io.Source
+
+/** The extras tables, as far as an import writes them. */
+interface ExtrasSink {
+    suspend fun clearPeople()
+    suspend fun clearTitlePeople()
+    suspend fun clearTrailers()
+    suspend fun clearUnsavedUpcoming()
+    suspend fun clearNextEpisodes()
+    suspend fun insertPeople(rows: List<PersonEntity>)
+    suspend fun insertTitlePeople(rows: List<TitlePersonEntity>)
+    suspend fun insertTrailers(rows: List<TitleTrailerEntity>)
+    suspend fun insertUpcoming(rows: List<UpcomingTitleEntity>)
+    suspend fun insertNextEpisodes(rows: List<NextEpisodeEntity>)
+}
 
 /**
  * Reads `extras.json.gz` (snapshot-builder/tvdb_extras.py) and `episodes.json.gz` (build_episodes.py), unzipped,
@@ -20,8 +31,7 @@ object TitleExtrasParser {
     private const val BATCH = 1_000
     private const val PHOTO_ORIGIN = "https://artworks.thetvdb.com"
 
-    suspend fun importExtras(database: SlateDatabase, stream: InputStream) {
-        val dao = database.extrasDao()
+    suspend fun importExtras(dao: ExtrasSink, source: Source) {
         dao.clearPeople()
         dao.clearTitlePeople()
         dao.clearTrailers()
@@ -31,7 +41,7 @@ object TitleExtrasParser {
         val credits = Batch<TitlePersonEntity> { dao.insertTitlePeople(it) }
         val trailers = Batch<TitleTrailerEntity> { dao.insertTrailers(it) }
         val upcoming = Batch<UpcomingTitleEntity> { dao.insertUpcoming(it) }
-        reader(stream).use { json ->
+        JsonReader(source).use { json ->
             json.beginObject()
             while (json.hasNext()) {
                 when (json.nextName()) {
@@ -57,11 +67,10 @@ object TitleExtrasParser {
         require(people.count > 0 && credits.count > 0) { "Not an extras file" }
     }
 
-    suspend fun importEpisodes(database: SlateDatabase, stream: InputStream) {
-        val dao = database.extrasDao()
+    suspend fun importEpisodes(dao: ExtrasSink, source: Source) {
         dao.clearNextEpisodes()
         val episodes = Batch<NextEpisodeEntity> { dao.insertNextEpisodes(it) }
-        reader(stream).use { json ->
+        JsonReader(source).use { json ->
             json.beginObject()
             while (json.hasNext()) {
                 if (json.nextName() != "shows") {
@@ -158,8 +167,6 @@ object TitleExtrasParser {
             poster, backdrop, overview, company, score,
         )
     }
-
-    private fun reader(stream: InputStream) = JsonReader(InputStreamReader(stream, StandardCharsets.UTF_8).buffered())
 
     private inline fun JsonReader.array(item: () -> Unit) {
         beginArray()

@@ -6,9 +6,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
-/** A provider answered with an error status. Deliberately carries no URL. */
-class ProviderHttpException(val code: Int) : IOException("Provider request failed ($code)")
-
 /** What to tell a person about a failed provider call. Never includes exception text. */
 fun providerErrorMessage(error: Throwable): String = when {
     error is ProviderHttpException && error.code in listOf(401, 403) ->

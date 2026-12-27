@@ -1,5 +1,7 @@
 package com.slate.tv.data.sync
 
+import com.slate.tv.core.JSONArray
+import com.slate.tv.core.JSONObject
 import com.slate.tv.data.cloud.CloudCrypto
 import com.slate.tv.data.db.ChannelPrefsEntity
 import com.slate.tv.data.db.CustomGroupChannelEntity
@@ -19,59 +21,9 @@ import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.data.repo.FOREIGN_KEY
 import com.slate.tv.data.repo.TitleLinks
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import org.json.JSONArray
-import org.json.JSONObject
-
-/** What the engine needs from the rest of the app. */
-interface SyncActions {
-    suspend fun deletePlaylist(id: Long)
-    suspend fun deleteProfile(id: Long)
-    /** Settings that make sense on every TV, by protocol setting name. */
-    fun settings(): Map<String, String>
-    suspend fun applySetting(name: String, value: String)
-    /** [playlistsChanged]: a playlist arrived or changed and its catalogue needs fetching. */
-    suspend fun onDataChanged(playlistsChanged: Boolean)
-}
-
-object Collections {
-    const val PLAYLIST = "playlist"
-    const val PROFILE = "profile"
-    const val SETTING = "setting"
-    const val PROGRESS = "progress"
-    const val SAVED = "saved"
-    const val FAVORITE = "fav_channel"
-    const val KIDS = "kids_channel"
-    const val GROUP = "channel_group"
-    const val VOTE = "vote"
-    const val REMINDER = "reminder"
-
-    /** Playlists and profiles first: the other records are keyed by them. */
-    val IDENTITIES = setOf(PLAYLIST, PROFILE)
-}
-
-/** One local row as a sync record. Times are in this TV's clock. */
-internal data class LocalRecord(
-    val collection: String,
-    val plainKey: String,
-    val localKey: String,
-    val content: JSONObject,
-    /** When the row itself says it changed, if it does. */
-    val changedAt: Long?,
-) {
-    val hash: String = canonical(content)
-
-    private fun canonical(json: JSONObject): String =
-        json.keys().asSequence().toList().sorted().joinToString(",") { "$it=${json.get(it)}" }
-            .let { CloudCrypto.hex(CloudCrypto.sha256(it.toByteArray())) }
-
-    companion object {
-        /** Content fields that hold a clock time and travel in server time. */
-        val TIME_FIELDS = listOf("lastWatched", "savedAt", "hidden", "votedAt", "remindedAt")
-    }
-}
 
 /** Translates between Room rows, keyed by this TV's ids, and records keyed the same on every TV. */
-internal class SyncStore(database: SlateDatabase, private val actions: SyncActions) {
+internal class SyncStore(database: SlateDatabase, private val actions: SyncActions) : SyncRecords {
     private val playlistDao = database.playlistDao()
     private val profileDao = database.profileDao()
     private val historyDao = database.watchHistoryDao()
@@ -85,10 +37,10 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     private val linkDao = database.titleLinkDao()
     private val titles = TitleLinks(database)
 
-    var playlistsChanged = false
+    override var playlistsChanged = false
 
     /** Rows where this TV knows more than the record just applied; they are sent back. */
-    val keptMine = HashSet<Pair<String, String>>()
+    override val keptMine = HashSet<Pair<String, String>>()
     private val groupDao = database.customGroupDao()
 
     private inner class Ids(
@@ -111,7 +63,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         return Ids(playlists, profiles, reverse(playlists, Collections.PLAYLIST), reverse(profiles, Collections.PROFILE))
     }
 
-    suspend fun snapshot(): List<LocalRecord> {
+    override suspend fun snapshot(): List<LocalRecord> {
         val ids = ids()
         val records = ArrayList<LocalRecord>()
 
@@ -305,7 +257,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     }
 
     /** Whether the row behind a record is still there, even if it can no longer be given a sync key. */
-    suspend fun exists(collection: String, localKey: String): Boolean {
+    override suspend fun exists(collection: String, localKey: String): Boolean {
         if (collection == Collections.SETTING) return true
         if (collection == Collections.PLAYLIST) return playlistDao.getById(localKey.toLong()) != null
         if (collection == Collections.PROFILE) return profileDao.get(localKey.toLong()) != null
@@ -328,7 +280,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
      * Writes a record from another TV. Returns the local key it landed on, "" when there was nothing to
      * do, or null when this TV cannot place it yet (its playlist or title has not arrived).
      */
-    suspend fun apply(collection: String, plainKey: String, json: JSONObject, deleted: Boolean): String? {
+    override suspend fun apply(collection: String, plainKey: String, json: JSONObject, deleted: Boolean): String? {
         val ids = ids()
         return when (collection) {
             Collections.PLAYLIST -> applyPlaylist(plainKey, json, deleted, ids)

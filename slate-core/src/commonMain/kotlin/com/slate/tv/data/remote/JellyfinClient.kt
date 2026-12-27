@@ -1,19 +1,27 @@
 package com.slate.tv.data.remote
 
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
+import com.slate.tv.core.HttpUrl
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrl
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrlOrNull
+import com.slate.tv.core.JSONArray
+import com.slate.tv.core.JSONObject
+import com.slate.tv.core.ioDispatcher
+import com.slate.tv.core.platformHttpClient
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.header
+import io.ktor.client.request.headers
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HeadersBuilder
+import io.ktor.http.HttpMethod
+import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.io.IOException
 
 data class JellyfinSession(val token: String, val userId: String, val userName: String, val serverId: String)
 
@@ -25,13 +33,10 @@ data class JellyfinQuickConnect(val code: String, val secret: String)
  * [EmbyClient] speaks the same API and differs only in how it signs its calls.
  */
 open class JellyfinClient(
-    private val http: OkHttpClient = XtreamClient.defaultClient(),
+    private val http: HttpClient = platformHttpClient(15_000, 90_000, 240_000),
     protected val deviceId: String = "slate-tv",
     protected val version: String = "1.0",
 ) {
-    /** Watch state is asked for as playback starts, which must not hang on a sleeping server. */
-    private val quickHttp by lazy { http.newBuilder().callTimeout(QUICK_TIMEOUT_MS, TimeUnit.MILLISECONDS).build() }
-
     suspend fun authenticate(baseUrl: String, username: String, password: String): JellyfinSession =
         session(
             post(baseUrl, null, "Users/AuthenticateByName", JSONObject().put("Username", username).put("Pw", password)),
@@ -89,7 +94,7 @@ open class JellyfinClient(
         )
 
     suspend fun item(baseUrl: String, token: String, userId: String, itemId: String): JSONObject =
-        JSONObject(get(baseUrl, token, "Users/$userId/Items/$itemId", client = quickHttp))
+        JSONObject(get(baseUrl, token, "Users/$userId/Items/$itemId", quick = true))
 
     /** Empty when the server has no Live TV, or this user may not watch it. */
     suspend fun liveChannels(baseUrl: String, token: String, userId: String): List<JSONObject> =
@@ -142,8 +147,14 @@ open class JellyfinClient(
 
     suspend fun setPlayed(baseUrl: String, token: String, userId: String, itemId: String, played: Boolean) {
         val path = "Users/$userId/PlayedItems/$itemId"
-        val none = ByteArray(0).toRequestBody()
-        call(baseUrl, token, path) { if (played) post(none) else delete() }
+        call(baseUrl, token, path) {
+            if (played) {
+                method = HttpMethod.Post
+                setBody(ByteArrayContent(ByteArray(0)))
+            } else {
+                method = HttpMethod.Delete
+            }
+        }
     }
 
     /** `/Videos/{id}/stream` as an address the player needs no headers for. */
@@ -194,8 +205,11 @@ open class JellyfinClient(
         token: String?,
         path: String,
         query: Map<String, String> = emptyMap(),
-        client: OkHttpClient = http,
-    ): String = call(baseUrl, token, path, query, client) { get() }
+        quick: Boolean = false,
+    ): String = call(baseUrl, token, path, query) {
+        // Watch state is asked for as playback starts, which must not hang on a sleeping server
+        if (quick) timeout { requestTimeoutMillis = QUICK_TIMEOUT_MS }
+    }
 
     private suspend fun post(
         baseUrl: String,
@@ -204,8 +218,12 @@ open class JellyfinClient(
         body: JSONObject?,
         query: Map<String, String> = emptyMap(),
     ): String {
-        val payload: RequestBody = body?.toString()?.toRequestBody(JSON) ?: ByteArray(0).toRequestBody()
-        return call(baseUrl, token, path, query) { post(payload) }
+        val payload = body?.let { ByteArrayContent(it.toString().encodeToByteArray(), JSON) }
+            ?: ByteArrayContent(ByteArray(0))
+        return call(baseUrl, token, path, query) {
+            method = HttpMethod.Post
+            setBody(payload)
+        }
     }
 
     private suspend fun call(
@@ -213,29 +231,26 @@ open class JellyfinClient(
         token: String?,
         path: String,
         query: Map<String, String> = emptyMap(),
-        client: OkHttpClient = http,
-        method: Request.Builder.() -> Request.Builder,
-    ): String = withContext(Dispatchers.IO) {
+        configure: HttpRequestBuilder.() -> Unit,
+    ): String = withContext(ioDispatcher) {
         val address = url(baseUrl, path).newBuilder()
         query.forEach { (name, value) -> address.addQueryParameter(name, value) }
-        val request = Request.Builder()
-            .url(address.build())
-            .header("Accept", "application/json")
-            .authorize(token)
-            .method()
-            .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ProviderHttpException(response.code)
-            response.body?.string().orEmpty()
+        val response = http.request(address.build().toString()) {
+            header("Accept", "application/json")
+            headers { authorize(token) }
+            configure()
         }
+        if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)
+        response.bodyAsText()
     }
 
     protected val clientInfo: String
         get() = "Client=\"SLATE\", Device=\"SLATE TV\", DeviceId=\"$deviceId\", Version=\"$version\""
 
     /** Says who is calling; [token] is null while signing in. */
-    protected open fun Request.Builder.authorize(token: String?): Request.Builder =
-        header("Authorization", "MediaBrowser $clientInfo" + token?.let { ", Token=\"$it\"" }.orEmpty())
+    protected open fun HeadersBuilder.authorize(token: String?) {
+        append("Authorization", "MediaBrowser $clientInfo" + token?.let { ", Token=\"$it\"" }.orEmpty())
+    }
 
     private fun JSONArray?.objects(): List<JSONObject> =
         if (this == null) emptyList() else List(length()) { getJSONObject(it) }
@@ -245,7 +260,7 @@ open class JellyfinClient(
         private const val PAGE_SIZE = 500
         private const val QUICK_TIMEOUT_MS = 3_000L
         private const val DEFAULT_PORT = 8096
-        private val JSON = "application/json".toMediaType()
+        private val JSON = ContentType.Application.Json.withParameter("charset", "utf-8")
 
         /** What a person types, as a server address; a bare host gets Jellyfin's own port. */
         fun normalizeUrl(input: String): String {

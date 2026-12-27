@@ -22,6 +22,17 @@ kotlin {
         commonMain.dependencies {
             api(libs.androidx.room.common)
             api(libs.kotlinx.datetime)
+            api(libs.kotlinx.coroutines.core)
+            api(libs.kotlinx.io.core)
+            api(libs.ktor.client.core)
+            implementation(libs.kotlinx.serialization.json)
+        }
+        jvmMain.dependencies {
+            api(libs.ktor.client.okhttp)
+            api(libs.okhttp)
+        }
+        appleMain.dependencies {
+            implementation(libs.ktor.client.darwin)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

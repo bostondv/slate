@@ -85,6 +85,7 @@ import com.slate.tv.domain.TitleState
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.VoteTaste
 import com.slate.tv.domain.hiding
+import kotlinx.datetime.toKotlinTimeZone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -2012,7 +2013,7 @@ class SlateRepository(
             streamId = channel.streamId,
             startMs = programme.startMs,
             durationMinutes = minutes,
-            serverZone = serverZone(playlist),
+            serverZone = serverZone(playlist).toKotlinTimeZone(),
         )
         PlaybackRequest(
             itemKey = "CATCHUP:${channel.channelKey}:${programme.startMs}",

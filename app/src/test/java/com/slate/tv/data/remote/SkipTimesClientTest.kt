@@ -4,7 +4,7 @@ import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.SkipSegment
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.runBlocking
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals

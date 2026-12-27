@@ -1,20 +1,24 @@
 package com.slate.tv.data.remote
 
-import android.util.JsonReader
-import android.util.JsonToken
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import com.slate.tv.core.HttpUrl
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrlOrNull
+import com.slate.tv.core.JsonReader
+import com.slate.tv.core.JsonToken
+import com.slate.tv.core.asSource
+import com.slate.tv.core.platformHttpClient
+import com.slate.tv.core.sha256
+import com.slate.tv.core.toHex
 import com.slate.tv.domain.TextCleaner
-import java.security.MessageDigest
-import java.io.BufferedReader
-import java.io.Closeable
-import java.io.IOException
-import java.io.InputStream
-import java.io.InputStreamReader
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.util.concurrent.TimeUnit
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.isSuccess
+import kotlinx.datetime.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.io.Source
+import kotlinx.io.readLine
 
 data class XtreamCategory(
     val categoryId: String,
@@ -96,76 +100,9 @@ data class M3uEntry(
     val mediaKind: String, // "LIVE_TV", "MOVIE", "SERIES"
 )
 
-internal enum class CursorToken {
-    BEGIN_ARRAY,
-    END_ARRAY,
-    BEGIN_OBJECT,
-    END_OBJECT,
-    NAME,
-    STRING,
-    NUMBER,
-    BOOLEAN,
-    NULL,
-    END_DOCUMENT,
-}
-
-internal interface JsonCursor : Closeable {
-    fun peek(): CursorToken
-    fun beginArray()
-    fun endArray()
-    fun beginObject()
-    fun endObject()
-    fun hasNext(): Boolean
-    fun nextName(): String
-    fun nextString(): String
-    fun nextLong(): Long
-    fun nextDouble(): Double
-    fun nextBoolean(): Boolean
-    fun nextNull()
-    fun skipValue()
-}
-
-private class AndroidJsonCursor(inputStream: InputStream) : JsonCursor {
-    private val reader = JsonReader(BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8))).apply {
-        isLenient = true
-    }
-
-    override fun peek(): CursorToken = when (reader.peek()) {
-        JsonToken.BEGIN_ARRAY -> CursorToken.BEGIN_ARRAY
-        JsonToken.END_ARRAY -> CursorToken.END_ARRAY
-        JsonToken.BEGIN_OBJECT -> CursorToken.BEGIN_OBJECT
-        JsonToken.END_OBJECT -> CursorToken.END_OBJECT
-        JsonToken.NAME -> CursorToken.NAME
-        JsonToken.STRING -> CursorToken.STRING
-        JsonToken.NUMBER -> CursorToken.NUMBER
-        JsonToken.BOOLEAN -> CursorToken.BOOLEAN
-        JsonToken.NULL -> CursorToken.NULL
-        JsonToken.END_DOCUMENT -> CursorToken.END_DOCUMENT
-    }
-
-    override fun beginArray() = reader.beginArray()
-    override fun endArray() = reader.endArray()
-    override fun beginObject() = reader.beginObject()
-    override fun endObject() = reader.endObject()
-    override fun hasNext(): Boolean = reader.hasNext()
-    override fun nextName(): String = reader.nextName()
-    override fun nextString(): String = reader.nextString()
-    override fun nextLong(): Long = reader.nextLong()
-    override fun nextDouble(): Double = reader.nextDouble()
-    override fun nextBoolean(): Boolean = reader.nextBoolean()
-    override fun nextNull() = reader.nextNull()
-    override fun skipValue() = reader.skipValue()
-    override fun close() = reader.close()
-}
-
-class XtreamClient internal constructor(
-    private val okHttpClient: OkHttpClient = defaultClient(),
-    private val cursorFactory: (InputStream) -> JsonCursor = { AndroidJsonCursor(it) },
+class XtreamClient(
+    private val http: HttpClient = platformHttpClient(15_000, 90_000, 240_000),
 ) {
-    constructor(okHttpClient: OkHttpClient = defaultClient()) : this(
-        okHttpClient = okHttpClient,
-        cursorFactory = { AndroidJsonCursor(it) },
-    )
     suspend fun getLiveCategories(
         host: String,
         username: String,
@@ -204,8 +141,8 @@ class XtreamClient internal constructor(
         }
     }
 
-    internal suspend fun streamLiveStreamsFromStream(
-        inputStream: InputStream,
+    suspend fun streamLiveStreamsFromStream(
+        inputStream: Source,
         baseHost: String,
         username: String,
         password: String,
@@ -213,7 +150,7 @@ class XtreamClient internal constructor(
         onBatch: suspend (List<XtreamLiveStream>) -> Unit,
     ) {
         val normalizedHost = normalizeHost(baseHost)
-        cursorFactory(inputStream).use { cursor ->
+        JsonReader(inputStream).use { cursor ->
             val batch = ArrayList<XtreamLiveStream>(batchSize)
             var fallbackNum = 1
             forEachStreamObject(cursor) {
@@ -246,8 +183,8 @@ class XtreamClient internal constructor(
         }
     }
 
-    internal suspend fun streamVodStreamsFromStream(
-        inputStream: InputStream,
+    suspend fun streamVodStreamsFromStream(
+        inputStream: Source,
         baseHost: String,
         username: String,
         password: String,
@@ -255,7 +192,7 @@ class XtreamClient internal constructor(
         onBatch: suspend (List<XtreamVodStream>) -> Unit,
     ) {
         val normalizedHost = normalizeHost(baseHost)
-        cursorFactory(inputStream).use { cursor ->
+        JsonReader(inputStream).use { cursor ->
             val batch = ArrayList<XtreamVodStream>(batchSize)
             forEachStreamObject(cursor) {
                 val item = readVodStreamObject(cursor, normalizedHost, username, password)
@@ -287,12 +224,12 @@ class XtreamClient internal constructor(
         }
     }
 
-    internal suspend fun streamSeriesFromStream(
-        inputStream: InputStream,
+    suspend fun streamSeriesFromStream(
+        inputStream: Source,
         batchSize: Int = DEFAULT_BATCH_SIZE,
         onBatch: suspend (List<XtreamSeriesItem>) -> Unit,
     ) {
-        cursorFactory(inputStream).use { cursor ->
+        JsonReader(inputStream).use { cursor ->
             val batch = ArrayList<XtreamSeriesItem>(batchSize)
             forEachStreamObject(cursor) {
                 val item = readSeriesObject(cursor)
@@ -325,8 +262,7 @@ class XtreamClient internal constructor(
 
         var result: XtreamSeriesInfo? = null
         executeStream(url) { inputStream ->
-            JsonReader(BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8))).use { reader ->
-                reader.isLenient = true
+            JsonReader(inputStream).use { reader ->
                 if (reader.peek() != JsonToken.BEGIN_OBJECT) {
                     reader.skipValue()
                     return@use
@@ -335,7 +271,7 @@ class XtreamClient internal constructor(
                 var overview = ""
                 var castCsv = ""
                 var backdropUrl = ""
-                val seasonsMap = sortedMapOf<Int, MutableList<XtreamEpisodeItem>>()
+                val seasonsMap = mutableMapOf<Int, MutableList<XtreamEpisodeItem>>()
 
                 reader.beginObject()
                 while (reader.hasNext()) {
@@ -398,7 +334,7 @@ class XtreamClient internal constructor(
                     overview = overview,
                     castCsv = castCsv,
                     backdropUrl = backdropUrl,
-                    seasons = seasonsMap,
+                    seasons = seasonsMap.entries.sortedBy { it.key }.associate { it.key to it.value },
                 )
             }
         }
@@ -420,8 +356,7 @@ class XtreamClient internal constructor(
 
         var result: XtreamVodInfo? = null
         executeStream(url) { inputStream ->
-            JsonReader(BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8))).use { reader ->
-                reader.isLenient = true
+            JsonReader(inputStream).use { reader ->
                 if (reader.peek() != JsonToken.BEGIN_OBJECT) {
                     reader.skipValue()
                     return@use
@@ -500,7 +435,7 @@ class XtreamClient internal constructor(
     }
 
     suspend fun streamM3uFromStream(
-        inputStream: InputStream,
+        inputStream: Source,
         batchSize: Int = DEFAULT_BATCH_SIZE,
         onBatch: suspend (List<M3uEntry>) -> Unit,
     ) {
@@ -510,7 +445,7 @@ class XtreamClient internal constructor(
         var indexCounter = 1
         val seenIds = HashMap<String, Int>()
 
-        BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use { reader ->
+        inputStream.use { reader ->
             var line: String? = reader.readLine()
             while (line != null) {
                 val trimmed = line.trim()
@@ -534,7 +469,8 @@ class XtreamClient internal constructor(
                             trimmed.startsWith("rtmp://", ignoreCase = true) -> {
                             val parsed = parseM3uEntry(pendingExtInf.orEmpty(), trimmed, indexCounter++, pendingExtGrp)
                             // A list may repeat a stream; only the repeats get a position suffix
-                            val copies = seenIds.merge(parsed.streamId, 1, Int::plus) ?: 1
+                            val copies = (seenIds[parsed.streamId] ?: 0) + 1
+                            seenIds[parsed.streamId] = copies
                             val entry = if (copies == 1) parsed else parsed.copy(streamId = "${parsed.streamId}-$copies")
                             pendingExtInf = null
                             pendingExtGrp = null
@@ -567,8 +503,7 @@ class XtreamClient internal constructor(
             ?.toString() ?: return null
         var timezone: String? = null
         executeStream(url) { input ->
-            JsonReader(BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8))).use { reader ->
-                reader.isLenient = true
+            JsonReader(input).use { reader ->
                 if (reader.peek() != JsonToken.BEGIN_OBJECT) return@use
                 reader.beginObject()
                 while (reader.hasNext()) {
@@ -603,9 +538,9 @@ class XtreamClient internal constructor(
         return categories
     }
 
-    internal suspend fun parseCategoriesFromStream(inputStream: InputStream): List<XtreamCategory> {
+    suspend fun parseCategoriesFromStream(inputStream: Source): List<XtreamCategory> {
         val categories = mutableListOf<XtreamCategory>()
-        cursorFactory(inputStream).use { cursor ->
+        JsonReader(inputStream).use { cursor ->
             forEachStreamObject(cursor) {
                 var id = ""
                 var name = ""
@@ -635,14 +570,14 @@ class XtreamClient internal constructor(
     }
 
     private suspend inline fun forEachStreamObject(
-        cursor: JsonCursor,
+        cursor: JsonReader,
         onObject: suspend () -> Unit,
     ) {
         when (cursor.peek()) {
-            CursorToken.BEGIN_ARRAY -> {
+            JsonToken.BEGIN_ARRAY -> {
                 cursor.beginArray()
                 while (cursor.hasNext()) {
-                    if (cursor.peek() == CursorToken.BEGIN_OBJECT) {
+                    if (cursor.peek() == JsonToken.BEGIN_OBJECT) {
                         onObject()
                     } else {
                         cursor.skipValue()
@@ -650,11 +585,11 @@ class XtreamClient internal constructor(
                 }
                 cursor.endArray()
             }
-            CursorToken.BEGIN_OBJECT -> {
+            JsonToken.BEGIN_OBJECT -> {
                 cursor.beginObject()
                 while (cursor.hasNext()) {
                     cursor.nextName()
-                    if (cursor.peek() == CursorToken.BEGIN_OBJECT) {
+                    if (cursor.peek() == JsonToken.BEGIN_OBJECT) {
                         onObject()
                     } else {
                         cursor.skipValue()
@@ -668,24 +603,18 @@ class XtreamClient internal constructor(
 
     private suspend inline fun executeStream(
         url: String,
-        crossinline block: suspend (InputStream) -> Unit,
+        crossinline block: suspend (Source) -> Unit,
     ) {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .get()
-            .build()
-        okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw ProviderHttpException(response.code)
+        http.prepareGet(url) { header("User-Agent", USER_AGENT) }.execute { response ->
+            if (!response.status.isSuccess()) {
+                throw ProviderHttpException(response.status.value)
             }
-            val body = response.body ?: throw IOException("Empty provider response")
-            block(body.byteStream())
+            block(response.bodyAsChannel().asSource())
         }
     }
 
     private fun readLiveStreamObject(
-        reader: JsonCursor,
+        reader: JsonReader,
         baseHost: String,
         username: String,
         password: String,
@@ -754,7 +683,7 @@ class XtreamClient internal constructor(
     }
 
     private fun readVodStreamObject(
-        reader: JsonCursor,
+        reader: JsonReader,
         baseHost: String,
         username: String,
         password: String,
@@ -810,7 +739,7 @@ class XtreamClient internal constructor(
         )
     }
 
-    private fun readSeriesObject(reader: JsonCursor): XtreamSeriesItem? {
+    private fun readSeriesObject(reader: JsonReader): XtreamSeriesItem? {
         var seriesId = ""
         var name = ""
         var cover = ""
@@ -1004,8 +933,7 @@ class XtreamClient internal constructor(
         val segments = path.split('/')
         val last = segments.last().substringBefore('.')
         if (segments.size >= 3 && last.isNotEmpty() && last.all(Char::isDigit) && '?' !in url) return last
-        return MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-            .take(8).joinToString("") { "%02x".format(it) }
+        return sha256(url.encodeToByteArray()).copyOf(8).toHex()
     }
 
     private fun splitExtInfHeaderAndTitle(extInf: String): Pair<String, String> {
@@ -1026,15 +954,6 @@ class XtreamClient internal constructor(
         private const val USER_AGENT = "SLATE-TV/0.1"
         private val M3U_ATTR_REGEX = Regex("""([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^\s,]+))""")
         private val M3U_SERIES_REGEX = Regex("""\bS\d{1,2}E\d{1,2}\b""", RegexOption.IGNORE_CASE)
-
-        fun defaultClient(): OkHttpClient {
-            return OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(90, TimeUnit.SECONDS)
-                .callTimeout(240, TimeUnit.SECONDS)
-                .followRedirects(true)
-                .build()
-        }
 
         fun normalizeHost(host: String): String {
             var clean = host.trim().trimEnd('/')
@@ -1085,11 +1004,13 @@ class XtreamClient internal constructor(
             streamId: String,
             startMs: Long,
             durationMinutes: Int,
-            serverZone: java.time.ZoneId,
+            serverZone: TimeZone,
         ): String {
             val h = normalizeHost(host)
-            val start = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm")
-                .format(java.time.Instant.ofEpochMilli(startMs).atZone(serverZone))
+            val start = Instant.fromEpochMilliseconds(startMs).toLocalDateTime(serverZone).run {
+                fun Int.pad() = toString().padStart(2, '0')
+                "$year-${monthNumber.pad()}-${dayOfMonth.pad()}:${hour.pad()}-${minute.pad()}"
+            }
             return "$h/timeshift/${enc(username)}/${enc(password)}/$durationMinutes/$start/${enc(streamId)}.ts"
         }
 
@@ -1118,7 +1039,7 @@ class XtreamClient internal constructor(
         }
 
         private fun enc(segment: String): String =
-            URLEncoder.encode(segment, StandardCharsets.UTF_8.name()).replace("+", "%20")
+            HttpUrl.formEncode(segment).replace("+", "%20")
     }
 }
 
@@ -1128,8 +1049,8 @@ private fun JsonReader.nextStringOrEmpty(): String {
             nextNull()
             ""
         }
-        JsonToken.STRING -> nextString().orEmpty()
-        JsonToken.NUMBER -> nextString().orEmpty()
+        JsonToken.STRING -> nextString()
+        JsonToken.NUMBER -> nextString()
         JsonToken.BOOLEAN -> nextBoolean().toString()
         else -> {
             skipValue()
@@ -1190,7 +1111,7 @@ private fun JsonReader.nextFloatOrZero(): Float {
 
 private fun JsonReader.nextFirstBackdropOrEmpty(): String {
     return when (peek()) {
-        JsonToken.STRING -> nextString().orEmpty()
+        JsonToken.STRING -> nextString()
         JsonToken.BEGIN_ARRAY -> {
             var first = ""
             beginArray()
@@ -1204,72 +1125,6 @@ private fun JsonReader.nextFirstBackdropOrEmpty(): String {
         else -> {
             skipValue()
             ""
-        }
-    }
-}
-
-private fun JsonCursor.nextStringOrEmpty(): String {
-    return when (peek()) {
-        CursorToken.NULL -> {
-            nextNull()
-            ""
-        }
-        CursorToken.STRING -> nextString()
-        CursorToken.NUMBER -> nextString()
-        CursorToken.BOOLEAN -> nextBoolean().toString()
-        else -> {
-            skipValue()
-            ""
-        }
-    }
-}
-
-private fun JsonCursor.nextIntOrZero(): Int {
-    return when (peek()) {
-        CursorToken.NULL -> {
-            nextNull()
-            0
-        }
-        CursorToken.NUMBER -> runCatching { nextDouble().toInt() }.getOrDefault(0)
-        CursorToken.STRING -> nextString().trim().toDoubleOrNull()?.toInt() ?: 0
-        else -> {
-            skipValue()
-            0
-        }
-    }
-}
-
-private fun JsonCursor.nextPositiveIntOrNull(): Int? {
-    val v = nextIntOrZero()
-    return if (v > 0) v else null
-}
-
-private fun JsonCursor.nextLongOrZero(): Long {
-    return when (peek()) {
-        CursorToken.NULL -> {
-            nextNull()
-            0L
-        }
-        CursorToken.NUMBER -> runCatching { nextLong() }.getOrDefault(0L)
-        CursorToken.STRING -> nextString().trim().toLongOrNull() ?: 0L
-        else -> {
-            skipValue()
-            0L
-        }
-    }
-}
-
-private fun JsonCursor.nextFloatOrZero(): Float {
-    return when (peek()) {
-        CursorToken.NULL -> {
-            nextNull()
-            0f
-        }
-        CursorToken.NUMBER -> runCatching { nextDouble().toFloat() }.getOrDefault(0f)
-        CursorToken.STRING -> nextString().trim().toFloatOrNull() ?: 0f
-        else -> {
-            skipValue()
-            0f
         }
     }
 }
