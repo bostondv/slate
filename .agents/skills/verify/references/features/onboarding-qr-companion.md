@@ -2,7 +2,7 @@
 
 ## What exists
 - The address ends in a six-character code, new each time the server starts.
-- **First-run QR setup modal:** Opens automatically when no playlists are configured and displays a scannable QR code plus local LAN address ending in a 6-character code that changes each time the screen opens. Cannot be dismissed until at least one playlist is added.
+- **First-run QR setup modal:** Opens automatically when no playlists are configured and displays a scannable QR code plus local LAN address ending in a 6-character code that changes each time the screen opens. Cannot be dismissed until at least one playlist is added. Under the title, onboarding and add-playlist say "Slate is a player. It comes with no channels, playlists or content."
 - **Phone Wi-Fi companion web app:** Mobile-optimized (`no-zoom`, SLATE-styled) web interface served over local Wi-Fi for submitting Xtream Codes, M3U, or MAC Portal (Stalker) playlists and exporting/restoring encrypted backups.
 - **Playlist persistence:** Configured playlists persist reliably across app upgrades, reinstalls, and cold restarts so existing users never drop back into first-run onboarding.
 
