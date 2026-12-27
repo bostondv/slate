@@ -51,6 +51,10 @@ val releaseSigning = Properties().apply {
     signingDir.resolve("release.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
 }
 
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+}
+
 android {
     namespace = "com.slate.tv"
     compileSdk = 35
@@ -176,10 +180,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -246,6 +246,7 @@ ksp {
 }
 
 dependencies {
+    implementation(project(":slate-core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

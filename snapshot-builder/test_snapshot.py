@@ -83,7 +83,7 @@ class BitmaskAlignmentTests(unittest.TestCase):
         self.assertEqual(compute_provider_mask([], seed_mask=ProviderBits.HULU), ProviderBits.HULU)
 
     def test_micro_genre_bits_match_bitmasks_kt(self) -> None:
-        source = (Path(__file__).parent.parent / "app/src/main/java/com/slate/tv/domain/Bitmasks.kt").read_text()
+        source = (Path(__file__).parent.parent / "slate-core/src/commonMain/kotlin/com/slate/tv/domain/Bitmasks.kt").read_text()
         body = source.split("object MicroGenreBits {", 1)[1].split("}", 1)[0]
         kotlin = {name: 1 << int(bit) for name, bit in re.findall(r"const val (\w+): Long = 1L shl (\d+)", body)}
         python = {name: value for name, value in vars(MicroGenreBits).items() if name.isupper()}

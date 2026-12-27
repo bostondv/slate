@@ -15,7 +15,7 @@ Read [references/features/README.md](references/features/README.md) and open onl
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-./gradlew --no-watch-fs slateLint testDebugUnitTest
+./gradlew --no-watch-fs slateLint testDebugUnitTest :slate-core:jvmTest
 ```
 
 - Fix every `slateLint` violation (focus layout shift, raw colors, shadows, `GlobalScope`) and unit/Compose invariant test failure before touching a device.

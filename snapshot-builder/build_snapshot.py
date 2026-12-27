@@ -3,7 +3,7 @@
 
 Uses Python 3 stdlib only so both local macOS and GitHub Actions run with zero setup.
 Bitmask positions in ProviderBits and MicroGenreBits match:
-    app/src/main/java/com/slate/tv/domain/Bitmasks.kt
+    slate-core/src/commonMain/kotlin/com/slate/tv/domain/Bitmasks.kt
 """
 from __future__ import annotations
 

@@ -9,6 +9,7 @@ import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.remote.TitleExtrasParser
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.current
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex

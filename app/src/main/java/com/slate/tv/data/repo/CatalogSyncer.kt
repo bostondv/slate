@@ -29,6 +29,7 @@ import com.slate.tv.data.source.MediaSourceRegistry
 import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.current
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.HeroStageModel

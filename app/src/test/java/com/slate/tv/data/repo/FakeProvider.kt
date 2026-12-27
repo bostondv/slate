@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.current
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONObject
