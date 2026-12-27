@@ -36,8 +36,8 @@ import com.slate.tv.ui.theme.SlateTheme
 /** Height of Featured on Home: a full shelf shows below it. */
 val HeroStageHeight = 264.dp
 
-/** And under a screen's title and tabs, on Movies and Series. */
-val SectionHeroHeight = 184.dp
+/** Flush-top hero height behind a screen's title and tabs on Movies and Series. */
+val SectionHeroHeight = 304.dp
 
 private val ShortPictureWidth = 580.dp
 
