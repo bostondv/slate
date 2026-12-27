@@ -1,12 +1,14 @@
 package com.slate.tv.data.db
 
-import android.content.Context
 import androidx.room.AutoMigration
+import androidx.room.ConstructedBy
 import androidx.room.Database
-import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.RoomDatabaseConstructor
 import androidx.room.migration.AutoMigrationSpec
-import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
+import com.slate.tv.platform.currentTimeMillis
 
 @Database(
     entities = [
@@ -58,6 +60,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AutoMigration(from = 12, to = 13),
     ],
 )
+@ConstructedBy(SlateDatabaseConstructor::class)
 abstract class SlateDatabase : RoomDatabase() {
     abstract fun playlistDao(): PlaylistDao
     abstract fun tmdbCatalogDao(): TmdbCatalogDao
@@ -84,9 +87,9 @@ abstract class SlateDatabase : RoomDatabase() {
      * and per-channel favorites/recency move from live_channels into channel_prefs.
      */
     class Migration1To2 : AutoMigrationSpec {
-        override fun onPostMigrate(db: SupportSQLiteDatabase) {
-            seedDefaultProfile(db)
-            db.execSQL(
+        override fun onPostMigrate(connection: SQLiteConnection) {
+            seedDefaultProfile(connection)
+            connection.execSQL(
                 """
                 INSERT OR REPLACE INTO channel_prefs (profileId, channelKey, isFavorite, lastWatchedAtMs, watchCount)
                 SELECT 1, channelKey, isFavorite, lastWatchedAtMs, watchCount FROM live_channels
@@ -98,8 +101,8 @@ abstract class SlateDatabase : RoomDatabase() {
 
     /** v4 gives Kids approvals their own table; until now they were the Kids profile's favorites. */
     class Migration3To4 : AutoMigrationSpec {
-        override fun onPostMigrate(db: SupportSQLiteDatabase) {
-            db.execSQL(
+        override fun onPostMigrate(connection: SQLiteConnection) {
+            connection.execSQL(
                 """
                 INSERT OR IGNORE INTO kids_live_allow (profileId, kind, targetKey)
                 SELECT cp.profileId, 'CHANNEL', cp.channelKey FROM channel_prefs cp
@@ -115,8 +118,8 @@ abstract class SlateDatabase : RoomDatabase() {
      * stays saved, as which button was pressed isn't known.
      */
     class Migration11To12 : AutoMigrationSpec {
-        override fun onPostMigrate(db: SupportSQLiteDatabase) {
-            db.execSQL(
+        override fun onPostMigrate(connection: SQLiteConnection) {
+            connection.execSQL(
                 """
                 INSERT OR IGNORE INTO reminders
                     (profileId, itemKey, mediaType, title, posterUrl, releaseDate, releaseYear, season, remindedAtMs)
@@ -130,34 +133,21 @@ abstract class SlateDatabase : RoomDatabase() {
     }
 
     companion object {
-        private const val DATABASE_NAME = "slate_tv.db"
+        const val DATABASE_NAME = "slate_tv.db"
 
-        internal fun seedDefaultProfile(db: SupportSQLiteDatabase) {
-            db.execSQL(
-                "INSERT OR IGNORE INTO profiles (id, name, isKids, pinHash, accentHex, createdAtMs) " +
-                    "VALUES (1, 'Home', 0, '', ${0xFF3B82F6L}, ${System.currentTimeMillis()})",
-            )
-        }
+        val defaultProfileSql: String
+            get() = "INSERT OR IGNORE INTO profiles (id, name, isKids, pinHash, accentHex, createdAtMs) " +
+                "VALUES (1, 'Home', 0, '', ${0xFF3B82F6L}, ${currentTimeMillis()})"
 
-        private val seedCallback = object : Callback() {
-            override fun onCreate(db: SupportSQLiteDatabase) = seedDefaultProfile(db)
-        }
-
-        @Volatile
-        private var INSTANCE: SlateDatabase? = null
-
-        fun getInstance(context: Context): SlateDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    SlateDatabase::class.java,
-                    DATABASE_NAME,
-                )
-                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addCallback(seedCallback)
-                    .build()
-                    .also { INSTANCE = it }
-            }
-        }
+        fun seedDefaultProfile(connection: SQLiteConnection) = connection.execSQL(defaultProfileSql)
     }
 }
+
+// Room writes the actual object for every target
+@Suppress("NO_ACTUAL_FOR_EXPECT")
+expect object SlateDatabaseConstructor : RoomDatabaseConstructor<SlateDatabase> {
+    override fun initialize(): SlateDatabase
+}
+
+/** Runs [block] in one write transaction; DAO calls inside it join. */
+expect suspend fun <R> RoomDatabase.writeTransaction(block: suspend () -> R): R

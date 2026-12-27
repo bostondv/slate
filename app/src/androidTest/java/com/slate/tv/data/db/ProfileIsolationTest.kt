@@ -1,5 +1,6 @@
 package com.slate.tv.data.db
 
+import com.slate.tv.data.db.seedDefaultProfile
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry

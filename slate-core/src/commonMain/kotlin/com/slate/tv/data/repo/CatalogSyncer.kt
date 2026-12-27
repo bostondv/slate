@@ -1,93 +1,73 @@
 package com.slate.tv.data.repo
 
-import com.slate.tv.data.remote.defaultClient
+import com.slate.tv.core.asSource
+import com.slate.tv.core.platformHttpClient
+import com.slate.tv.data.db.writeTransaction
+import com.slate.tv.data.source.SourceCatalog
+import com.slate.tv.platform.currentTimeMillis
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.isSuccess
+import kotlinx.io.IOException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
-import android.content.Context
-import android.content.SharedPreferences
-import android.util.Log
-import androidx.room.withTransaction
-import com.slate.tv.data.remote.parseSnapshotStream
-import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.EpgProgrammeEntity
 import com.slate.tv.data.db.LiveCategoryEntity
 import com.slate.tv.data.db.LiveChannelEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
-import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SearchIndexFts
-import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.SlateDatabase
-import com.slate.tv.data.db.TmdbCatalogEntity
-import com.slate.tv.data.db.UserAffinityEntity
 import com.slate.tv.data.db.VodCategoryEntity
-import com.slate.tv.data.db.VodItemEntity
-import com.slate.tv.data.db.VodSourceEntity
 import com.slate.tv.data.remote.M3uEntry
 import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
-import com.slate.tv.data.source.MediaSourceRegistry
 import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSource
-import com.slate.tv.domain.current
-import com.slate.tv.domain.CatalogSubTab
-import com.slate.tv.domain.EpisodeModel
-import com.slate.tv.domain.HeroStageModel
-import com.slate.tv.domain.LibrarySubTab
-import com.slate.tv.domain.LiveCardModel
-import com.slate.tv.domain.LiveCuration
-import com.slate.tv.domain.LiveSubTab
 import com.slate.tv.domain.MatchedVodResult
-import com.slate.tv.domain.MediaCardModel
-import com.slate.tv.domain.MediaType
-import com.slate.tv.domain.PlaybackRequest
-import com.slate.tv.domain.PlaybackSettings
-import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.RawProviderVodEntry
-import com.slate.tv.domain.RowEngine
-import com.slate.tv.domain.SearchResultsModel
-import com.slate.tv.domain.ShelfRowModel
-import com.slate.tv.domain.SlateRepositoryContract
-import com.slate.tv.domain.SourceOption
-import com.slate.tv.domain.StreamingProvider
 import com.slate.tv.domain.SyncProgress
-import com.slate.tv.domain.TitleDetailModel
-import com.slate.tv.domain.TitleNormalizer
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.IOException
-import java.util.Collections
-import java.util.Locale
+
+/** The few values a sync keeps between runs, in whatever the platform stores preferences in. */
+interface SyncPrefs {
+    fun getString(key: String): String?
+
+    fun getLong(key: String): Long
+
+    /** Writes [values] together; each is a String, a Long, or null to remove the key. */
+    fun put(vararg values: Pair<String, Any?>)
+}
 
 /**
  * Pulls the catalogue snapshot, playlist catalogs (Xtream or M3U) and XMLTV guide into Room.
  * Owns no user data; every write here is safe to repeat on the next sync.
  */
-internal class CatalogSyncer(
+class CatalogSyncer(
     private val database: SlateDatabase,
     private val xtreamClient: XtreamClient,
     private val xmltvParser: XmltvParser,
     private val tmdbSnapshotClient: TmdbSnapshotClient,
-    private val prefs: SharedPreferences,
+    private val prefs: SyncPrefs,
     private val _syncProgress: MutableStateFlow<SyncProgress>,
     private val appUpdatedMs: () -> Long,
-    private val snapshotHttpClient: OkHttpClient = XtreamClient.defaultClient(),
+    /** The catalogue this build ships, and where its daily files are; blank for the bundled ones only. */
+    private val catalogSource: CatalogSource,
+    private val snapshotUrl: String = "",
+    private val ratingsUrl: String = "",
+    private val snapshotHttpClient: HttpClient = platformHttpClient(15_000, 90_000, 240_000),
     private val stalkerClient: StalkerClient = StalkerClient(),
-    private val sources: MediaSourceRegistry = MediaSourceRegistry(),
+    /** How to read a personal source of a protocol, or null when this build can't. */
+    private val personalSource: (String) -> (suspend (PlaylistConfigEntity) -> SourceCatalog)? = { null },
+    /** The catalogue's tables were emptied for another source; forget what else was stored about them. */
+    private val onSourceDropped: () -> Unit = {},
+    private val warn: (String) -> Unit = {},
 ) {
     private val playlistDao = database.playlistDao()
     private val tmdbCatalogDao = database.tmdbCatalogDao()
@@ -98,8 +78,8 @@ internal class CatalogSyncer(
     private val titles = TitleLinks(database)
 
     /** Two sources never mix: an update that changes the source starts its catalogue from empty. */
-    internal suspend fun dropOtherSource(source: CatalogSource = CatalogSource.current) {
-        if ((prefs.getString(KEY_CATALOG_SOURCE, null) ?: CatalogSource.TMDB.name) == source.name) return
+    suspend fun dropOtherSource(source: CatalogSource = catalogSource) {
+        if ((prefs.getString(KEY_CATALOG_SOURCE) ?: CatalogSource.TMDB.name) == source.name) return
         tmdbCatalogDao.clearAll()
         database.extrasDao().run {
             clearPeople()
@@ -108,69 +88,71 @@ internal class CatalogSyncer(
             clearUpcoming()
             clearNextEpisodes()
         }
-        TitleExtrasSyncer.forget(prefs.edit())
-            .remove(KEY_SNAPSHOT_UPDATED_MS).remove(KEY_SNAPSHOT_ETAG).remove(KEY_SEED_LOADED_MS)
-            .putString(KEY_CATALOG_SOURCE, source.name)
-            .apply()
+        onSourceDropped()
+        prefs.put(
+            KEY_SNAPSHOT_UPDATED_MS to null,
+            KEY_SNAPSHOT_ETAG to null,
+            KEY_SEED_LOADED_MS to null,
+            KEY_CATALOG_SOURCE to source.name,
+        )
     }
 
-    internal suspend fun ensureSnapshotLoaded(forceRefresh: Boolean): Int {
+    suspend fun ensureSnapshotLoaded(forceRefresh: Boolean): Int {
         dropOtherSource()
         val existingCount = tmdbCatalogDao.getCount()
-        val lastFetchMs = prefs.getLong(KEY_SNAPSHOT_UPDATED_MS, 0L)
-        val lastEtag = prefs.getString(KEY_SNAPSHOT_ETAG, "").orEmpty().trim()
+        val lastFetchMs = prefs.getLong(KEY_SNAPSHOT_UPDATED_MS)
+        val lastEtag = prefs.getString(KEY_SNAPSHOT_ETAG).orEmpty().trim()
         // The bundled list has its own stamp: loading it is not an "update" the user can trust
-        val appUpdated = appUpdatedMs() > maxOf(lastFetchMs, prefs.getLong(KEY_SEED_LOADED_MS, 0L))
-        val stale = System.currentTimeMillis() - lastFetchMs > SNAPSHOT_TTL_MS || appUpdated
+        val appUpdated = appUpdatedMs() > maxOf(lastFetchMs, prefs.getLong(KEY_SEED_LOADED_MS))
+        val stale = currentTimeMillis() - lastFetchMs > SNAPSHOT_TTL_MS || appUpdated
 
         if (!forceRefresh && existingCount > 0 && !stale) {
             return existingCount
         }
 
-        val snapshotUrl = BuildConfig.SNAPSHOT_URL.trim()
+        val snapshotUrl = snapshotUrl.trim()
         if (snapshotUrl.isNotEmpty()) {
             try {
-                val reqBuilder = Request.Builder()
-                    .url(snapshotUrl)
-                    .header("User-Agent", "SLATE-TV/0.1")
-                    .get()
-                if (!forceRefresh && existingCount > 0 && lastEtag.isNotEmpty()) {
-                    reqBuilder.header("If-None-Match", lastEtag)
-                }
-                snapshotHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+                val count = snapshotHttpClient.prepareGet(snapshotUrl) {
+                    header("User-Agent", "SLATE-TV/0.1")
+                    if (!forceRefresh && existingCount > 0 && lastEtag.isNotEmpty()) {
+                        header("If-None-Match", lastEtag)
+                    }
+                }.execute { response ->
                     when {
-                        response.code == 304 && existingCount > 0 -> {
-                            prefs.edit()
-                                .putLong(KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis())
-                                .apply()
-                            return existingCount
+                        response.status.value == 304 && existingCount > 0 -> {
+                            prefs.put(KEY_SNAPSHOT_UPDATED_MS to currentTimeMillis())
+                            existingCount
                         }
-                        response.isSuccessful -> {
-                            val body = response.body ?: throw IOException("Empty snapshot body")
-                            val newEtag = response.header("ETag").orEmpty().trim()
-                            val ratings = tmdbSnapshotClient.loadRatings(url = BuildConfig.RATINGS_URL)
+                        response.status.isSuccess() -> {
+                            val newEtag = response.headers["ETag"].orEmpty().trim()
+                            val ratings = tmdbSnapshotClient.loadRatings(url = ratingsUrl)
                             val inserted = tmdbSnapshotClient.parseSnapshotStream(
-                                rawStream = body.byteStream(),
+                                rawStream = response.bodyAsChannel().asSource(),
                                 batchSize = BATCH_SIZE,
                             ) { batch ->
-                                database.withTransaction {
+                                database.writeTransaction {
                                     tmdbCatalogDao.insertBatch(ratings.addTo(batch))
                                 }
                             }
                             if (inserted > 0) {
-                                prefs.edit().apply {
-                                    putLong(KEY_SNAPSHOT_UPDATED_MS, System.currentTimeMillis())
-                                    if (newEtag.isNotEmpty()) putString(KEY_SNAPSHOT_ETAG, newEtag)
-                                }.apply()
+                                val updated = KEY_SNAPSHOT_UPDATED_MS to currentTimeMillis()
+                                if (newEtag.isNotEmpty()) {
+                                    prefs.put(updated, KEY_SNAPSHOT_ETAG to newEtag)
+                                } else {
+                                    prefs.put(updated)
+                                }
                             }
-                            return tmdbCatalogDao.getCount()
+                            tmdbCatalogDao.getCount()
                         }
+                        else -> null
                     }
                 }
+                if (count != null) return count
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Conditional snapshot check failed (${e.javaClass.simpleName}); falling back")
+                warn("Conditional snapshot check failed (${e::class.simpleName}); falling back")
             }
         }
 
@@ -180,18 +162,18 @@ internal class CatalogSyncer(
                 snapshotUrl = if (snapshotUrl.isNotEmpty()) "" else snapshotUrl,
                 batchSize = BATCH_SIZE,
             ) { batch ->
-                database.withTransaction {
+                database.writeTransaction {
                     tmdbCatalogDao.insertBatch(ratings.addTo(batch))
                 }
             }
             if (inserted > 0) {
-                prefs.edit().putLong(KEY_SEED_LOADED_MS, System.currentTimeMillis()).apply()
+                prefs.put(KEY_SEED_LOADED_MS to currentTimeMillis())
             }
         }
         return tmdbCatalogDao.getCount()
     }
 
-    internal data class MultiPlaylistSyncResult(
+    data class MultiPlaylistSyncResult(
         val totalVodCount: Int,
         val matchedVodCount: Int,
         val totalLiveCount: Int,
@@ -203,7 +185,7 @@ internal class CatalogSyncer(
      * Refreshes [playlists] and rebuilds the merged catalogue. Every other stored playlist, and any
      * section that fails here, keeps the rows it already has.
      */
-    internal suspend fun syncPlaylists(
+    suspend fun syncPlaylists(
         playlists: List<PlaylistConfigEntity>,
         defaultPreferredLanguage: String,
         snapshotCount: Int,
@@ -239,9 +221,9 @@ internal class CatalogSyncer(
                     series[playlist.id] = VodSection(m3u.seriesCategories, m3u.series)
                 } else if (playlist.protocol in SourceProtocol.PERSONAL) {
                     // A source this build can't read (synced from a newer one) keeps the rows it has
-                    val adapter = sources[playlist.protocol] ?: throw IOException("No adapter for ${playlist.protocol}")
+                    val syncCatalog = personalSource(playlist.protocol) ?: throw IOException("No adapter for ${playlist.protocol}")
                     stage(SourceProtocol.label(playlist.protocol), "Updating library…")
-                    val catalog = adapter.syncCatalog(playlist)
+                    val catalog = syncCatalog(playlist)
                     val observed = liveDao.getRawChannels(playlist.id).associate { it.channelKey to it.observedQuality }
                     val channels = catalog.channels.map { it.copy(observedQuality = observed[it.channelKey].orEmpty()) }
                     writer.writeLive(playlist.id, catalog.liveCategories, channels, matchByUrl = false)
@@ -261,7 +243,7 @@ internal class CatalogSyncer(
                             if (e is CancellationException) throw e
                             failures.add(e)
                             partialErrors.add("${playlist.name}: $label")
-                            Log.w(TAG, "$label sync failed for playlist ${playlist.id}: ${e.javaClass.simpleName}")
+                            warn("$label sync failed for playlist ${playlist.id}: ${e::class.simpleName}")
                         }
                         return getOrNull()
                     }
@@ -286,7 +268,7 @@ internal class CatalogSyncer(
                             if (e is CancellationException) throw e
                             failures.add(e)
                             partialErrors.add("${playlist.name}: $label")
-                            Log.w(TAG, "$label sync failed for playlist ${playlist.id}: ${e.javaClass.simpleName}")
+                            warn("$label sync failed for playlist ${playlist.id}: ${e::class.simpleName}")
                         }
                         return getOrNull()
                     }
@@ -305,12 +287,12 @@ internal class CatalogSyncer(
                         throw (first as? Exception ?: RuntimeException(first))
                     }
                 }
-                syncedAt[playlist.id] = System.currentTimeMillis()
+                syncedAt[playlist.id] = currentTimeMillis()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
-                Log.w(TAG, "Playlist sync failed for playlist ${playlist.id}: ${e.javaClass.simpleName}")
+                warn("Playlist sync failed for playlist ${playlist.id}: ${e::class.simpleName}")
                 partialErrors.add(playlist.name)
             }
         }
@@ -554,7 +536,7 @@ internal class CatalogSyncer(
         return MatchedM3uBundle(liveCats, liveChannels, movieCats, matchedMovies, seriesCats, matchedSeries)
     }
 
-    internal suspend fun syncEpg(playlists: List<PlaylistConfigEntity>, nowMs: Long) {
+    suspend fun syncEpg(playlists: List<PlaylistConfigEntity>, nowMs: Long) {
         val movieMatcher = CatalogMatcher(tmdbCatalogDao.getByMediaType("MOVIE"))
         // Old rows go only for channels that actually received a new guide in this pass
         val previousMaxId = epgDao.getMaxId()
@@ -765,7 +747,7 @@ internal class CatalogSyncer(
         return categoryEntities to matched
     }
 
-    internal suspend fun syncStalkerBuiltInEpg(
+    suspend fun syncStalkerBuiltInEpg(
         playlist: PlaylistConfigEntity,
         nowMs: Long,
     ): Set<String> {
@@ -804,13 +786,13 @@ internal class CatalogSyncer(
             val received = HashSet<String>()
             programmes.chunked(EPG_BATCH_SIZE).forEach { batch ->
                 batch.forEach { received.add(it.epgChannelId) }
-                database.withTransaction { epgDao.insertBatch(batch) }
+                database.writeTransaction { epgDao.insertBatch(batch) }
             }
             received
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Stalker EPG refresh failed: ${e.javaClass.simpleName}")
+            warn("Stalker EPG refresh failed: ${e::class.simpleName}")
             emptySet()
         }
     }
@@ -839,7 +821,7 @@ internal class CatalogSyncer(
                 // Parse and write side by side; the short queue keeps at most a few thousand rows in memory
                 val batches = Channel<List<EpgProgrammeEntity>>(capacity = 2)
                 launch {
-                    for (batch in batches) database.withTransaction { epgDao.insertBatch(batch) }
+                    for (batch in batches) database.writeTransaction { epgDao.insertBatch(batch) }
                 }
                 xmltvParser.fetchAndParse(
                     xmltvUrl = xmltvUrl,
@@ -863,12 +845,12 @@ internal class CatalogSyncer(
             throw e
         } catch (e: Exception) {
             // Non-fatal: Live TV remains usable with the previous (or no) EPG
-            Log.w(TAG, "EPG refresh failed: ${e.javaClass.simpleName}")
+            warn("EPG refresh failed: ${e::class.simpleName}")
             return emptySet()
         }
     }
 
-    internal suspend fun rebuildSearchIndex() {
+    suspend fun rebuildSearchIndex() {
         val movies = vodDao.getAllActiveItemsByMediaType("MOVIE")
         val series = vodDao.getAllActiveItemsByMediaType("SERIES")
         val channels = liveDao.getAllActiveRawChannels().filterNot { it.isDead }
@@ -899,13 +881,12 @@ internal class CatalogSyncer(
     }
 
     companion object {
-        private const val TAG = "CatalogSyncer"
-        internal const val BATCH_SIZE = 500
+        const val BATCH_SIZE = 500
         private const val EPG_BATCH_SIZE = 2_000
-        internal const val KEY_SNAPSHOT_UPDATED_MS = "snapshot_updated_ms"
+        const val KEY_SNAPSHOT_UPDATED_MS = "snapshot_updated_ms"
         private const val KEY_SEED_LOADED_MS = "catalog_seed_loaded_ms"
-        internal const val KEY_SNAPSHOT_ETAG = "snapshot_etag"
-        internal const val KEY_CATALOG_SOURCE = "catalog_source"
-        internal const val SNAPSHOT_TTL_MS = 24L * 3600L * 1000L
+        const val KEY_SNAPSHOT_ETAG = "snapshot_etag"
+        const val KEY_CATALOG_SOURCE = "catalog_source"
+        const val SNAPSHOT_TTL_MS = 24L * 3600L * 1000L
     }
 }

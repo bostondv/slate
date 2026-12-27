@@ -1,5 +1,6 @@
 package com.slate.tv
 
+import com.slate.tv.data.db.getInstance
 import android.app.Application
 import android.provider.Settings
 import coil.ImageLoader

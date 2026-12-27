@@ -1,6 +1,6 @@
 package com.slate.tv.data.repo
 
-import androidx.room.withTransaction
+import com.slate.tv.data.db.writeTransaction
 import com.slate.tv.data.db.LiveCategoryEntity
 import com.slate.tv.data.db.LiveChannelEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
@@ -13,7 +13,7 @@ import com.slate.tv.data.source.effectivePriority
 import com.slate.tv.domain.MatchedVodResult
 
 /** One playlist's freshly fetched movies or series. */
-internal data class VodSection(
+data class VodSection(
     val categories: List<VodCategoryEntity>,
     val matched: MatchedVodResult,
 )
@@ -22,7 +22,7 @@ internal data class VodSection(
  * Catalogue writes. Each batch is its own short transaction and stale rows are removed last, so
  * screens keep reading and progress saves never queue behind a sync.
  */
-internal class CatalogWriter(private val database: SlateDatabase) {
+class CatalogWriter(private val database: SlateDatabase) {
     private val playlistDao = database.playlistDao()
     private val vodDao = database.vodDao()
     private val liveDao = database.liveDao()
@@ -50,7 +50,7 @@ internal class CatalogWriter(private val database: SlateDatabase) {
         }
         channels.chunked(BATCH).forEach { liveDao.insertChannels(it) }
         old.map { it.channelKey }.filterNot { it in newKeys }.chunked(IN_LIMIT).forEach { liveDao.deleteChannels(it) }
-        database.withTransaction {
+        database.writeTransaction {
             liveDao.deleteCategoriesForPlaylist(playlistId)
             categories.chunked(BATCH).forEach { liveDao.insertCategories(it) }
         }
@@ -94,7 +94,7 @@ internal class CatalogWriter(private val database: SlateDatabase) {
         oldItems.keys.filterNot { it in items }.chunked(IN_LIMIT).forEach { vodDao.deleteItems(it) }
         val sourceIds = sources.mapTo(HashSet()) { it.sourceId }
         oldSources.map { it.sourceId }.filterNot { it in sourceIds }.chunked(IN_LIMIT).forEach { vodDao.deleteSources(it) }
-        database.withTransaction {
+        database.writeTransaction {
             vodDao.deleteAllCategoriesByType(mediaType)
             categories.chunked(BATCH).forEach { vodDao.insertCategories(it) }
         }
@@ -121,7 +121,7 @@ internal class CatalogWriter(private val database: SlateDatabase) {
     /** Favourites, own groups, history, saved titles and Kids approvals follow their channel or title. */
     suspend fun moveUserData(items: Map<String, String>, channels: Map<String, String>) {
         if (items.isEmpty() && channels.isEmpty()) return
-        database.withTransaction {
+        database.writeTransaction {
             items.forEach { (old, new) -> titles.move(old, new) }
             channels.forEach { (old, new) ->
                 syncDao.moveChannelPrefs(old, new)

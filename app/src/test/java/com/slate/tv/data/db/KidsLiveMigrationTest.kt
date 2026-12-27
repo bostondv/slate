@@ -43,7 +43,7 @@ class KidsLiveMigrationTest {
 
     /** Builds the previous schema from Room's exported JSON. */
     private fun createVersion3(file: File, seed: (SQLiteDatabase) -> Unit) {
-        val schema = JSONObject(File("schemas/${SlateDatabase::class.java.name}/3.json").readText())
+        val schema = JSONObject(File("../slate-core/schemas/${SlateDatabase::class.java.name}/3.json").readText())
             .getJSONObject("database")
         file.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->

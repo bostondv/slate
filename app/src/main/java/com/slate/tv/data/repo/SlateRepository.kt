@@ -1,5 +1,6 @@
 package com.slate.tv.data.repo
 
+import com.slate.tv.data.db.getInstance
 import com.slate.tv.data.remote.SkipTimesClient
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.current

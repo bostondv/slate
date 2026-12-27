@@ -1,6 +1,6 @@
 package com.slate.tv.data.repo
 
-import androidx.room.withTransaction
+import com.slate.tv.data.db.writeTransaction
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.VodItemEntity
@@ -9,12 +9,12 @@ import com.slate.tv.data.db.VodItemEntity
  * Keeps history and saved titles attached to the right film or series whatever the catalogue calls it. Rows are keyed
  * by library title; a link says what each one is by name and year, so nothing depends on one source's ids.
  */
-internal class TitleLinks(private val database: SlateDatabase) {
+class TitleLinks(private val database: SlateDatabase) {
     private val dao = database.titleLinkDao()
     private val syncDao = database.syncDao()
 
     /** Call before the library changes: afterwards a title that left it can no longer be looked up. */
-    suspend fun remember() = database.withTransaction {
+    suspend fun remember() = database.writeTransaction {
         dao.remember()
         dao.prune()
     }
@@ -24,7 +24,7 @@ internal class TitleLinks(private val database: SlateDatabase) {
         for ((mediaType, lost) in dao.getLost().filter { it.name.isNotBlank() && it.releaseYear > 0 }.groupBy { it.mediaType }) {
             val found = lost.map { it.name }.distinct().chunked(IN_LIMIT).flatMap { dao.getNamed(mediaType, it) }
                 .groupBy { it.normalizedTitle to it.releaseYear }
-            database.withTransaction {
+            database.writeTransaction {
                 for (link in lost) {
                     found[link.name to link.releaseYear]?.let(::pick)?.let { move(link.itemKey, it.itemKey) }
                 }

@@ -6,7 +6,7 @@ import com.slate.tv.platform.Memo
 /** Rules that keep provider junk (adult, offline PPV slots, infomercials) off curated Live rows. */
 object LiveCuration {
     private val ADULT_REGEX = Regex("""(^|[^\p{L}])(adults?(?!\s*swim)|xxx|porn|18\+)($|[^\p{L}])""", RegexOption.IGNORE_CASE)
-    private val LEADING_DECORATION_REGEX = Regex("""^[^\p{L}\p{N}]+""")
+    private val LEADING_DECORATION_REGEX = Regex("""^[^\p{L}\p{Nd}\p{Nl}\p{No}]+""")
     private val PLACEHOLDER_TITLE_REGEX = Regex(
         """^(📺.*|no (information|programme?|data|epg).*|to be announced|tba|off ?air|unknown)$""",
         RegexOption.IGNORE_CASE,

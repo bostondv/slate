@@ -4,7 +4,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.ksp)
 }
 
 // Load optional parent and local .env for builds (local overrides parent; never committed to git)
@@ -110,7 +109,7 @@ android {
 
     // Exported Room schemas feed MigrationTestHelper in instrumented tests
     sourceSets {
-        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        getByName("androidTest").assets.srcDir("$rootDir/slate-core/schemas")
         // The ADB playlist-setup hook lives in src/debug only; a "benchmark" build type shares it
         configureEach {
             if (name == "benchmark") {
@@ -240,11 +239,6 @@ composeCompiler {
     }
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-    arg("room.generateKotlin", "true")
-}
-
 dependencies {
     implementation(project(":slate-core"))
     implementation(libs.androidx.core.ktx)
@@ -267,7 +261,6 @@ dependencies {
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)

@@ -11,7 +11,7 @@ import com.slate.tv.domain.RowEngine
 import com.slate.tv.domain.TitleDetailModel
 
 /** Who is in a title, its trailer, and what else the playlist has of someone. */
-internal class TitleExtrasStore(database: SlateDatabase) {
+class TitleExtrasStore(database: SlateDatabase) {
     private val extras = database.extrasDao()
     private val vodDao = database.vodDao()
 

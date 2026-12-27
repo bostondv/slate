@@ -88,7 +88,7 @@ class JsonReader(source: Source) : AutoCloseable {
     private fun closeContainer(token: JsonToken) {
         expect(token)
         input.read()
-        objects.removeLast()
+        objects.removeAt(objects.lastIndex)
         consumed()
     }
 

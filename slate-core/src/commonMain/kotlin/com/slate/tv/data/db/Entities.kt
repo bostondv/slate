@@ -347,7 +347,7 @@ data class UserAffinityEntity(
 )
 
 @Entity(tableName = "search_index")
-@Fts4
+@Fts4(contentEntity = Any::class)
 data class SearchIndexFts(
     val itemKey: String,
     val mediaType: String, // "MOVIE", "SERIES", "LIVE_TV"
