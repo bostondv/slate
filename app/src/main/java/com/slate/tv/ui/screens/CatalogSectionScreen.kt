@@ -67,6 +67,8 @@ import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.formatCount
 import com.slate.tv.ui.components.rememberCarouselScrollStates
+import com.slate.tv.ui.components.rememberGridRowWrap
+import com.slate.tv.ui.components.wrapRows
 import com.slate.tv.ui.components.rememberTab
 import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.components.arriving
@@ -355,7 +357,7 @@ private val GridTop = 10.dp
 
 /** Five posters across. The focused one's name is in the gap under it, starting at its left edge. */
 @Composable
-private fun PosterGrid(
+internal fun PosterGrid(
     cards: List<MediaCardModel>?,
     gridKey: String,
     onOpenDetail: (String) -> Unit,
@@ -376,6 +378,7 @@ private fun PosterGrid(
     }
     val gridState = remember(gridKey) { LazyGridState() }
     val menu = LocalCardMenu.current
+    val wrap = rememberGridRowWrap(gridState, GRID_COLUMNS)
     // A slice of the next row stays in view, so pressing down again always finds the poster right below
     CalmScroll(before = GridTop, after = CaptionHeight + 40.dp) {
         BoxWithConstraints(modifier) {
@@ -399,7 +402,7 @@ private fun PosterGrid(
                 gridItemsIndexed(items = cards, key = { _, it -> it.itemKey }, contentType = { _, _ -> "poster" }) { index, card ->
                     var focused by remember { mutableStateOf(false) }
                     // Its name reaches over the cells beside it
-                    Column(Modifier.zIndex(if (focused) 1f else 0f)) {
+                    Column(Modifier.zIndex(if (focused) 1f else 0f).wrapRows(wrap, index, cards.size)) {
                         PosterCard2x3(
                             card = card,
                             onClick = { onOpenDetail(card.itemKey) },
