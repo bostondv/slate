@@ -84,7 +84,7 @@ fun ActionMenu(title: String, actions: List<MenuAction>, onDismiss: () -> Unit) 
 }
 
 /** What kind of shelf a card is on, which decides what its menu offers. */
-enum class CardShelf { CONTINUE, SAVED, HISTORY, OTHER }
+enum class CardShelf { CONTINUE, SAVED, HISTORY, REMINDED, OTHER }
 
 /** [onlyCard]: the shelf goes away if this card leaves it. */
 data class CardMenuTarget(val card: MediaCardModel, val shelf: CardShelf, val onlyCard: Boolean)
@@ -168,6 +168,9 @@ fun CardMenuHost(
                 repository.toggleSaved(key, mediaType)
             }
         },
+        toggleReminder = {
+            change(leaves = target.shelf == CardShelf.REMINDED) { repository.toggleReminder(key) }
+        },
         // A thumbs up changes nothing on screen, so shelves stay as they are
         vote = { mediaType, vote -> change(reload = vote < 0) { repository.setVote(key, mediaType, vote) } },
     )
@@ -184,6 +187,7 @@ internal fun cardActions(
     setWatched: (watched: Boolean, leaves: Boolean) -> Unit,
     toggleSaved: (MediaType) -> Unit,
     vote: (MediaType, Int) -> Unit,
+    toggleReminder: () -> Unit,
 ): List<MenuAction> {
     if (target.shelf == CardShelf.CONTINUE) {
         return listOfNotNull(
@@ -194,15 +198,22 @@ internal fun cardActions(
     }
     if (state == null) return listOf(MenuAction("Open", onChoose = open))
     val type = state.mediaType
-    if (state.isUpcoming) {
-        return listOf(
-            MenuAction("Open", onChoose = open),
-            MenuAction(if (state.isSaved) "Reminder set" else "Remind me", checked = state.isSaved) { toggleSaved(type) },
+    val remind = when {
+        target.shelf == CardShelf.REMINDED -> MenuAction("Dismiss reminder", onChoose = toggleReminder)
+        state.canRemind || state.isReminded -> MenuAction(
+            if (state.isReminded) "Reminder set" else "Remind me",
+            checked = state.isReminded,
+            onChoose = toggleReminder,
         )
+        else -> null
     }
-    return listOf(
+    val save = MenuAction(if (state.isSaved) "Saved" else "Save", checked = state.isSaved) { toggleSaved(type) }
+    // First for a title with nothing to play, so it is one press away
+    if (state.isUpcoming) return listOfNotNull(remind, MenuAction("Open", onChoose = open), save)
+    return listOfNotNull(
         MenuAction(if (state.canResume) "Resume" else "Play", onChoose = play),
-        MenuAction(if (state.isSaved) "Saved" else "Save", checked = state.isSaved) { toggleSaved(type) },
+        remind,
+        save,
         MenuAction(if (state.isWatched) "Mark as not watched" else "Mark as watched") {
             setWatched(!state.isWatched, state.isWatched && target.shelf == CardShelf.HISTORY)
         },

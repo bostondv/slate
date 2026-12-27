@@ -16,16 +16,22 @@ class CardMenuTest {
     private val state = TitleState("t", MediaType.MOVIE, isSaved = false, vote = 0, isWatched = false, canResume = true)
 
     private fun labels(shelf: CardShelf, state: TitleState?) =
-        cardActions(CardMenuTarget(card, shelf, false), state, {}, {}, {}, { _, _ -> }, {}, { _, _ -> }).map { it.label }
+        cardActions(CardMenuTarget(card, shelf, false), state, {}, {}, {}, { _, _ -> }, {}, { _, _ -> }, {}).map { it.label }
 
     @Test
     fun `menus by shelf, and none of play or watched for a title the playlist lacks`() {
         assertEquals(listOf("Open", "Mark as watched", "Remove from Continue Watching"), labels(CardShelf.CONTINUE, state))
         assertEquals(listOf("Resume", "Save", "Mark as watched", "Thumbs up", "Thumbs down"), labels(CardShelf.OTHER, state))
         assertEquals(listOf("Open"), labels(CardShelf.OTHER, null))
-        val coming = state.copy(isUpcoming = true)
-        assertEquals(listOf("Open", "Remind me"), labels(CardShelf.OTHER, coming))
-        assertEquals(listOf("Open", "Reminder set"), labels(CardShelf.SAVED, coming.copy(isSaved = true)))
+        val coming = state.copy(isUpcoming = true, canRemind = true)
+        assertEquals(listOf("Remind me", "Open", "Save"), labels(CardShelf.OTHER, coming))
+        assertEquals(listOf("Reminder set", "Open", "Saved"), labels(CardShelf.SAVED, coming.copy(isSaved = true, isReminded = true)))
+        assertEquals(listOf("Dismiss reminder", "Open", "Save"), labels(CardShelf.REMINDED, coming.copy(isReminded = true)))
+        // A show with a new season on the way
+        assertEquals(
+            listOf("Resume", "Remind me", "Save", "Mark as watched", "Thumbs up", "Thumbs down"),
+            labels(CardShelf.OTHER, state.copy(canRemind = true)),
+        )
         assertEquals(listOf("Open", "Remove from Continue Watching"), labels(CardShelf.CONTINUE, coming))
         assertEquals(listOf("Open", "Remove from Continue Watching"), labels(CardShelf.CONTINUE, null))
     }

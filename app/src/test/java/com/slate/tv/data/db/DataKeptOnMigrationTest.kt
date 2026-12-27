@@ -36,6 +36,26 @@ class DataKeptOnMigrationTest {
         assertEquals("", migrated.watchHistoryDao().getAllEntries().single().nextEpisodeId)
     }
 
+    @Test
+    fun `migrating from 11 reminds of what was saved before the library had it`() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val file = context.getDatabasePath(NAME)
+        createFilledDatabase(file, 11)
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            db.execSQL("UPDATE upcoming_titles SET mediaType = 'MOVIE', tmdbId = 7, releaseDate = '2027-01-02'")
+            db.execSQL("UPDATE saved_items SET itemKey = 'MOVIE:tmdb:7', mediaType = 'MOVIE'")
+        }
+
+        val migrated = Room.databaseBuilder(context, SlateDatabase::class.java, NAME).build()
+        try {
+            val reminder = migrated.reminderDao().getAllEntries().single()
+            assertEquals("MOVIE:tmdb:7" to "2027-01-02", reminder.itemKey to reminder.releaseDate)
+            assertTrue(migrated.savedItemDao().isSaved(1, "MOVIE:tmdb:7"))
+        } finally {
+            migrated.close()
+        }
+    }
+
     private fun keepsEveryRow(from: Int, alsoCheck: suspend (SlateDatabase) -> Unit) = runBlocking {
         val context: Context = ApplicationProvider.getApplicationContext()
         val file = context.getDatabasePath(NAME)

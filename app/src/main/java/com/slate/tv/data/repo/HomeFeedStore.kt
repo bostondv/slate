@@ -78,6 +78,7 @@ internal class HomeFeedStore(private val file: File) {
         .put("sources", sourceCount).put("provider", providerName).put("providerAccent", providerAccentHex)
         .put("synopsis", synopsis).put("tech", techReadout).put("progress", progressFraction.toDouble())
         .put("episode", episodeLabel).put("newEpisode", hasNewEpisode).put("cert", certification)
+        .put("dateLabel", dateLabel).put("reminded", isReminded)
 
     private fun JSONObject.toCard() = MediaCardModel(
         itemKey = getString("key"),
@@ -99,6 +100,8 @@ internal class HomeFeedStore(private val file: File) {
         episodeLabel = getString("episode"),
         hasNewEpisode = getBoolean("newEpisode"),
         certification = getString("cert"),
+        dateLabel = optString("dateLabel"),
+        isReminded = optBoolean("reminded"),
     )
 
     private fun HeroStageModel.toJson() = JSONObject()

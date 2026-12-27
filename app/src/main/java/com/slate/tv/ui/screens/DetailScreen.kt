@@ -61,6 +61,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -262,6 +264,15 @@ fun DetailScreen(
                                     scope.launch {
                                         val saved = repository.toggleSaved(card.itemKey, card.mediaType)
                                         detail = model.copy(isSaved = saved)
+                                        onSavedChanged()
+                                    }
+                                },
+                                onToggleReminder = {
+                                    // For an owned title with nothing more to wait for, the button leaves
+                                    if (!model.canRemind) runCatching { playRequester.requestFocus() }
+                                    scope.launch {
+                                        val on = repository.toggleReminder(card.itemKey)
+                                        detail = detail?.copy(isReminded = on)
                                         onSavedChanged()
                                     }
                                 },
@@ -482,6 +493,7 @@ private fun DetailHeader(
     onPlay: () -> Unit,
     onStartOver: (() -> Unit)?,
     onToggleSave: () -> Unit,
+    onToggleReminder: () -> Unit,
     onShowSources: () -> Unit,
     onSetWatched: (Boolean) -> Unit,
     onVote: (Int) -> Unit,
@@ -583,7 +595,11 @@ private fun DetailHeader(
             if (model.isUpcoming) {
                 Spacer(Modifier.height(SlateSpace.s8))
                 Text(
-                    text = "It will appear in Library when your playlist adds it.",
+                    text = if (model.isReminded) {
+                        "You'll see it on Home and Library when it arrives."
+                    } else {
+                        "Set a reminder to see it on Home and Library when it arrives."
+                    },
                     style = SlateTheme.typography.metaTabular,
                     color = colors.inkMuted,
                 )
@@ -597,16 +613,32 @@ private fun DetailHeader(
                 }
             }
             // Wider than the words above it
+            val saveButton: @Composable () -> Unit = {
+                SlateActionButton(onClick = onToggleSave) { ink ->
+                    ActionLabel(
+                        if (model.isSaved) "Saved" else "Save",
+                        ink,
+                        if (model.isSaved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                    )
+                }
+            }
+            val remindButton: @Composable (Modifier) -> Unit = { remindModifier ->
+                SlateActionButton(
+                    onClick = onToggleReminder,
+                    modifier = remindModifier.semantics { selected = model.isReminded },
+                ) { ink ->
+                    ActionLabel(
+                        if (model.isReminded) "Reminder set" else "Remind me",
+                        ink,
+                        if (model.isReminded) Icons.Outlined.NotificationsActive else Icons.Outlined.Notifications,
+                    )
+                }
+            }
             SlateActionRow(modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true)) {
                 if (model.isUpcoming) {
                     // Takes the first focus, where Play would
-                    SlateActionButton(onClick = onToggleSave, modifier = Modifier.focusRequester(playRequester)) { ink ->
-                        ActionLabel(
-                            if (model.isSaved) "Reminder set" else "Remind me",
-                            ink,
-                            if (model.isSaved) Icons.Outlined.NotificationsActive else Icons.Outlined.Notifications,
-                        )
-                    }
+                    remindButton(Modifier.focusRequester(playRequester))
+                    saveButton()
                     trailerButton()
                     return@SlateActionRow
                 }
@@ -628,13 +660,8 @@ private fun DetailHeader(
                     IconActionButton(Icons.Outlined.Replay, "Start over", onStartOver)
                 }
                 trailerButton()
-                SlateActionButton(onClick = onToggleSave) { ink ->
-                    ActionLabel(
-                        if (model.isSaved) "Saved" else "Save",
-                        ink,
-                        if (model.isSaved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                    )
-                }
+                saveButton()
+                if (model.canRemind || model.isReminded) remindButton(Modifier)
                 RatingActions(model, onSetWatched, onVote)
                 if (model.inContinueWatching) {
                     IconActionButton(Icons.Outlined.RemoveCircleOutline, "Remove from Continue Watching", onRemoveFromContinue)

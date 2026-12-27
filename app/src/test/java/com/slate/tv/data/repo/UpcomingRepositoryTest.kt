@@ -187,4 +187,76 @@ class UpcomingRepositoryTest {
         becomeKids()
         assertNull(shelf(LibrarySubTab.CONTINUE, "lib_coming_up"))
     }
+
+    private suspend fun home(id: String) = repo.buildHomeFeed().second.firstOrNull { it.id == id }
+
+    /** The daily list now dates Next 1 in the past. */
+    private suspend fun release() = db.extrasDao().insertUpcoming(listOf(upcoming(901, "Next 1", today.minusDays(3))))
+
+    @Test
+    fun `a reminder is apart from saving and outlasts its release date`() = runBlocking {
+        val key = "MOVIE:tmdb:901"
+        assertTrue(repo.toggleReminder(key))
+        assertTrue(db.savedItemDao().getAll(1).isEmpty())
+        assertTrue(repo.getTitleDetail(key)!!.isReminded)
+        assertTrue(comingSoon()!!.vodItems.single { it.itemKey == key }.isReminded)
+        assertNull("no news yet", home("reminded_movies"))
+        assertEquals(listOf("Next 1"), shelf(LibrarySubTab.SAVED, "reminded_movies")!!.vodItems.map { it.title })
+
+        release()
+        assertEquals("Not added yet", home("reminded_movies")!!.vodItems.single().dateLabel)
+        db.extrasDao().clearUnsavedUpcoming()
+        db.extrasDao().clearUpcoming()
+        assertEquals("Next 1", shelf(LibrarySubTab.SAVED, "reminded_movies")!!.vodItems.single().title)
+        assertTrue("still opens", repo.getTitleDetail(key)!!.isReminded)
+
+        assertFalse(repo.toggleReminder(key))
+        assertNull(home("reminded_movies"))
+        assertNull(shelf(LibrarySubTab.SAVED, "reminded_movies"))
+    }
+
+    @Test
+    fun `a reminded title is available once the playlist has it, until it is started`() = runBlocking {
+        repo.toggleReminder("MOVIE:tmdb:901")
+        h.provider.account("a").movies += Triple("90", "Next 1 (${today.plusDays(10).year})", "1")
+        repo.syncAll()
+        val card = home("reminded_movies")!!.vodItems.single()
+        assertEquals("MOVIE:raw:90", card.itemKey)
+        assertEquals("Now available", card.dateLabel)
+        assertTrue(card.isReminded)
+
+        repo.recordVodProgress("MOVIE:raw:90", MediaType.MOVIE, "Next 1", "", "", 5_000, 600_000, 0, 0, "", "")
+        assertNull(home("reminded_movies"))
+        assertTrue(db.reminderDao().getAllEntries().isEmpty())
+    }
+
+    @Test
+    fun `a new season's reminder is not spent by watching an earlier one`() = runBlocking {
+        val key = "SERIES:tmdb:200"
+        db.extrasDao().insertNextEpisodes(listOf(NextEpisodeEntity(200, 2, 1, today.plusDays(5).toString(), 0, "")))
+        assertTrue(repo.getTitleDetail(key)!!.canRemind)
+        assertTrue(repo.toggleReminder(key))
+        assertNull(home("reminded_series"))
+
+        repo.recordVodProgress(key, MediaType.SERIES, "Long Show", "", "", 5_000, 600_000, 1, 3, "e", "")
+        assertEquals(1, db.reminderDao().getAllEntries().size)
+        repo.recordVodProgress(key, MediaType.SERIES, "Long Show", "", "", 5_000, 600_000, 2, 1, "f", "")
+        assertTrue(db.reminderDao().getAllEntries().isEmpty())
+    }
+
+    @Test
+    fun `Kids has no reminders, and a backup keeps them`() = runBlocking {
+        repo.toggleReminder("MOVIE:tmdb:901")
+        val backup = repo.exportEncryptedBackup("pass phrase")
+        db.reminderDao().deleteForProfile(1)
+        db.titleLinkDao().prune()
+        assertTrue(repo.importEncryptedBackup(backup, "pass phrase"))
+        assertEquals("next 1", db.titleLinkDao().getAll().single().name)
+        assertEquals("MOVIE:tmdb:901", db.reminderDao().getAllEntries().single().itemKey)
+
+        becomeKids()
+        assertFalse(repo.toggleReminder("MOVIE:tmdb:902"))
+        assertNull(home("reminded_movies"))
+        assertNull(shelf(LibrarySubTab.SAVED, "reminded_movies"))
+    }
 }
