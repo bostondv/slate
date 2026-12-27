@@ -8,6 +8,7 @@
 - **Still watching?** (Settings → Playback, on by default): after 3 episodes have started by themselves with nothing pressed, the 4th is not opened and the question shows; live TV and catch-up ask after 4 hours without a press. `Keep watching` has focus; `Stop` and `BACK` close the player. Live keeps playing behind it for 2 minutes, then the stream is released, the screen may sleep and the question stays; `Keep watching` reopens it. Never asked for movies or while paused.
 - **Match frame rate** (Settings → Playback, off by default, this TV only; the row is hidden when the display has one refresh rate): after a video has played 3 seconds, the window asks for a mode of the same resolution at a multiple of its frame rate, once per video; leaving the player gives the old mode back.
 - **Rows and overlays:** episode row by season, channel row by group, the guide over live playback, `Up Next` countdown, error card, and a large pause icon while paused.
+- **Buffering:** the animated Slate mark (the same one as while a trailer loads) sits in the middle of the picture with no text, except under the guide. With a status line at the top (such as `Reconnecting`), a small mark sits in that chip instead. With animations off the mark is still.
 - **Interruptions:** Home or an app switch saves progress and releases the stream; movies and episodes return paused at the same place, live and catch-up reopen once. Dialogs and the voice panel do not release. A live stream that ends cleanly reconnects a few times, then shows the error card.
 
 ## Entry points

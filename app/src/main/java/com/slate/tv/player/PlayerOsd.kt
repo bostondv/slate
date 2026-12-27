@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.ui.components.SlateSpinner
 import com.slate.tv.ui.theme.SlateColorTokens
 import com.slate.tv.ui.theme.SlateRadius
 import com.slate.tv.ui.theme.SlateShapes
@@ -232,11 +232,7 @@ internal fun PlayerChip(
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
     ) {
         if (showSpinner) {
-            CircularProgressIndicator(
-                color = colors.inkPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(16.dp),
-            )
+            SlateSpinner(iconSize = 20.dp, fillParent = false)
         }
         Text(
             text = text,
