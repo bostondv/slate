@@ -150,6 +150,10 @@ class LocalQrSetupServer(
             return handleSmbPost(session)
         }
 
+        if (session.method == Method.POST && uri == "/api/source-test") {
+            return handleSourceTest(session)
+        }
+
         if (session.method == Method.POST && (uri == "/setup" || uri == "/")) {
             val files = HashMap<String, String>()
             try {
@@ -171,10 +175,7 @@ class LocalQrSetupServer(
             val adapter = sourceAdapters.firstOrNull { it.protocol.equals(mode, ignoreCase = true) }
             val submission: PlaylistSetupSubmission? = when {
                 adapter != null -> {
-                    val fields = adapter.setupFields.associate { field ->
-                        val value = params[inputName(adapter, field)]?.firstOrNull().orEmpty()
-                        field.name to if (field.type == "password") value else value.trim()
-                    }
+                    val fields = sourceFields(adapter, params)
                     if (adapter.setupFields.any { it.required && fields[it.name].isNullOrBlank() }) {
                         null
                     } else {
@@ -270,6 +271,37 @@ class LocalQrSetupServer(
             Response.Status.OK,
             "text/html; charset=utf-8",
             renderFormPage(initialTab),
+        )
+    }
+
+    private fun sourceFields(adapter: MediaSourceAdapter, params: Map<String, List<String>>): Map<String, String> =
+        adapter.setupFields.associate { field ->
+            val value = params[inputName(adapter, field)]?.firstOrNull().orEmpty()
+            field.name to if (field.type == "password") value else value.trim()
+        }
+
+    /** Tries a source's fields without saving them. */
+    private fun handleSourceTest(session: IHTTPSession): Response {
+        runCatching { session.parseBody(HashMap()) }
+        val mode = session.parameters["mode"]?.firstOrNull().orEmpty()
+        val adapter = sourceAdapters.firstOrNull { it.protocol == mode && it.canTestConnection }
+        var ok = false
+        val message = if (adapter == null) {
+            "This source has no connection test."
+        } else {
+            val fields = sourceFields(adapter, session.parameters)
+            if (adapter.setupFields.any { it.required && fields[it.name].isNullOrBlank() }) {
+                "Please fill in all required fields."
+            } else {
+                runCatching { runBlocking { adapter.testConnection(fields) } }
+                    .onSuccess { ok = true }
+                    .getOrElse { it.message ?: "Couldn't reach the source." }
+            }
+        }
+        return newFixedLengthResponse(
+            Response.Status.OK,
+            "application/json",
+            JSONObject().put("ok", ok).put("message", message).toString(),
         )
     }
 
@@ -1102,6 +1134,17 @@ class LocalQrSetupServer(
                     document.getElementById('mac-input').required = isStalker;
                   }
                 }
+                function testSource(protocol, btn) {
+                  var result = document.getElementById('test-result-' + protocol);
+                  btn.disabled = true;
+                  result.textContent = 'Testing connection\u2026';
+                  var body = new URLSearchParams(new FormData(document.getElementById('playlist-form')));
+                  fetch('/$accessCode/api/source-test', { method: 'POST', body: body })
+                    .then(function(r) { return r.json(); })
+                    .then(function(r) { result.textContent = r.message; })
+                    .catch(function() { result.textContent = 'Couldn\u2019t reach your TV.'; })
+                    .then(function() { btn.disabled = false; });
+                }
                 function togglePw(id, btn) {
                   var el = document.getElementById(id);
                   var showing = el.type === 'text';
@@ -1145,7 +1188,13 @@ class LocalQrSetupServer(
                 """<input type="${escapeHtml(field.type)}" id="$id" name="$id" data-required="${field.required}" """ +
                 """placeholder="${escapeHtml(field.placeholder)}" autocorrect="off" autocapitalize="none" spellcheck="false" /></div>"""
         }
-        """<div class="field-group" id="source-fields-${adapter.protocol}" hidden>$inputs</div>"""
+        val test = if (!adapter.canTestConnection) {
+            ""
+        } else {
+            """<div class="field"><button type="button" class="btn btn-secondary" id="test-${adapter.protocol}" onclick="testSource('${adapter.protocol}', this)">Test Connection</button>""" +
+                """<p class="hint" id="test-result-${adapter.protocol}" role="status"></p></div>"""
+        }
+        """<div class="field-group" id="source-fields-${adapter.protocol}" hidden>$inputs$test</div>"""
     }
 
     private fun renderPairingPage(pairing: SetupPairing): String = """
