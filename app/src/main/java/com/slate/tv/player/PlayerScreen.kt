@@ -61,6 +61,7 @@ import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.ui.components.LocalRefocusTick
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.components.trapFocus
+import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
@@ -1035,7 +1036,7 @@ fun PlayerScreen(
             )
         }
         if (statusText.isNullOrBlank() && uiState.isBuffering && error == null && level != PlayerLevel.GUIDE) {
-            PlayerChip(text = "Buffering…", showSpinner = true, modifier = Modifier.align(Alignment.Center))
+            SlateLoadingState(message = "Buffering…")
         }
         if (level == PlayerLevel.WATCHING && remote.seekSeconds != 0 && error == null) {
             PlayerChip(
