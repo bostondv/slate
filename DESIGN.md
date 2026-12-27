@@ -117,7 +117,7 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 
 **Screens.**
 * **Home:** a Featured banner, then shelves; the banner scrolls away with the page. Updates are one quiet line over the banner.
-* **Movies / Series:** Discover opens with the same kind of banner over shelves. Genres, Streaming and All are a text list beside a five-column poster grid.
+* **Movies / Series:** Discover opens with the same kind of banner over shelves. Genres and All are a text list beside a five-column poster grid. Streaming is a text list of services beside that service's page: the same banner over its shelves, then Browse all, which opens the grid.
 * **Featured:** a recent, well rated title the profile hasn't started. The best six take turns, four hours each.
 * **Detail:** full-bleed picture, title, facts, three lines of synopsis, one line of cast, actions; season tabs and episode stills; More like this. Source quality and provider appear only in More sources (bottom panel).
 * **Library:** one page of shelves with counts.

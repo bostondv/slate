@@ -72,6 +72,8 @@ fun HeroStage(
     onSourcesClick: () -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = HeroStageHeight,
+    startPadding: Dp = SlateSize.edgeStart,
+    playModifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     Box(
@@ -97,7 +99,7 @@ fun HeroStage(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .widthIn(max = 520.dp)
-                .padding(start = SlateSize.edgeStart, bottom = SlateSpace.s12),
+                .padding(start = startPadding, bottom = SlateSpace.s12),
         ) {
             Text(
                 text = hero.title,
@@ -124,7 +126,7 @@ fun HeroStage(
                 val rail = LocalRailFocusRequester.current
                 SlateActionButton(
                     onClick = onPlayClick,
-                    modifier = if (rail != null) Modifier.focusProperties { left = rail } else Modifier,
+                    modifier = if (rail != null) playModifier.focusProperties { left = rail } else playModifier,
                 ) { ink -> ActionLabel(displayPlayLabel(hero.playLabel), ink, Icons.Rounded.PlayArrow) }
                 if (!hero.isLive) {
                     SlateActionButton(onClick = onSourcesClick) { ink ->

@@ -9,6 +9,8 @@ import com.slate.tv.platform.currentTimeMillis
 import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.ProviderBits
+import com.slate.tv.domain.ServiceShelves
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.domain.TitleNormalizer
@@ -197,18 +199,26 @@ class UpcomingReads(
         return UpcomingShelves.nextEpisodeLabel(episode, today(), timeZone())
     }
 
-    /** The "Coming soon" shelf of Movies or Series, or null. */
-    suspend fun comingSoon(mediaType: MediaType, profileId: Long): ShelfRowModel? {
+    /**
+     * The "Coming soon" shelf of Movies or Series, or null. With [providerBit], only that service's releases and
+     * the new seasons of its shows.
+     */
+    suspend fun comingSoon(mediaType: MediaType, profileId: Long, providerBit: Long? = null): ShelfRowModel? {
         val today = today()
         val type = mediaType.name
         val upcoming = extrasDao.getUpcoming(type, today.toString())
+            .filter { providerBit == null || (ProviderBits.ofCompany(it.company) and providerBit) != 0L }
+        val back = returning(mediaType, today).filter { (show, episode) ->
+            providerBit == null || ((show.providerMask and providerBit) != 0L && UpcomingShelves.isPremiere(episode))
+        }
         val keys = upcoming.map { UpcomingShelves.itemKey(type, it.tmdbId) }
         val ownedKeys = keys.chunked(IN_LIMIT).flatMap { vodDao.getItemsByKeys(it) }.mapTo(HashSet()) { it.itemKey }
         // Also by name: the playlist may have it unmatched, or under another catalogue id
         val ownedNames = upcoming.map { it.normalizedTitle }.distinct().chunked(IN_LIMIT)
             .flatMap { linkDao.getNamed(type, it) }
             .mapTo(HashSet()) { it.normalizedTitle to it.releaseYear }
-        val row = UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, returning(mediaType, today), today, timeZone())
+        val minItems = if (providerBit == null) 4 else ServiceShelves.MIN_ITEMS
+        val row = UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, back, today, timeZone(), minItems)
             ?: return null
         val reminded = reminderDao.getAll(profileId).mapTo(HashSet()) { it.itemKey }
         return row.copy(vodItems = row.vodItems.map { it.copy(isReminded = it.itemKey in reminded) })

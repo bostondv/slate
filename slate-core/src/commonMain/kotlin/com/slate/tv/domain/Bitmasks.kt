@@ -15,6 +15,28 @@ object ProviderBits {
     const val PEACOCK: Long = 1L shl 7
     const val PRESTIGE_CABLE: Long = 1L shl 8 // FX, AMC, Showtime, Starz
 
+    private val COMPANIES: Map<String, Long> = mapOf(
+        "netflix" to NETFLIX, "netflix studios" to NETFLIX, "netflix animation" to NETFLIX,
+        "hbo" to HBO_MAX, "hbo max" to HBO_MAX, "max" to HBO_MAX, "hbo films" to HBO_MAX,
+        "apple tv" to APPLE_TV, "apple tv+" to APPLE_TV, "apple original films" to APPLE_TV, "apple studios" to APPLE_TV,
+        "disney+" to DISNEY_PLUS, "disney plus" to DISNEY_PLUS,
+        "prime video" to PRIME_VIDEO, "amazon prime video" to PRIME_VIDEO, "amazon" to PRIME_VIDEO,
+        "amazon prime" to PRIME_VIDEO, "amazon studios" to PRIME_VIDEO, "amazon mgm studios" to PRIME_VIDEO,
+        "hulu" to HULU,
+        "paramount+" to PARAMOUNT_PLUS, "paramount plus" to PARAMOUNT_PLUS,
+        "paramount+ with showtime" to PARAMOUNT_PLUS, "cbs all access" to PARAMOUNT_PLUS,
+        "peacock" to PEACOCK,
+        "fx" to PRESTIGE_CABLE, "fxx" to PRESTIGE_CABLE, "amc" to PRESTIGE_CABLE,
+        "showtime" to PRESTIGE_CABLE, "starz" to PRESTIGE_CABLE,
+    )
+
+    /**
+     * The service a studio or network name stands for, or 0. For titles not out yet, which carry no mask.
+     * Keep in step with COMPANY_BITS in snapshot-builder/build_tvdb_snapshot.py.
+     */
+    fun ofCompany(company: String): Long =
+        COMPANIES[company.trim().lowercase().removeSuffix(" (us)").removeSuffix(" (usa)")] ?: 0L
+
     val MAJOR_PROVIDERS: List<StreamingProvider> = listOf(
         StreamingProvider("netflix", "Netflix", NETFLIX, 0xFFE50914),
         StreamingProvider("apple_tv", "Apple TV+", APPLE_TV, 0xFFF4F2EC),

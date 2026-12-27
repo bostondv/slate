@@ -88,7 +88,7 @@ object UpcomingShelves {
     }
 
     /** The first episode of a season after the first: the show is coming back. */
-    private fun isPremiere(episode: NextEpisodeEntity) = episode.episodeNumber == 1 && episode.seasonNumber > 1
+    internal fun isPremiere(episode: NextEpisodeEntity) = episode.episodeNumber == 1 && episode.seasonNumber > 1
 
     /** "Season 4 · May 7" for a new season, else "S3 E8 · January 12". */
     private fun returningLabel(episode: NextEpisodeEntity, day: LocalDate, today: LocalDate) =
@@ -134,6 +134,7 @@ object UpcomingShelves {
         returning: List<Pair<VodItemEntity, NextEpisodeEntity>>,
         today: LocalDate,
         zone: TimeZone,
+        minItems: Int = MIN_SOON,
     ): ShelfRowModel? {
         val last = today.plus(SOON_DAYS, DateTimeUnit.DAY)
         fun LocalDate.isSoon() = this in today..last
@@ -162,7 +163,7 @@ object UpcomingShelves {
             .map { parseDate(it.releaseDate)!! to card(it, today) }
 
         val cards = (new + back).sortedBy { it.first }.map { it.second }
-        if (cards.size < MIN_SOON) return null
+        if (cards.size < minItems) return null
         return posterRow("soon_${mediaType.name}", "Coming soon", mediaType, cards)
     }
 
