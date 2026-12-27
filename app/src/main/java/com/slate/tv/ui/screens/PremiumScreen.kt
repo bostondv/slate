@@ -276,8 +276,8 @@ internal fun PremiumPlansContent(
                 Spacer(Modifier.height(SlateSpace.s10))
                 PremiumPerkItem(
                     blockColor = colors.rgbGreen,
-                    title = "Up to 5 TVs & unlimited playlists",
-                    detail = "One account across every room, merging all your playlists.",
+                    title = "Up to 5 TVs & unlimited sources",
+                    detail = "One account across every room, merging all your sources.",
                 )
                 Spacer(Modifier.height(SlateSpace.s10))
                 PremiumPerkItem(
@@ -760,7 +760,7 @@ internal fun PremiumUnlockedContent(
             )
             Spacer(Modifier.height(SlateSpace.s12))
             Text(
-                text = "Live TV DVR recording, up to 5 TVs, unlimited playlists, and encrypted sync are now unlocked on this TV.",
+                text = "Live TV DVR recording, up to 5 TVs, unlimited sources, and encrypted sync are now unlocked on this TV.",
                 style = SlateTheme.typography.bodySynopsis,
                 color = colors.inkSecondary,
                 modifier = Modifier.widthIn(max = 520.dp),

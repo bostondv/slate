@@ -32,6 +32,9 @@ import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.source.MediaSourceRegistry
+import com.slate.tv.data.source.MediaSourceUri
+import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.data.remote.providerErrorMessage
 import com.slate.tv.data.sync.EncryptedBackupCodec
 import com.slate.tv.domain.CatalogMatcher
@@ -109,6 +112,7 @@ class SlateRepository(
     private val skipTimes: SkipTimesClient = SkipTimesClient(OkHttpClient()),
     /** Only the app's own instance loads the extras files; tests leave them out. */
     private val extrasClient: OkHttpClient? = null,
+    val sources: MediaSourceRegistry = MediaSourceRegistry(),
 ) : SlateRepositoryContract {
 
     constructor(
@@ -176,6 +180,7 @@ class SlateRepository(
         prefs = prefs,
         _syncProgress = _syncProgress,
         appUpdatedMs = ::appUpdatedMs,
+        sources = sources,
     )
     private val extras = extrasClient?.let { TitleExtrasSyncer(context, database, it, prefs, ::appUpdatedMs) }
 
@@ -461,7 +466,43 @@ class SlateRepository(
         saved
     }
 
+    override suspend fun saveSourcePlaylist(
+        protocol: String,
+        name: String,
+        fields: Map<String, String>,
+        preferredLanguage: String,
+    ): PlaylistConfigEntity = withContext(Dispatchers.IO) {
+        val adapter = requireNotNull(sources[protocol]) { "${SourceProtocol.label(protocol)} is not supported" }
+        val connected = adapter.connect(fields)
+        val cleanLang = preferredLanguage.trim().uppercase(Locale.US).ifEmpty { "EN" }
+        val saved = database.withTransaction {
+            val existing = playlistDao.getAll().firstOrNull { it.protocol == protocol && adapter.isSameSource(it, fields) }
+            val entity = connected.copy(
+                id = existing?.id ?: 0,
+                syncId = existing?.syncId.orEmpty(),
+                priority = existing?.priority ?: SourceProtocol.defaultPriority(protocol),
+                lastSyncEpochMs = 0,
+                name = name.trim().ifEmpty { existing?.name ?: SourceProtocol.label(protocol) },
+                protocol = protocol,
+                preferredLanguage = cleanLang,
+                isActive = true,
+            )
+            val id = playlistDao.insertOrReplace(entity)
+            entity.copy(id = id)
+        }
+        dropFailedAttempts(saved)
+        refreshPlaylists()
+        updatePlaybackSettings(_playbackSettings.value.copy(preferredLanguage = cleanLang))
+        saved
+    }
+
     override suspend fun resolveStreamUrl(streamUrl: String): String = withContext(Dispatchers.IO) {
+        MediaSourceUri.parse(streamUrl)?.let { uri ->
+            val source = playlistDao.getById(uri.sourceId)
+            val adapter = source?.let { sources[it.protocol] }
+                ?: throw java.io.IOException("Source not found for this stream")
+            return@withContext adapter.resolvePlayback(source, uri.ref)
+        }
         val parsed = StalkerClient.parseStreamUri(streamUrl) ?: return@withContext streamUrl
         val playlist = playlistDao.getById(parsed.playlistId)
             ?: throw java.io.IOException("Playlist not found for Stalker stream")
@@ -2156,6 +2197,24 @@ class SlateRepository(
             seasonNumber, episodeNumber, episodeId, episodeTitle,
             nextEpisode = episodeAfter(itemKey, episodeId),
         )
+        reportSourceProgress(itemKey, episodeId, positionMs, durationMs)
+    }
+
+    /** Tells a personal source where the viewer got to, when its copy is the one that plays first. */
+    private fun reportSourceProgress(itemKey: String, episodeId: String, positionMs: Long, durationMs: Long) {
+        if (sources.adapters.isEmpty()) return
+        scope.launch {
+            val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@launch
+            val source = playlistDao.getById(copy.playlistId) ?: return@launch
+            val adapter = sources[source.protocol] ?: return@launch
+            try {
+                adapter.reportProgress(source, episodeId.ifBlank { copy.streamId }, positionMs, durationMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Progress report failed: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     private fun episodeAfter(itemKey: String, episodeId: String): EpisodeModel? {
@@ -2547,6 +2606,7 @@ class SlateRepository(
                                     put("isActive", p.isActive)
                                     put("priority", p.priority)
                                     put("syncId", p.syncId)
+                                    put("extraConfigJson", p.extraConfigJson)
                                 },
                             )
                         }
@@ -2725,11 +2785,14 @@ class SlateRepository(
                             val host = obj.optString("host", "")
                             val username = obj.optString("username", "")
                             val m3uUrl = obj.optString("m3uUrl", "")
+                            val extra = obj.optString("extraConfigJson", "")
                             val duplicate = existingPlaylists.firstOrNull {
                                 it.protocol == protocol &&
                                     it.host == host &&
                                     it.username == username &&
-                                    it.m3uUrl == m3uUrl
+                                    it.m3uUrl == m3uUrl &&
+                                    // Two shares on one NAS differ only here
+                                    (protocol != SourceProtocol.SMB || it.extraConfigJson == extra)
                             }
                             val restoredId = if (duplicate != null) {
                                 playlistDao.insertOrReplace(
@@ -2740,6 +2803,7 @@ class SlateRepository(
                                         preferredLanguage = obj.optString("preferredLanguage", duplicate.preferredLanguage),
                                         isActive = obj.optBoolean("isActive", duplicate.isActive),
                                         priority = obj.optInt("priority", duplicate.priority),
+                                        extraConfigJson = obj.optString("extraConfigJson", duplicate.extraConfigJson),
                                     ),
                                 )
                             } else {
@@ -2756,6 +2820,7 @@ class SlateRepository(
                                         isActive = obj.optBoolean("isActive", true),
                                         priority = obj.optInt("priority", 0),
                                         syncId = obj.optString("syncId", ""),
+                                        extraConfigJson = extra,
                                     ),
                                 )
                             }
@@ -3151,6 +3216,7 @@ class SlateRepository(
                         put("isActive", p.isActive)
                         put("priority", p.priority)
                         put("syncId", p.syncId)
+                        put("extraConfigJson", p.extraConfigJson)
                     },
                 )
             }
@@ -3166,7 +3232,8 @@ class SlateRepository(
                 val host = o.optString("host", "")
                 val m3uUrl = o.optString("m3uUrl", "")
                 if (protocol == "M3U" && m3uUrl.isBlank()) continue
-                if (protocol != "M3U" && host.isBlank()) continue
+                val extra = o.optString("extraConfigJson", "")
+                if (protocol != "M3U" && host.isBlank() && extra.isBlank()) continue
                 result.add(
                     PlaylistConfigEntity(
                         name = o.optString("name", "My Playlist").ifBlank { "My Playlist" },
@@ -3180,6 +3247,7 @@ class SlateRepository(
                         isActive = o.optBoolean("isActive", true),
                         priority = o.optInt("priority", 0),
                         syncId = o.optString("syncId", ""),
+                        extraConfigJson = extra,
                     ),
                 )
             }

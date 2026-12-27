@@ -24,4 +24,4 @@ Run these end-to-end living-room journeys at the end of a broad regression sweep
 
 ## 5. Upgrade/reinstall & playlist persistence
 1. Reinstall a fresh build over an existing configured install (`adb install -r`) → cold start.
-2. Verify the app boots directly to `Home` (never onboarding QR), playlists remain configured in `Settings → Playlists`, and background refresh finishes with 0 database or runtime errors in logcat.
+2. Verify the app boots directly to `Home` (never onboarding QR), playlists remain configured in `Settings → Sources`, and background refresh finishes with 0 database or runtime errors in logcat.

@@ -109,6 +109,7 @@ class SlateApp : Application(), ImageLoaderFactory {
         qrSetupServer = LocalQrSetupServer(
             context = this,
             repository = repository,
+            sourceAdapters = repository.sources.adapters,
             refusePlaylist = { submission ->
                 when (submission) {
                     is PlaylistSetupSubmission.Xtream ->
@@ -116,6 +117,10 @@ class SlateApp : Application(), ImageLoaderFactory {
                     is PlaylistSetupSubmission.M3u -> accountRepository.refusalFor("", "", submission.m3uUrl)
                     is PlaylistSetupSubmission.Stalker ->
                         accountRepository.refusalFor(submission.portalUrl, submission.macAddress, "")
+                    is PlaylistSetupSubmission.Source ->
+                        accountRepository.refusalForSource(submission.protocol) { existing ->
+                            repository.sources[submission.protocol]?.isSameSource(existing, submission.fields) == true
+                        }
                 }
             },
             onSmbSubmitted = { smb ->

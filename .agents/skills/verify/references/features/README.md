@@ -17,7 +17,7 @@ Evergreen, behavior-level verification map for SLATE (`com.slate.tv`). Open only
 | 9 | Detail (Movie & Series) | [detail.md](detail.md) | Backdrop & metadata, `Play`/`Resume`/`Save`, `Sources` picker, Seasons/Episodes, recursive `More Like This` stack |
 | 10 | Video Player | [player.md](player.md) | VOD & Live playback, Media3/FFmpeg/VLC, player line & controls, settings panel, channel/episode rows, `Up Next`, backgrounding, error recovery |
 | 11 | Profiles, Kids Mode & PIN | [profiles-kids-pin.md](profiles-kids-pin.md) | `Who's watching?`, Create/Manage Profiles, Adult PIN management, Kids avatars/allowlist, PIN retry/cancel & trapping |
-| 12 | Settings | [settings.md](settings.md) | `Playlists`, `Playback` (languages, audio decode, fallback engine, zap debounce), `Backup`, `About` |
+| 12 | Settings | [settings.md](settings.md) | `Sources`, `Playback` (languages, audio decode, fallback engine, zap debounce), `Backup`, `About` |
 | 13 | Multi-Surface Journeys | [multi-surface-journeys.md](multi-surface-journeys.md) | End-to-end living-room journeys spanning multiple surfaces and restart/persistence round-trips |
 
 ## Maintenance Rules
