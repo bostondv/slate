@@ -15,6 +15,7 @@ import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.data.remote.JellyfinClient
 import com.slate.tv.data.remote.PlexClient
 import com.slate.tv.domain.DvrFormatting
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import com.slate.tv.data.qr.LocalQrSetupServer
 import com.slate.tv.data.repo.SlateRepository
+import com.slate.tv.data.source.JellyfinSourceAdapter
 import com.slate.tv.data.source.MediaSourceRegistry
 import com.slate.tv.data.source.PlexSourceAdapter
 import com.slate.tv.player.SlatePlayerManager
@@ -93,6 +95,7 @@ class SlateApp : Application(), ImageLoaderFactory {
             .crossfade(false)
             .build()
 
+        val deviceId = "slate-" + Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
         repository = SlateRepository(
             context = this,
             db = database,
@@ -102,9 +105,10 @@ class SlateApp : Application(), ImageLoaderFactory {
                     PlexSourceAdapter(
                         PlexClient(
                             okHttpClient,
-                            clientIdentifier = "slate-" + Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID),
+                            clientIdentifier = deviceId,
                         ),
                     ),
+                    JellyfinSourceAdapter(JellyfinClient(okHttpClient, deviceId, BuildConfig.VERSION_NAME)),
                 ),
             ),
         )
@@ -152,6 +156,8 @@ class SlateApp : Application(), ImageLoaderFactory {
                 }
             },
             resolveStreamUrl = repository::resolveStreamUrl,
+            resolveSubtitles = repository::sourceSubtitles,
+            releaseStreamUrl = { repository.releaseStreamUrl(it) },
         )
 
         accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)

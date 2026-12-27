@@ -19,6 +19,8 @@ import com.slate.tv.data.db.DvrRecordingEntity
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.DvrRecordingStatus
 import com.slate.tv.domain.DvrSettings
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +107,12 @@ class DvrRecordingService : Service() {
             }
 
             var sink: RecordingSink? = null
+            // The address last opened, so a server's tuner is freed on reconnect and at the end
+            var openedUrl: String? = null
+            suspend fun releaseOpened() = withContext(NonCancellable) {
+                openedUrl?.let { app.repository.releaseStreamUrl(it) }
+                openedUrl = null
+            }
             try {
                 val opened = dvr.storage.openSink(
                     storageId = entity.storageId,
@@ -123,7 +131,10 @@ class DvrRecordingService : Service() {
                 )
                 val result = capturer.capture(
                     streamUrl = streamUrl,
-                    resolveStreamUrl = { url -> app.repository.resolveStreamUrl(url) },
+                    resolveStreamUrl = { url ->
+                        releaseOpened()
+                        withContext(NonCancellable) { app.repository.resolveStreamUrl(url).also { openedUrl = it } }
+                    },
                     sink = opened.sink,
                     endAtMs = endAtMs,
                     minFreeBytes = DvrSettings.MIN_FREE_SPACE_BYTES,
@@ -173,6 +184,7 @@ class DvrRecordingService : Service() {
                 )
             } finally {
                 runCatching { sink?.close() }
+                releaseOpened()
                 if (scheduleId != null) {
                     runCatching { dvr.advanceScheduleAfterRun(scheduleId) }
                 }

@@ -6,6 +6,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.slate.tv.data.source.MediaSourceAdapter
+import com.slate.tv.data.source.SetupPairing
 import com.slate.tv.data.source.SetupField
 import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.domain.DvrSmbConfig
@@ -234,7 +235,25 @@ class LocalQrSetupServer(
                     renderErrorPage(reason),
                 )
             }
-            onCredentialsSubmitted(submission)
+            var pairing: SetupPairing? = null
+            if (adapter != null && submission is PlaylistSetupSubmission.Source) {
+                pairing = try {
+                    runBlocking { adapter.beginPairing(submission.fields) }
+                } catch (e: Exception) {
+                    return newFixedLengthResponse(
+                        Response.Status.BAD_REQUEST,
+                        "text/html; charset=utf-8",
+                        // Only our own messages; a network failure's can carry the address
+                        renderErrorPage(
+                            escapeHtml(e.message?.takeIf { it.startsWith("Quick Connect") } ?: "Couldn't reach the server."),
+                        ),
+                    )
+                }
+            }
+            onCredentialsSubmitted(pairing?.let { (submission as PlaylistSetupSubmission.Source).copy(fields = it.fields) } ?: submission)
+            pairing?.let {
+                return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", renderPairingPage(it))
+            }
             return newFixedLengthResponse(
                 Response.Status.OK,
                 "text/html; charset=utf-8",
@@ -1128,6 +1147,30 @@ class LocalQrSetupServer(
         }
         """<div class="field-group" id="source-fields-${adapter.protocol}" hidden>$inputs</div>"""
     }
+
+    private fun renderPairingPage(pairing: SetupPairing): String = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+          <meta name="theme-color" content="#0C0C0E" />
+          <title>SLATE · Enter the code</title>
+          ${sharedStyles()}
+          <style>.code { font: 700 3rem ui-monospace, monospace; letter-spacing: .3em; }</style>
+        </head>
+        <body>
+          <div class="shell">
+            ${brandHeaderHtml("Local Wi-Fi")}
+            <main>
+              <h1>Enter this code</h1>
+              <p class="code">${escapeHtml(pairing.code)}</p>
+              <p class="sub">${escapeHtml(pairing.instructions)}</p>
+            </main>
+          </div>
+        </body>
+        </html>
+    """.trimIndent()
 
     private fun renderSuccessPage(playlistName: String): String {
         return """
