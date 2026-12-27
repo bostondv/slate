@@ -86,6 +86,39 @@ class ProviderTest(unittest.TestCase):
         conn.close()
 
 
+class PlexTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = start("--plex", "--demo")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def container(self, path):
+        _, response = get(self.srv, path, {"X-Plex-Token": "mock"})
+        self.assertEqual(200, response.status)
+        return json.load(response)["MediaContainer"]
+
+    def test_token_is_required(self):
+        self.assertEqual(401, get(self.srv, "/library/sections", {"X-Plex-Token": "no"})[1].status)
+
+    def test_libraries_guids_and_artwork(self):
+        films = self.container("/library/sections/1/all")["Metadata"]
+        self.assertEqual("tmdb://90000000", films[0]["Guid"][0]["id"])
+        self.assertEqual(3, len(self.container("/library/metadata/2000/allLeaves")["Metadata"]))
+        _, art = get(self.srv, films[-1]["art"] + "?X-Plex-Token=mock")
+        self.assertEqual((200, "image/jpeg"), (art.status, art.getheader("Content-Type")))
+
+    def test_progress_is_kept(self):
+        self.container("/:/timeline?ratingKey=1000&time=5000")
+        self.assertEqual(5000, self.container("/library/metadata/1000")["Metadata"][0]["viewOffset"])
+        self.container("/:/scrobble?key=1000")
+        watched = self.container("/library/metadata/1000")["Metadata"][0]
+        self.assertEqual((0, 1), (watched["viewOffset"], watched["viewCount"]))
+
+
 class DemoTest(unittest.TestCase):
     def test_demo_is_invented_and_self_contained(self):
         demo = catalog.Catalog(True, now=1_800_000_000)

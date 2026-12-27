@@ -5,7 +5,8 @@
     python3 server.py --media media --demo     # invented catalogue for screenshots
     python3 server.py --latency 200 --error-rate 0.05 --max-connections 1 --log conn.jsonl
 
-Credentials are fixed test values: user "mock", password "mock".
+Credentials are fixed test values: user "mock", password "mock". With --plex it is also a Plex Media
+Server on the same port, token "mock".
 """
 
 import argparse
@@ -23,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import catalog as catalog_module
+import plex as plex_module
 import tsloop
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -109,6 +111,7 @@ class Provider:
         self.connections = Connections(args.max_connections, args.log)
         self.rng = random.Random(catalog_module.SEED)
         self.rng_lock = threading.Lock()
+        self.plex = plex_module.Plex() if args.plex else None
         self.cache = {}
         self.cache_lock = threading.Lock()
         self.loops = {}
@@ -222,6 +225,8 @@ class Handler(BaseHTTPRequestHandler):
             if query.get("username") != USER or query.get("password") != PASSWORD:
                 return self.send_body(b'{"user_info":{"auth":0}}', status=401)
             return self.api(head, query)
+        if p.plex and head in ("identity", "library", ":"):
+            return self.plex_api(url.path.rstrip("/"), query)
         if head in ("live", "movie", "series", "timeshift") and len(parts) >= 4:
             if parts[1] != USER or parts[2] != PASSWORD:
                 return self.error(401, "bad credentials")
@@ -229,6 +234,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(os.path.join(p.args.media, "hls", parts[-1]), "video/mp2t")
             return self.stream(head, parts)
         self.error(404, "not found")
+
+    def plex_api(self, path, query):
+        p = self.provider
+        token = self.headers.get("X-Plex-Token") or query.get("X-Plex-Token")
+        if path != "/identity" and token != PASSWORD:
+            return self.error(401, "bad token")
+        parts = path.split("/")[1:]
+        if parts[:2] == ["library", "parts"]:
+            return self.stream("movie", parts)
+        if parts[:2] == ["library", "metadata"] and len(parts) > 3 and parts[3] in ("thumb", "art"):
+            art = p.plex.art(int(parts[2]))
+            return self.send_art(p.art("poster" if parts[3] == "thumb" else "backdrop", art))
+        container = p.plex.respond(path, query)
+        if container is None:
+            return self.error(404, "not found")
+        self.send_body(json.dumps({"MediaContainer": container}).encode())
 
     def api(self, head, query):
         p, base = self.provider, self.base()
@@ -368,6 +389,7 @@ def build_parser():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8899)
     parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--plex", action="store_true", help="also serve the demo titles as a Plex Media Server")
     assets = os.path.join(HERE, "..", "..", "app", "src", "main", "assets")
     seeds = [os.path.join(assets, name) for name in ("catalog_seed.json.gz", "catalog_seed_tvdb.json.gz")]
     parser.add_argument("--seed", default=next(filter(os.path.exists, seeds), seeds[-1]))

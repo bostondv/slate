@@ -1,6 +1,7 @@
 package com.slate.tv
 
 import android.app.Application
+import android.provider.Settings
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -14,12 +15,15 @@ import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.data.remote.PlexClient
 import com.slate.tv.domain.DvrFormatting
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import com.slate.tv.data.qr.LocalQrSetupServer
 import com.slate.tv.data.repo.SlateRepository
+import com.slate.tv.data.source.MediaSourceRegistry
+import com.slate.tv.data.source.PlexSourceAdapter
 import com.slate.tv.player.SlatePlayerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +97,16 @@ class SlateApp : Application(), ImageLoaderFactory {
             context = this,
             db = database,
             httpClient = okHttpClient,
+            sources = MediaSourceRegistry(
+                listOf(
+                    PlexSourceAdapter(
+                        PlexClient(
+                            okHttpClient,
+                            clientIdentifier = "slate-" + Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID),
+                        ),
+                    ),
+                ),
+            ),
         )
 
         val secrets = KeystoreSecretStore(this)

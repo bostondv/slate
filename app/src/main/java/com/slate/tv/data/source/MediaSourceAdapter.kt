@@ -2,6 +2,7 @@ package com.slate.tv.data.source
 
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.VodCategoryEntity
+import com.slate.tv.data.remote.XtreamSeriesInfo
 import com.slate.tv.domain.RawProviderVodEntry
 
 /** Values of [PlaylistConfigEntity.protocol]. */
@@ -55,6 +56,9 @@ data class SourceCatalog(
     val series: List<RawProviderVodEntry> = emptyList(),
 )
 
+/** Where the server says a title was left, so watching elsewhere carries over. */
+data class SourceWatchState(val positionMs: Long, val watched: Boolean, val updatedAtMs: Long)
+
 /** A personal media source. IPTV protocols keep their own clients. */
 interface MediaSourceAdapter {
     /** One of [SourceProtocol.PERSONAL]. */
@@ -76,6 +80,14 @@ interface MediaSourceAdapter {
     suspend fun resolvePlayback(source: PlaylistConfigEntity, ref: String): String
 
     suspend fun reportProgress(source: PlaylistConfigEntity, streamId: String, positionMs: Long, durationMs: Long) {}
+
+    /** The episodes of the series entry [streamId], each with a [MediaSourceUri]; asked for when a title opens. */
+    suspend fun seriesInfo(source: PlaylistConfigEntity, streamId: String): XtreamSeriesInfo? = null
+
+    /** [streamId] is an entry's or an episode's id. */
+    suspend fun watchState(source: PlaylistConfigEntity, streamId: String): SourceWatchState? = null
+
+    suspend fun setWatched(source: PlaylistConfigEntity, streamId: String, watched: Boolean) {}
 }
 
 /** The adapters this build has; a source's setup tab shows only when its adapter is here. */
