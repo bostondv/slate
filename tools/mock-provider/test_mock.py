@@ -119,6 +119,50 @@ class PlexTest(unittest.TestCase):
         self.assertEqual((0, 1), (watched["viewOffset"], watched["viewCount"]))
 
 
+class JellyfinTest(unittest.TestCase):
+    AUTH = {"Authorization": 'MediaBrowser Token="mock"'}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = start("--jellyfin", "--demo")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def post(self, path, body, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        conn.request("POST", path, json.dumps(body), headers or {})
+        response = conn.getresponse()
+        return response.status, response.read()
+
+    def reply(self, path):
+        _, response = get(self.srv, path, self.AUTH)
+        self.assertEqual(200, response.status)
+        return json.load(response)
+
+    def test_sign_in(self):
+        self.assertEqual(401, self.post("/Users/AuthenticateByName", {"Username": "mock", "Pw": "no"})[0])
+        status, body = self.post("/Users/AuthenticateByName", {"Username": "mock", "Pw": "mock"})
+        self.assertEqual((200, "mock"), (status, json.loads(body)["AccessToken"]))
+        self.assertEqual(401, get(self.srv, "/Users/mockuser/Views")[1].status)
+
+    def test_libraries_ids_and_artwork(self):
+        films = self.reply("/Users/mockuser/Items?ParentId=films")["Items"]
+        self.assertEqual("90000000", films[0]["ProviderIds"]["Tmdb"])
+        self.assertEqual(3, len(self.reply("/Shows/2000/Episodes")["Items"]))
+        _, art = get(self.srv, "/Items/999/Images/Primary?tag=1")
+        self.assertEqual((200, "image/jpeg"), (art.status, art.getheader("Content-Type")))
+
+    def test_progress_is_kept(self):
+        self.post("/Sessions/Playing/Progress", {"ItemId": "0", "PositionTicks": 50}, self.AUTH)
+        self.assertEqual(50, self.reply("/Users/mockuser/Items/0")["UserData"]["PlaybackPositionTicks"])
+        self.post("/Users/mockuser/PlayedItems/0", {}, self.AUTH)
+        watched = self.reply("/Users/mockuser/Items/0")["UserData"]
+        self.assertEqual((0, True), (watched["PlaybackPositionTicks"], watched["Played"]))
+
+
 class DemoTest(unittest.TestCase):
     def test_demo_is_invented_and_self_contained(self):
         demo = catalog.Catalog(True, now=1_800_000_000)

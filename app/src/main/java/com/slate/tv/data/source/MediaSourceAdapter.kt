@@ -1,5 +1,7 @@
 package com.slate.tv.data.source
 
+import com.slate.tv.data.db.LiveCategoryEntity
+import com.slate.tv.data.db.LiveChannelEntity
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.data.remote.XtreamSeriesInfo
@@ -54,10 +56,18 @@ data class SourceCatalog(
     val movies: List<RawProviderVodEntry> = emptyList(),
     val seriesCategories: List<VodCategoryEntity> = emptyList(),
     val series: List<RawProviderVodEntry> = emptyList(),
+    val liveCategories: List<LiveCategoryEntity> = emptyList(),
+    val channels: List<LiveChannelEntity> = emptyList(),
 )
 
 /** Where the server says a title was left, so watching elsewhere carries over. */
 data class SourceWatchState(val positionMs: Long, val watched: Boolean, val updatedAtMs: Long)
+
+/** A subtitle file the server keeps beside a title. */
+data class SourceSubtitle(val url: String, val mimeType: String, val language: String, val label: String)
+
+/** A sign-in finished on another device: [code] is shown on the phone and [fields] go on to `connect`. */
+data class SetupPairing(val code: String, val instructions: String, val fields: Map<String, String>)
 
 /** A personal media source. IPTV protocols keep their own clients. */
 interface MediaSourceAdapter {
@@ -70,6 +80,9 @@ interface MediaSourceAdapter {
     /** Whether [fields] describe the source already stored as [existing] (same [protocol]). */
     fun isSameSource(existing: PlaylistConfigEntity, fields: Map<String, String>): Boolean
 
+    /** For a sign-in approved elsewhere, what to tell the person before [connect] waits for it. */
+    suspend fun beginPairing(fields: Map<String, String>): SetupPairing? = null
+
     /** Signs in with [fields] and returns the source to store; id, name, language and priority are filled in by the caller. */
     suspend fun connect(fields: Map<String, String>): PlaylistConfigEntity
 
@@ -78,6 +91,11 @@ interface MediaSourceAdapter {
 
     /** The playable address for the [MediaSourceUri.ref] of one of this source's entries. */
     suspend fun resolvePlayback(source: PlaylistConfigEntity, ref: String): String
+
+    suspend fun subtitles(source: PlaylistConfigEntity, ref: String): List<SourceSubtitle> = emptyList()
+
+    /** Frees whatever the server holds open for [playbackUrl], an address [resolvePlayback] returned. */
+    suspend fun release(playbackUrl: String) {}
 
     suspend fun reportProgress(source: PlaylistConfigEntity, streamId: String, positionMs: Long, durationMs: Long) {}
 

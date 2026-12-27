@@ -239,6 +239,10 @@ internal class CatalogSyncer(
                     val adapter = sources[playlist.protocol] ?: throw IOException("No adapter for ${playlist.protocol}")
                     stage(SourceProtocol.label(playlist.protocol), "Updating library…")
                     val catalog = adapter.syncCatalog(playlist)
+                    val observed = liveDao.getRawChannels(playlist.id).associate { it.channelKey to it.observedQuality }
+                    val channels = catalog.channels.map { it.copy(observedQuality = observed[it.channelKey].orEmpty()) }
+                    writer.writeLive(playlist.id, catalog.liveCategories, channels, matchByUrl = false)
+                    liveCounts[playlist.id] = channels.size
                     movies[playlist.id] = VodSection(
                         catalog.movieCategories,
                         movieMatcher.matchAndCollapse(playlist.id, catalog.movies, prefLang, nowMs),

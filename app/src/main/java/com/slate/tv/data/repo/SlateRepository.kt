@@ -34,6 +34,7 @@ import com.slate.tv.data.remote.XmltvParser
 import com.slate.tv.data.remote.XtreamClient
 import com.slate.tv.data.source.MediaSourceAdapter
 import com.slate.tv.data.source.MediaSourceRegistry
+import com.slate.tv.data.source.SourceSubtitle
 import com.slate.tv.data.source.MediaSourceUri
 import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.data.remote.providerErrorMessage
@@ -516,6 +517,33 @@ class SlateRepository(
             cmd = parsed.cmd,
             episode = parsed.episode,
         )
+    }
+
+    /** Subtitle files a personal source keeps beside the title at [streamUrl]; none if it can't say. */
+    suspend fun sourceSubtitles(streamUrl: String): List<SourceSubtitle> = withContext(Dispatchers.IO) {
+        val uri = MediaSourceUri.parse(streamUrl) ?: return@withContext emptyList()
+        val source = playlistDao.getById(uri.sourceId) ?: return@withContext emptyList()
+        try {
+            sources[source.protocol]?.subtitles(source, uri.ref).orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "${source.protocol} subtitles failed: ${e.javaClass.simpleName}")
+            emptyList()
+        }
+    }
+
+    /** Whoever streamed [playbackUrl] is done with it. */
+    suspend fun releaseStreamUrl(playbackUrl: String) = withContext(Dispatchers.IO) {
+        for (adapter in sources.adapters) {
+            try {
+                adapter.release(playbackUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "${adapter.protocol} release failed: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     override suspend fun syncAll(forceSnapshotRefresh: Boolean) = withContext(Dispatchers.IO) {
@@ -2150,7 +2178,7 @@ class SlateRepository(
             val vod = vodDao.getItem(itemKey) ?: return@withContext
             val episodes = if (vod.mediaType == "SERIES") getSeriesEpisodes(itemKey).inOrder() else emptyList()
             activity.setWatched(vod, episode, watched, episodes)
-            if (sources.adapters.isNotEmpty()) {
+            if (sources.adapters.isNotEmpty() && profileId == ProfileEntity.DEFAULT_ID) {
                 scope.launch {
                     val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@launch
                     withSource(copy) { adapter, source ->
@@ -2219,7 +2247,7 @@ class SlateRepository(
 
     /** Tells a personal source where the viewer got to, when its copy is the one that plays first. */
     private fun reportSourceProgress(itemKey: String, episodeId: String, positionMs: Long, durationMs: Long) {
-        if (sources.adapters.isEmpty()) return
+        if (sources.adapters.isEmpty() || profileId != ProfileEntity.DEFAULT_ID) return
         scope.launch {
             val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@launch
             withSource(copy) { adapter, source ->
