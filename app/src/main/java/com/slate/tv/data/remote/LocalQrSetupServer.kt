@@ -931,7 +931,7 @@ class LocalQrSetupServer(
                 ${brandHeaderHtml("Local Wi-Fi")}
                 <main>
                   <h1>Connect Your TV</h1>
-                  <p class="sub">Send playlist credentials or encrypted household backups directly to SLATE on your local network. Nothing leaves your Wi-Fi.</p>
+                  <p class="sub">Send source details or encrypted household backups directly to SLATE on your local network. Nothing leaves your Wi-Fi.</p>
 
                   <div class="tablist" role="tablist" aria-label="Setup mode">
                     ${sourceTabsHtml()}

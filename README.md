@@ -1,10 +1,13 @@
 # Slate
 
-A fast, tidy player for your own IPTV playlist on Google TV and Android TV. Slate groups duplicate copies of a film into one card, sorts thousands of channels into a guide you can use, and stays out of the way while you watch.
+A fast, tidy player for your own media servers, shared folders, and playlists on Google TV and Android TV. Slate groups duplicate copies of a film into one card, sorts thousands of channels into a guide you can use, and stays out of the way while you watch.
 
 Slate is a player. It comes with no channels, playlists or content.
 
-- **Playlists:** Xtream Codes, M3U and MAC / Stalker portals, with XMLTV guides and catch-up
+- **Media servers:** Plex, Jellyfin and Emby
+- **Shared folders:** SMB / NAS
+- **Playlists:** Xtream Codes, M3U and MAC / Stalker portals
+- **Live TV:** XMLTV guides (EPG), catch-up, and DVR recording with Premium
 - **Players:** Media3 with FFmpeg audio decoding, and LibVLC for streams Media3 can't play
 - **Private:** your library lives on the TV. Sync between TVs is optional and encrypted before it leaves the device
 - **One connection:** Slate opens one stream at a time and never tests streams in the background
@@ -12,6 +15,8 @@ Slate is a player. It comes with no channels, playlists or content.
 Website: [getslate.fyi](https://www.getslate.fyi) · [Releases](https://github.com/bostondv/slate/releases) · [What's new](CHANGELOG.md)
 
 ![Slate's Home screen, with invented titles](.github/screenshots/home.jpg)
+
+<img src=".github/screenshots/sources.jpg" alt="The phone setup page, listing every source type" width="320">
 
 ## Build it
 

@@ -123,6 +123,14 @@ fun QrSetupOverlay(
                 style = SlateTheme.typography.displayHero,
                 color = colors.inkPrimary,
             )
+            if (addsPlaylist) {
+                Spacer(Modifier.height(SlateSpace.s12))
+                Text(
+                    text = "Slate is a player. It comes with no channels, playlists or content.",
+                    style = SlateTheme.typography.bodySynopsis,
+                    color = colors.inkPrimary,
+                )
+            }
             Spacer(Modifier.height(SlateSpace.s20))
             val steps = listOf(
                 "Connect your phone to the same Wi-Fi as this TV.",

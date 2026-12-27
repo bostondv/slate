@@ -636,7 +636,7 @@ fun SettingsScreen(
         ) { onOpenBackupQrSetup() }
 
         SettingsSection.ABOUT -> {
-            rows += SettingRow("version", "Version", BuildConfig.VERSION_NAME, "Slate plays your own playlists. It comes with none.")
+            rows += SettingRow("version", "Version", BuildConfig.VERSION_NAME, "Slate is a player for your own media servers, shared folders, and playlists. It comes with no content.")
             if (updateChecker != null) {
                 if (update != null) {
                     val dlValue = if (updateState?.isDownloading == true) {
