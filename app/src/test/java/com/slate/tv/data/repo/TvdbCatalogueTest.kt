@@ -1,6 +1,8 @@
 package com.slate.tv.data.repo
 
 import android.app.Application
+import com.slate.tv.data.remote.parse
+import com.slate.tv.data.remote.parseSnapshotStream
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.data.remote.TitleRatings
@@ -79,7 +81,7 @@ class TvdbCatalogueTest {
     }
 
     @Test
-    fun `hosted ratings are used, and the bundled ones when they fail`() {
+    fun `hosted ratings are used, and the bundled ones when they fail`() = runBlocking<Unit> {
         val server = object : NanoHTTPD("127.0.0.1", 0) {
             override fun serve(session: IHTTPSession): Response = when (session.uri) {
                 "/good" -> {
@@ -91,7 +93,7 @@ class TvdbCatalogueTest {
                 else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "")
             }
         }.apply { start() }
-        fun rating(source: CatalogSource, path: String) = TmdbSnapshotClient(h.context)
+        suspend fun rating(source: CatalogSource, path: String) = TmdbSnapshotClient(h.context)
             .loadRatings(source, "http://127.0.0.1:${server.listeningPort}/$path").addTo(read()).first().voteAverage
         try {
             assertEquals(7.6f, rating(CatalogSource.TVDB, "good"))

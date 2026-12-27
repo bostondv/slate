@@ -16,8 +16,8 @@ import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
-import org.json.JSONArray
-import org.json.JSONObject
+import com.slate.tv.core.JSONArray
+import com.slate.tv.core.JSONObject
 
 /**
  * Movies, series and Live TV of a Jellyfin server, signed in by username and password or by Quick Connect.

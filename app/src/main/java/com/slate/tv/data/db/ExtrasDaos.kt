@@ -1,5 +1,6 @@
 package com.slate.tv.data.db
 
+import com.slate.tv.data.remote.ExtrasSink
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -8,25 +9,25 @@ import androidx.room.Query
 data class TitlePersonRow(val personId: Int, val name: String, val photoUrl: String, val role: String, val character: String)
 
 @Dao
-interface ExtrasDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertPeople(rows: List<PersonEntity>)
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertTitlePeople(rows: List<TitlePersonEntity>)
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertTrailers(rows: List<TitleTrailerEntity>)
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertUpcoming(rows: List<UpcomingTitleEntity>)
-    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertNextEpisodes(rows: List<NextEpisodeEntity>)
+interface ExtrasDao : ExtrasSink {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) override suspend fun insertPeople(rows: List<PersonEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) override suspend fun insertTitlePeople(rows: List<TitlePersonEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) override suspend fun insertTrailers(rows: List<TitleTrailerEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) override suspend fun insertUpcoming(rows: List<UpcomingTitleEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) override suspend fun insertNextEpisodes(rows: List<NextEpisodeEntity>)
 
     @Query("SELECT COUNT(*) FROM people") suspend fun countPeople(): Int
     @Query("SELECT COUNT(*) FROM next_episodes") suspend fun countNextEpisodes(): Int
 
-    @Query("DELETE FROM people") suspend fun clearPeople()
-    @Query("DELETE FROM title_people") suspend fun clearTitlePeople()
-    @Query("DELETE FROM title_trailers") suspend fun clearTrailers()
+    @Query("DELETE FROM people") override suspend fun clearPeople()
+    @Query("DELETE FROM title_people") override suspend fun clearTitlePeople()
+    @Query("DELETE FROM title_trailers") override suspend fun clearTrailers()
     @Query("DELETE FROM upcoming_titles") suspend fun clearUpcoming()
 
     /** What the daily import clears: a saved or reminded title that left the list keeps its last known row. */
     @Query("DELETE FROM upcoming_titles WHERE mediaType || ':tmdb:' || tmdbId NOT IN (SELECT itemKey FROM saved_items UNION SELECT itemKey FROM reminders)")
-    suspend fun clearUnsavedUpcoming()
-    @Query("DELETE FROM next_episodes") suspend fun clearNextEpisodes()
+    override suspend fun clearUnsavedUpcoming()
+    @Query("DELETE FROM next_episodes") override suspend fun clearNextEpisodes()
 
     @Query(
         """

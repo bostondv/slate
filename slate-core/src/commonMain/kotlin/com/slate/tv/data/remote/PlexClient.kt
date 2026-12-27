@@ -1,16 +1,22 @@
 package com.slate.tv.data.remote
 
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
+import com.slate.tv.core.HttpUrl
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrl
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrlOrNull
+import com.slate.tv.core.JSONArray
+import com.slate.tv.core.JSONObject
+import com.slate.tv.core.ioDispatcher
+import com.slate.tv.core.platformHttpClient
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpMethod
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.io.IOException
 
 data class PlexSection(val key: String, val type: String, val title: String)
 
@@ -19,12 +25,9 @@ data class PlexSection(val key: String, val type: String, val title: String)
  * only [authenticatedUrl], for the player and image loader, puts it in the address.
  */
 class PlexClient(
-    private val http: OkHttpClient = XtreamClient.defaultClient(),
+    private val http: HttpClient = platformHttpClient(15_000, 90_000, 240_000),
     private val clientIdentifier: String = "slate-tv",
 ) {
-    /** Watch state is asked for as playback starts, which must not hang on a sleeping server. */
-    private val quickHttp by lazy { http.newBuilder().callTimeout(QUICK_TIMEOUT_MS, TimeUnit.MILLISECONDS).build() }
-
     suspend fun machineIdentifier(baseUrl: String, token: String): String =
         container(baseUrl, token, "identity").optString("machineIdentifier")
 
@@ -59,7 +62,7 @@ class PlexClient(
         container(baseUrl, token, "library/metadata/$showRatingKey/allLeaves").optJSONArray("Metadata").objects()
 
     suspend fun metadata(baseUrl: String, token: String, ratingKey: String): JSONObject? =
-        container(baseUrl, token, "library/metadata/$ratingKey", client = quickHttp)
+        container(baseUrl, token, "library/metadata/$ratingKey", quick = true)
             .optJSONArray("Metadata").objects().firstOrNull()
 
     suspend fun timeline(baseUrl: String, token: String, ratingKey: String, positionMs: Long, durationMs: Long) {
@@ -98,30 +101,30 @@ class PlexClient(
         token: String,
         path: String,
         query: Map<String, String> = emptyMap(),
-        client: OkHttpClient = http,
-    ): JSONObject = JSONObject(call(baseUrl, token, path, query, client)).getJSONObject("MediaContainer")
+        quick: Boolean = false,
+    ): JSONObject = JSONObject(call(baseUrl, token, path, query, quick)).getJSONObject("MediaContainer")
 
     private suspend fun call(
         baseUrl: String,
         token: String,
         path: String,
         query: Map<String, String> = emptyMap(),
-        client: OkHttpClient = http,
-    ): String = withContext(Dispatchers.IO) {
+        quick: Boolean = false,
+    ): String = withContext(ioDispatcher) {
         val address = url(baseUrl, path).newBuilder()
         query.forEach { (name, value) -> address.addQueryParameter(name, value) }
-        val request = Request.Builder()
-            .url(address.build())
-            .header("Accept", "application/json")
-            .header("X-Plex-Token", token)
-            .header("X-Plex-Client-Identifier", clientIdentifier)
-            .header("X-Plex-Product", "SLATE")
-            .header("X-Plex-Device-Name", "SLATE TV")
-            .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ProviderHttpException(response.code)
-            response.body?.string().orEmpty()
+        val response = http.request(address.build().toString()) {
+            method = HttpMethod.Get
+            header("Accept", "application/json")
+            header("X-Plex-Token", token)
+            header("X-Plex-Client-Identifier", clientIdentifier)
+            header("X-Plex-Product", "SLATE")
+            header("X-Plex-Device-Name", "SLATE TV")
+            // Watch state is asked for as playback starts, which must not hang on a sleeping server
+            if (quick) timeout { requestTimeoutMillis = QUICK_TIMEOUT_MS }
         }
+        if (!response.status.isSuccess()) throw ProviderHttpException(response.status.value)
+        response.bodyAsText()
     }
 
     private fun JSONArray?.objects(): List<JSONObject> =

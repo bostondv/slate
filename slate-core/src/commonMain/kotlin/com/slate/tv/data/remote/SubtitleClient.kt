@@ -1,18 +1,20 @@
 package com.slate.tv.data.remote
 
-import com.slate.tv.BuildConfig
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrl
+import com.slate.tv.core.JSONObject
+import com.slate.tv.core.asSource
+import com.slate.tv.core.ioDispatcher
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.MediaType
-import kotlinx.coroutines.Dispatchers
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
-import java.io.File
-import java.io.IOException
-import java.util.Locale
-import java.util.concurrent.TimeUnit
+import kotlinx.io.IOException
+import kotlinx.io.Source
 
 data class ExternalSubtitleResult(
     val fileId: Int,
@@ -31,8 +33,8 @@ data class ExternalSubtitleResult(
  * Requires no user account or API key on the TV.
  */
 class SubtitleClient(
-    private val okHttpClient: OkHttpClient = defaultClient(),
-    private val proxyHostProvider: () -> String = { BuildConfig.CLOUD_HOST },
+    private val http: HttpClient,
+    private val proxyHostProvider: () -> String,
 ) {
     suspend fun search(
         tmdbId: Int?,
@@ -41,7 +43,7 @@ class SubtitleClient(
         seasonNumber: Int = 0,
         episodeNumber: Int = 0,
         language: String = "en",
-    ): List<ExternalSubtitleResult> = withContext(Dispatchers.IO) {
+    ): List<ExternalSubtitleResult> = withContext(ioDispatcher) {
         val proxyHost = proxyHostProvider().trim().trimEnd('/')
         if (proxyHost.isEmpty()) {
             throw IllegalStateException("Subtitle search is not available in this build.")
@@ -60,62 +62,35 @@ class SubtitleClient(
             if (seasonNumber > 0) urlBuilder.addQueryParameter("season", seasonNumber.toString())
             if (episodeNumber > 0) urlBuilder.addQueryParameter("episode", episodeNumber.toString())
         }
-        val cleanLang = language.trim().lowercase(Locale.US)
+        val cleanLang = language.trim().lowercase()
         if (cleanLang.isNotEmpty()) urlBuilder.addQueryParameter("languages", cleanLang)
 
-        val request = Request.Builder()
-            .url(urlBuilder.build())
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "application/json")
-            .get()
-            .build()
-
-        okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("Subtitle search failed (HTTP ${response.code})")
+        http.prepareGet(urlBuilder.build().toString()) {
+            header("User-Agent", USER_AGENT)
+            header("Accept", "application/json")
+        }.execute { response ->
+            if (!response.status.isSuccess()) {
+                throw IOException("Subtitle search failed (HTTP ${response.status.value})")
             }
-            parseSearchResponse(response.body?.string().orEmpty())
+            parseSearchResponse(response.bodyAsText())
         }
     }
 
-    suspend fun downloadToCache(
-        fileId: Int,
-        fileName: String,
-        cacheDir: File,
-        downloadPath: String,
-    ): File = withContext(Dispatchers.IO) {
+    /** Hands the subtitle file at [downloadPath] to [read]. */
+    suspend fun <T> download(downloadPath: String, read: suspend (Source) -> T): T = withContext(ioDispatcher) {
         val proxyHost = proxyHostProvider().trim().trimEnd('/')
         if (proxyHost.isEmpty() || downloadPath.isBlank()) {
             throw IllegalStateException("Subtitle download is not available.")
         }
-
-        val subtitlesDir = File(cacheDir, "subtitles").apply { mkdirs() }
-        subtitlesDir.listFiles()?.firstOrNull { it.name.startsWith("${fileId}_") && it.length() > 0L }?.let { return@withContext it }
-
-        val dlUrl = "$proxyHost/v1/subtitles/download".toHttpUrl().newBuilder()
+        val url = "$proxyHost/v1/subtitles/download".toHttpUrl().newBuilder()
             .addQueryParameter("url", downloadPath)
             .build()
-        val safeName = sanitizeFileName(fileId, fileName)
-        val targetFile = File(subtitlesDir, safeName)
-
-        val req = Request.Builder()
-            .url(dlUrl)
-            .header("User-Agent", USER_AGENT)
-            .get()
-            .build()
-
-        okHttpClient.newCall(req).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("Subtitle download failed (HTTP ${response.code})")
+        http.prepareGet(url.toString()) { header("User-Agent", USER_AGENT) }.execute { response ->
+            if (!response.status.isSuccess()) {
+                throw IOException("Subtitle download failed (HTTP ${response.status.value})")
             }
-            val body = response.body ?: throw IOException("Empty subtitle file response.")
-            val partial = File(subtitlesDir, "partial_$safeName")
-            body.byteStream().use { input ->
-                partial.outputStream().use { output -> input.copyTo(output) }
-            }
-            if (!partial.renameTo(targetFile)) throw IOException("The subtitle file could not be saved.")
+            read(response.bodyAsChannel().asSource())
         }
-        targetFile
     }
 
     companion object {
@@ -123,13 +98,7 @@ class SubtitleClient(
         private const val USER_AGENT = "SLATE-TV v1.0"
         private val SAFE_NAME_REGEX = Regex("[^a-zA-Z0-9._-]")
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-
-        internal fun parseSearchResponse(jsonText: String): List<ExternalSubtitleResult> {
+        fun parseSearchResponse(jsonText: String): List<ExternalSubtitleResult> {
             if (jsonText.isBlank()) return emptyList()
             val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return emptyList()
             val data = root.optJSONArray("data") ?: return emptyList()
@@ -157,7 +126,7 @@ class SubtitleClient(
             return results.groupBy { it.language }.values.flatMap { it.take(MAX_PER_LANGUAGE) }
         }
 
-        internal fun sanitizeFileName(fileId: Int, rawFileName: String): String {
+        fun sanitizeFileName(fileId: Int, rawFileName: String): String {
             val cleaned = rawFileName.trim().substringAfterLast('/').substringAfterLast('\\')
                 .replace(SAFE_NAME_REGEX, "_")
                 .ifBlank { "sub_$fileId.srt" }

@@ -1,14 +1,14 @@
 package com.slate.tv.data.cloud
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.slate.tv.core.ecdhP256
+import com.slate.tv.core.JSONArray
+import com.slate.tv.core.JSONObject
 import java.io.IOException
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import javax.crypto.Cipher
-import javax.crypto.KeyAgreement
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -102,11 +102,8 @@ class FakeCloud {
 
     private fun wrap(tvKey: ByteArray, code: String): ByteArray {
         val page = CloudCrypto.newKeyPair()
-        val pagePublic = CloudCrypto.encodePublicKey(page.public)
-        val agreement = KeyAgreement.getInstance("ECDH")
-        agreement.init(page.private)
-        agreement.doPhase(CloudCrypto.decodePublicKey(tvKey), true)
-        val key = CloudCrypto.hkdf(agreement.generateSecret(), "slate-link-v1", CloudCrypto.sha256(tvKey + pagePublic))
+        val pagePublic = page.publicPoint
+        val key = CloudCrypto.hkdf(ecdhP256(page, tvKey), "slate-link-v1", CloudCrypto.sha256(tvKey + pagePublic))
         val nonce = CloudCrypto.randomBytes(12)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))

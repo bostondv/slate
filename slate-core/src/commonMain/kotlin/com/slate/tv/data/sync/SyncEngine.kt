@@ -3,13 +3,13 @@ package com.slate.tv.data.sync
 import com.slate.tv.data.cloud.CloudCrypto.HouseholdKeys
 import com.slate.tv.data.cloud.CloudResponse
 import com.slate.tv.data.cloud.CloudTransport
-import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.SyncMetaEntity
 import com.slate.tv.data.db.SyncStateEntity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONArray
-import org.json.JSONObject
+import com.slate.tv.core.JSONArray
+import com.slate.tv.core.JSONObject
+import kotlinx.datetime.Clock
 
 sealed interface SyncOutcome {
     data object Done : SyncOutcome
@@ -34,13 +34,12 @@ private data class Remote(
  * the first sync of a TV never deletes anything it already has.
  */
 class SyncEngine(
-    database: SlateDatabase,
+    private val dao: SyncLedger,
+    private val store: SyncRecords,
     private val transport: CloudTransport,
     private val actions: SyncActions,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
-    private val dao = database.syncDao()
-    private val store = SyncStore(database, actions)
     private val mutex = Mutex()
 
     private suspend fun meta(name: String) = dao.meta(name)?.toLongOrNull() ?: 0L

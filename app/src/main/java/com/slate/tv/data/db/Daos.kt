@@ -1,5 +1,6 @@
 package com.slate.tv.data.db
 
+import com.slate.tv.data.sync.SyncLedger
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -984,7 +985,7 @@ interface TitleLinkDao {
 }
 
 @Dao
-interface SyncDao {
+interface SyncDao : SyncLedger {
     @Query("DELETE FROM watch_history WHERE profileId = :profileId AND itemKey = :itemKey")
     suspend fun dropHistoryFor(profileId: Long, itemKey: String)
 
@@ -1048,34 +1049,34 @@ interface SyncDao {
     suspend fun dropKidsChannel(old: String)
 
     @Query("SELECT * FROM sync_state")
-    suspend fun states(): List<SyncStateEntity>
+    override suspend fun states(): List<SyncStateEntity>
 
     @Query("SELECT * FROM sync_state WHERE dirty = 1")
-    suspend fun dirty(): List<SyncStateEntity>
+    override suspend fun dirty(): List<SyncStateEntity>
 
     @Query("SELECT * FROM sync_state WHERE pending IS NOT NULL")
-    suspend fun pending(): List<SyncStateEntity>
+    override suspend fun pending(): List<SyncStateEntity>
 
     @Query("SELECT * FROM sync_state WHERE collection = :collection AND plainKey = :plainKey")
-    suspend fun state(collection: String, plainKey: String): SyncStateEntity?
+    override suspend fun state(collection: String, plainKey: String): SyncStateEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun put(state: SyncStateEntity)
+    override suspend fun put(state: SyncStateEntity)
 
     @Query("DELETE FROM sync_state WHERE collection = :collection AND plainKey = :plainKey")
-    suspend fun remove(collection: String, plainKey: String)
+    override suspend fun remove(collection: String, plainKey: String)
 
     @Query("DELETE FROM sync_state")
-    suspend fun clearStates()
+    override suspend fun clearStates()
 
     @Query("SELECT value FROM sync_meta WHERE name = :name")
-    suspend fun meta(name: String): String?
+    override suspend fun meta(name: String): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun putMeta(meta: SyncMetaEntity)
+    override suspend fun putMeta(meta: SyncMetaEntity)
 
     @Query("DELETE FROM sync_meta")
-    suspend fun clearMeta()
+    override suspend fun clearMeta()
 
     @Query("SELECT * FROM sync_alias")
     suspend fun aliases(): List<SyncAliasEntity>
@@ -1084,7 +1085,7 @@ interface SyncDao {
     suspend fun putAlias(alias: SyncAliasEntity)
 
     @Query("DELETE FROM sync_alias")
-    suspend fun clearAliases()
+    override suspend fun clearAliases()
 
     @Query("UPDATE playlists SET syncId = lower(hex(randomblob(16))) WHERE syncId = ''")
     suspend fun assignPlaylistIds()

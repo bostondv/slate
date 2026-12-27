@@ -1,5 +1,6 @@
 package com.slate.tv.data.remote
 
+import kotlinx.coroutines.runBlocking
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,7 +61,7 @@ class StalkerClientTest {
     }
 
     @Test
-    fun `handshake, token refresh, live, EPG, VOD, series, and create_link work against mock portal`() {
+    fun `handshake, token refresh, live, EPG, VOD, series, and create_link work against mock portal`() = runBlocking<Unit> {
         val server = FakeStalkerPortal().apply { start() }
         try {
             val client = StalkerClient(minRequestIntervalMs = 0L, retryBaseDelayMs = 0L)
@@ -127,7 +128,7 @@ class StalkerClientTest {
     }
 
     @Test
-    fun `retries transient 429 and preserves fetched pages when pagination hits persistent 429`() {
+    fun `retries transient 429 and preserves fetched pages when pagination hits persistent 429`() = runBlocking<Unit> {
         val server = FakeStalkerPortal().apply {
             transient429Count.set(1)
             start()

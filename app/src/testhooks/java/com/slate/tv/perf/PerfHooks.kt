@@ -17,6 +17,7 @@ import androidx.room.withTransaction
 import coil.Coil
 import coil.intercept.Interceptor
 import coil.request.ImageResult
+import com.slate.tv.data.remote.parseSnapshotStream
 import com.slate.tv.SlateApp
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.domain.CatalogSource

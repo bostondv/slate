@@ -1,11 +1,9 @@
 package com.slate.tv.data.cloud
 
-import org.json.JSONObject
-import java.security.KeyFactory
-import java.security.PublicKey
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
-import java.util.Base64
+import com.slate.tv.core.JSONObject
+import com.slate.tv.core.verifyEs256
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /** What the server says this TV is allowed, signed so it can be trusted offline until [expiresAt]. */
 data class Entitlement(
@@ -27,14 +25,12 @@ data class Entitlement(
          */
         fun verify(token: String, keys: Map<String, String>, deviceId: String, now: Long): Entitlement? = runCatching {
             val (header, payload, signature) = token.split('.')
-            val headerJson = JSONObject(String(CloudCrypto.unb64(header)))
+            val headerJson = JSONObject(CloudCrypto.unb64(header).decodeToString())
             require(headerJson.getString("alg") == "ES256")
             val key = publicKey(keys.getValue(headerJson.getString("kid")))
-            val verifier = Signature.getInstance("SHA256withECDSA")
-            verifier.initVerify(key)
-            verifier.update("$header.$payload".toByteArray())
-            require(verifier.verify(toDer(CloudCrypto.unb64(signature))))
-            val json = JSONObject(String(CloudCrypto.unb64(payload)))
+            val signed = "$header.$payload".encodeToByteArray()
+            require(verifyEs256(key, signed, CloudCrypto.unb64(signature)))
+            val json = JSONObject(CloudCrypto.unb64(payload).decodeToString())
             require(json.getInt("v") == 1 && json.getString("dev") == deviceId && json.getLong("exp") > now)
             Entitlement(
                 accountId = json.getString("sub"),
@@ -48,21 +44,10 @@ data class Entitlement(
             )
         }.getOrNull()
 
-        private fun publicKey(spki: String): PublicKey {
+        @OptIn(ExperimentalEncodingApi::class)
+        private fun publicKey(spki: String): ByteArray =
             // The key files mix the two base64 alphabets; accept either
-            val bytes = Base64.getDecoder().decode(spki.replace('-', '+').replace('_', '/').trimEnd('='))
-            return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(bytes))
-        }
-
-        /** JWS carries r and s as two 32-byte numbers; Java wants them as a DER sequence. */
-        private fun toDer(raw: ByteArray): ByteArray {
-            require(raw.size == 64)
-            fun integer(bytes: ByteArray): ByteArray {
-                val number = java.math.BigInteger(1, bytes).toByteArray()
-                return byteArrayOf(2, number.size.toByte()) + number
-            }
-            val body = integer(raw.copyOfRange(0, 32)) + integer(raw.copyOfRange(32, 64))
-            return byteArrayOf(0x30, body.size.toByte()) + body
-        }
+            Base64.Default.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL)
+                .decode(spki.replace('-', '+').replace('_', '/').trimEnd('='))
     }
 }

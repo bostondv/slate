@@ -1,19 +1,27 @@
 package com.slate.tv.data.remote
 
+import com.slate.tv.core.HttpUrl
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrlOrNull
+import com.slate.tv.core.JSONArray
+import com.slate.tv.core.JSONObject
+import com.slate.tv.core.concurrentMap
+import com.slate.tv.core.md5
+import com.slate.tv.core.platformHttpClient
+import com.slate.tv.core.sha256
+import com.slate.tv.core.toHex
 import com.slate.tv.data.db.EpgProgrammeEntity
 import com.slate.tv.domain.TextCleaner
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.IOException
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.request
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.datetime.Clock
+import kotlinx.io.IOException
 
 /**
  * Client for Stalker Portal / Ministra (MAG MAC-address) IPTV servers.
@@ -24,14 +32,14 @@ import java.util.concurrent.ConcurrentHashMap
  * resolves short-lived playback URLs just-in-time via `create_link`.
  */
 class StalkerClient(
-    private val httpClient: OkHttpClient = XtreamClient.defaultClient(),
+    private val http: HttpClient = platformHttpClient(15_000, 90_000, 240_000),
     private val minRequestIntervalMs: Long = DEFAULT_MIN_REQUEST_INTERVAL_MS,
     private val retryBaseDelayMs: Long = DEFAULT_RETRY_DELAY_MS,
 ) {
-    private val endpointCache = ConcurrentHashMap<String, String>()
-    private val tokenCache = ConcurrentHashMap<String, String>()
-    private val lastRequestAtMs = ConcurrentHashMap<String, Long>()
-    private val rateLock = Any()
+    private val endpointCache = concurrentMap<String, String>()
+    private val tokenCache = concurrentMap<String, String>()
+    private val lastRequestAtMs = concurrentMap<String, Long>()
+    private val rateLock = Mutex()
 
     data class ParsedStreamUri(
         val playlistId: Long,
@@ -73,7 +81,7 @@ class StalkerClient(
          * and returns canonical uppercase `XX:XX:XX:XX:XX:XX`, or `""` if invalid.
          */
         fun normalizeMac(raw: String): String {
-            val hex = NON_HEX.replace(raw.trim(), "").uppercase(Locale.US)
+            val hex = NON_HEX.replace(raw.trim(), "").uppercase()
             if (hex.length != 12) return ""
             return hex.chunked(2).joinToString(":")
         }
@@ -82,28 +90,21 @@ class StalkerClient(
 
         /** Stable MAG-prefixed virtual MAC (`00:1A:79:XX:XX:XX`) derived from a device identifier. */
         fun defaultVirtualMac(seed: String): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest("slate-mag-mac:${seed.trim()}".toByteArray(StandardCharsets.UTF_8))
-            return String.format(
-                Locale.US,
-                "00:1A:79:%02X:%02X:%02X",
-                digest[0].toInt() and 0xFF,
-                digest[1].toInt() and 0xFF,
-                digest[2].toInt() and 0xFF,
-            )
+            val digest = sha256("slate-mag-mac:${seed.trim()}".encodeToByteArray())
+            return "00:1A:79:" + digest.copyOf(3).toHex().uppercase().chunked(2).joinToString(":")
         }
 
         fun candidateEndpoints(portalUrl: String): List<String> {
             val normalized = normalizePortalUrl(portalUrl)
             if (normalized.isEmpty()) return emptyList()
-            if (normalized.lowercase(Locale.US).endsWith(".php")) return listOf(normalized)
+            if (normalized.lowercase().endsWith(".php")) return listOf(normalized)
 
             val out = LinkedHashSet<String>()
-            if (normalized.lowercase(Locale.US).endsWith("/c")) {
+            if (normalized.lowercase().endsWith("/c")) {
                 val base = normalized.dropLast(2).trimEnd('/')
                 out += "$base/portal.php"
                 out += "$base/server/load.php"
-                if (!base.lowercase(Locale.US).endsWith("/stalker_portal")) {
+                if (!base.lowercase().endsWith("/stalker_portal")) {
                     out += "$base/stalker_portal/server/load.php"
                 }
             } else {
@@ -116,7 +117,7 @@ class StalkerClient(
 
         fun encodeStreamUri(playlistId: Long, type: String, cmd: String, episode: Int = 0): String {
             val cleanType = if (type.equals("itv", ignoreCase = true)) "itv" else "vod"
-            val encCmd = URLEncoder.encode(cmd.trim(), StandardCharsets.UTF_8.name())
+            val encCmd = HttpUrl.formEncode(cmd.trim())
             return buildString {
                 append(SCHEME).append("://").append(playlistId).append('/').append(cleanType)
                 append("?cmd=").append(encCmd)
@@ -142,7 +143,7 @@ class StalkerClient(
                 val eq = pair.indexOf('=')
                 if (eq < 0) continue
                 val key = pair.substring(0, eq)
-                val value = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8.name())
+                val value = HttpUrl.formDecode(pair.substring(eq + 1))
                 when (key) {
                     "cmd" -> cmd = value
                     "ep" -> episode = value.toIntOrNull() ?: 0
@@ -160,7 +161,7 @@ class StalkerClient(
             return s
         }
 
-        internal fun resolveAssetUrl(portalUrl: String, rawPath: String): String {
+        fun resolveAssetUrl(portalUrl: String, rawPath: String): String {
             val trimmed = rawPath.trim()
             if (trimmed.isEmpty()) return ""
             if (trimmed.startsWith("http://", ignoreCase = true) ||
@@ -184,7 +185,7 @@ class StalkerClient(
     private fun cacheKey(portalUrl: String, mac: String): String =
         "${normalizePortalUrl(portalUrl)}|${normalizeMac(mac)}"
 
-    private fun ensureSession(portalUrl: String, mac: String, forceRefresh: Boolean = false): Pair<String, String> {
+    private suspend fun ensureSession(portalUrl: String, mac: String, forceRefresh: Boolean = false): Pair<String, String> {
         val normPortal = normalizePortalUrl(portalUrl)
         val normMac = normalizeMac(mac)
         if (normPortal.isEmpty() || normMac.isEmpty()) {
@@ -216,9 +217,9 @@ class StalkerClient(
                     endpointCache[normPortal] = endpoint
                     tokenCache[key] = token
                     // Derive deterministic MAG250 device identifiers from the MAC (matching BuzzTV/TiviMate)
-                    val sn = md5Hex(normMac).take(13).uppercase(Locale.US)
-                    val deviceId = sha256Hex(normMac).uppercase(Locale.US)
-                    val signature = sha256Hex("$normMac$sn$deviceId").uppercase(Locale.US)
+                    val sn = md5Hex(normMac).take(13).uppercase()
+                    val deviceId = sha256Hex(normMac).uppercase()
+                    val signature = sha256Hex("$normMac$sn$deviceId").uppercase()
                     val metrics = JSONObject()
                         .put("mac", normMac)
                         .put("sn", sn)
@@ -228,7 +229,7 @@ class StalkerClient(
                         .put("random", js.optString("random", ""))
                         .toString()
                     // Many Stalker portals require get_profile right after handshake to activate the token
-                    runCatching {
+                    try {
                         val profileUrl = buildApiUrl(
                             endpoint,
                             mapOf(
@@ -251,6 +252,10 @@ class StalkerClient(
                             ),
                         )
                         executeGet(profileUrl, normPortal, normMac, token = token)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The portal may work without it
                     }
                     return endpoint to token
                 }
@@ -258,6 +263,8 @@ class StalkerClient(
                 lastError = e
                 // 401/403/429 means the endpoint exists; never hammer fallback endpoints
                 if (e.code == 401 || e.code == 403 || e.code == 429) throw e
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
             }
@@ -265,15 +272,11 @@ class StalkerClient(
         throw (lastError as? IOException) ?: IOException("Unable to complete Stalker portal handshake")
     }
 
-    private fun md5Hex(input: String): String =
-        MessageDigest.getInstance("MD5").digest(input.toByteArray(StandardCharsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+    private fun md5Hex(input: String): String = md5(input.encodeToByteArray()).toHex()
 
-    private fun sha256Hex(input: String): String =
-        MessageDigest.getInstance("SHA-256").digest(input.toByteArray(StandardCharsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+    private fun sha256Hex(input: String): String = sha256(input.encodeToByteArray()).toHex()
 
-    private fun apiCall(
+    private suspend fun apiCall(
         portalUrl: String,
         mac: String,
         params: Map<String, String>,
@@ -329,86 +332,61 @@ class StalkerClient(
         return builder.build().toString()
     }
 
-    private fun executeGet(url: String, portalUrl: String, mac: String, token: String?): String {
-        val encodedMac = URLEncoder.encode(mac, StandardCharsets.UTF_8.name())
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", MAG_USER_AGENT)
-            .header("X-User-Agent", MAG_X_USER_AGENT)
-            .header("Cookie", "mac=$encodedMac; stb_lang=en; timezone=UTC")
-            .header("Referer", "${portalUrl.trimEnd('/')}/")
-            .header("Accept", "*/*")
-            .get()
-        if (!token.isNullOrBlank()) {
-            reqBuilder.header("Authorization", "Bearer $token")
-        }
-        val request = reqBuilder.build()
-
+    private suspend fun executeGet(url: String, portalUrl: String, mac: String, token: String?): String {
+        val encodedMac = HttpUrl.formEncode(mac)
         var attempt = 0
         while (true) {
             paceRequest(portalUrl)
-            var retryWaitMs: Long? = null
-            httpClient.newCall(request).execute().use { response ->
-                if (response.isSuccessful) {
-                    return response.body?.string().orEmpty()
-                }
-                if (response.code == 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
-                    val retryAfterMs = response.header("Retry-After")?.trim()?.toLongOrNull()
-                        ?.coerceIn(1L, 30L)?.times(1_000L)
-                    retryWaitMs = retryAfterMs ?: (retryBaseDelayMs * (1L shl attempt))
-                } else {
-                    throw ProviderHttpException(response.code)
-                }
+            val response = http.request(url) {
+                header("User-Agent", MAG_USER_AGENT)
+                header("X-User-Agent", MAG_X_USER_AGENT)
+                header("Cookie", "mac=$encodedMac; stb_lang=en; timezone=UTC")
+                header("Referer", "${portalUrl.trimEnd('/')}/")
+                header("Accept", "*/*")
+                if (!token.isNullOrBlank()) header("Authorization", "Bearer $token")
             }
+            if (response.status.isSuccess()) return response.bodyAsText()
+            val code = response.status.value
+            if (code != 429 || attempt >= MAX_RATE_LIMIT_RETRIES) throw ProviderHttpException(code)
+            val retryAfterMs = response.headers["Retry-After"]?.trim()?.toLongOrNull()?.coerceIn(1L, 30L)?.times(1_000L)
+            val waitMs = retryAfterMs ?: (retryBaseDelayMs * (1L shl attempt))
             attempt++
-            val waitMs = retryWaitMs ?: 0L
-            if (waitMs > 0L) {
-                try {
-                    Thread.sleep(waitMs)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw ProviderHttpException(429)
-                }
-            }
+            if (waitMs > 0L) delay(waitMs)
         }
     }
 
-    private fun paceRequest(portalUrl: String) {
+    private suspend fun paceRequest(portalUrl: String) {
         if (minRequestIntervalMs <= 0L) return
-        val sleepMs: Long
-        synchronized(rateLock) {
-            val now = System.currentTimeMillis()
-            val last = lastRequestAtMs[portalUrl] ?: 0L
-            val nextAllowed = last + minRequestIntervalMs
-            sleepMs = (nextAllowed - now).coerceAtLeast(0L)
+        val waitMs = rateLock.withLock {
+            val now = Clock.System.now().toEpochMilliseconds()
+            val nextAllowed = (lastRequestAtMs[portalUrl] ?: 0L) + minRequestIntervalMs
             lastRequestAtMs[portalUrl] = maxOf(now, nextAllowed)
+            (nextAllowed - now).coerceAtLeast(0L)
         }
-        if (sleepMs > 0L) {
-            try {
-                Thread.sleep(sleepMs)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-        }
+        if (waitMs > 0L) delay(waitMs)
     }
 
     // ---- Live TV ----
 
-    fun getLiveCategories(portalUrl: String, mac: String): List<XtreamCategory> {
+    suspend fun getLiveCategories(portalUrl: String, mac: String): List<XtreamCategory> {
         val json = apiCall(portalUrl, mac, mapOf("type" to "itv", "action" to "get_genres"))
         return parseCategories(json.opt("js"))
     }
 
-    fun streamLiveChannels(
+    suspend fun streamLiveChannels(
         playlistId: Long,
         portalUrl: String,
         mac: String,
         batchSize: Int = 500,
         onBatch: (List<XtreamLiveStream>) -> Unit,
     ) {
-        val allJson = runCatching {
+        val allJson = try {
             apiCall(portalUrl, mac, mapOf("type" to "itv", "action" to "get_all_channels"))
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
         val allData = allJson?.optJSONObject("js")?.optJSONArray("data")
         if (allData != null && allData.length() > 0) {
@@ -494,12 +472,12 @@ class StalkerClient(
 
     // ---- Built-in Stalker EPG ----
 
-    fun fetchBuiltInEpg(
+    suspend fun fetchBuiltInEpg(
         playlistId: Long,
         portalUrl: String,
         mac: String,
         epgIdByChannelId: Map<String, String>,
-        nowEpochMs: Long = System.currentTimeMillis(),
+        nowEpochMs: Long = Clock.System.now().toEpochMilliseconds(),
         periodHours: Int = 6,
         movieMatcher: ((String) -> Pair<Int, String>?)? = null,
     ): List<EpgProgrammeEntity> {
@@ -548,12 +526,12 @@ class StalkerClient(
 
     // ---- Movies (VOD) ----
 
-    fun getVodCategories(portalUrl: String, mac: String): List<XtreamCategory> {
+    suspend fun getVodCategories(portalUrl: String, mac: String): List<XtreamCategory> {
         val json = apiCall(portalUrl, mac, mapOf("type" to "vod", "action" to "get_categories"))
         return parseCategories(json.opt("js"))
     }
 
-    fun streamVodStreams(
+    suspend fun streamVodStreams(
         playlistId: Long,
         portalUrl: String,
         mac: String,
@@ -632,12 +610,12 @@ class StalkerClient(
 
     // ---- Series ----
 
-    fun getSeriesCategories(portalUrl: String, mac: String): List<XtreamCategory> {
+    suspend fun getSeriesCategories(portalUrl: String, mac: String): List<XtreamCategory> {
         val json = apiCall(portalUrl, mac, mapOf("type" to "series", "action" to "get_categories"))
         return parseCategories(json.opt("js"))
     }
 
-    fun streamSeries(
+    suspend fun streamSeries(
         portalUrl: String,
         mac: String,
         categoryId: String = "*",
@@ -709,7 +687,7 @@ class StalkerClient(
         )
     }
 
-    fun getSeriesInfo(
+    suspend fun getSeriesInfo(
         playlistId: Long,
         portalUrl: String,
         mac: String,
@@ -790,7 +768,7 @@ class StalkerClient(
         )
     }
 
-    private fun fetchSeasonEpisodes(
+    private suspend fun fetchSeasonEpisodes(
         playlistId: Long,
         portalUrl: String,
         mac: String,
@@ -801,7 +779,7 @@ class StalkerClient(
     ) {
         var page = 1
         while (page <= 10) {
-            val json = runCatching {
+            val json = try {
                 apiCall(
                     portalUrl,
                     mac,
@@ -814,7 +792,11 @@ class StalkerClient(
                         "p" to page.toString(),
                     ),
                 )
-            }.getOrNull() ?: break
+} catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                break
+            }
             val js = json.optJSONObject("js") ?: break
             val data = js.optJSONArray("data") ?: break
             if (data.length() == 0) break
@@ -853,7 +835,7 @@ class StalkerClient(
 
     // ---- Just-in-Time Playback Link Resolution ----
 
-    fun createLink(
+    suspend fun createLink(
         portalUrl: String,
         mac: String,
         type: String,

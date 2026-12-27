@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import androidx.room.withTransaction
 import com.slate.tv.BuildConfig
+import com.slate.tv.core.gunzipIfNeeded
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.remote.TitleExtrasParser
 import com.slate.tv.data.remote.TmdbSnapshotClient
@@ -19,7 +20,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
+import kotlinx.io.Source
+import kotlinx.io.asSource
+import kotlinx.io.buffered
 
 /**
  * Keeps the cast, trailers, coming titles and next episodes up to date, on the catalogue's schedule: hosted files,
@@ -40,7 +43,7 @@ internal class TitleExtrasSyncer(
         val url: String,
         val asset: String,
         val rows: suspend () -> Int,
-        val import: suspend (InputStream) -> Unit,
+        val import: suspend (Source) -> Unit,
     )
 
     private val dao = database.extrasDao()
@@ -48,8 +51,8 @@ internal class TitleExtrasSyncer(
     private val mutex = Mutex()
 
     private val feeds = listOf(
-        Feed("extras", extrasUrl, source.extrasAsset, dao::countPeople) { TitleExtrasParser.importExtras(database, it) },
-        Feed("episodes", episodesUrl, source.episodesAsset, dao::countNextEpisodes) { TitleExtrasParser.importEpisodes(database, it) },
+        Feed("extras", extrasUrl, source.extrasAsset, dao::countPeople) { TitleExtrasParser.importExtras(database.extrasDao(), it) },
+        Feed("episodes", episodesUrl, source.episodesAsset, dao::countNextEpisodes) { TitleExtrasParser.importEpisodes(database.extrasDao(), it) },
     )
 
     /** True while rows are being replaced, when a read through the writing connection would wait for seconds. */
@@ -94,7 +97,7 @@ internal class TitleExtrasSyncer(
                     val body = response.body
                     if (!response.isSuccessful || body == null) throw IOException("HTTP ${response.code}")
                     file.outputStream().use { body.byteStream().copyTo(it) }
-                    file.inputStream().use { replace(feed, it) }
+                    file.inputStream().asSource().buffered().use { replace(feed, it) }
                     prefs.edit()
                         .putLong(updatedKey, System.currentTimeMillis())
                         .putString(etagKey, response.header("ETag").orEmpty())
@@ -125,11 +128,11 @@ internal class TitleExtrasSyncer(
         }
     }
 
-    private suspend fun replace(feed: Feed, stream: InputStream) {
+    private suspend fun replace(feed: Feed, stream: Source) {
         val started = System.currentTimeMillis()
         isImporting = true
         try {
-            database.withTransaction { feed.import(assets.unzipped(stream)) }
+            database.withTransaction { feed.import(stream.gunzipIfNeeded()) }
         } finally {
             isImporting = false
         }

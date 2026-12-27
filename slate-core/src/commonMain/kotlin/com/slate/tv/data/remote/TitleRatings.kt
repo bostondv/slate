@@ -1,10 +1,8 @@
 package com.slate.tv.data.remote
 
-import android.util.JsonReader
+import com.slate.tv.core.JsonReader
 import com.slate.tv.data.db.TmdbCatalogEntity
-import java.io.InputStream
-import java.io.InputStreamReader
-import java.nio.charset.StandardCharsets
+import kotlinx.io.Source
 
 /**
  * Ratings out of ten for a catalogue that has none, by IMDb id, written by `snapshot-builder/build_ratings.py`.
@@ -26,10 +24,10 @@ class TitleRatings private constructor(
         val NONE = TitleRatings(emptyMap(), emptyMap())
 
         /** Reads unzipped JSON. Throws when it isn't a ratings file, so the caller can use its other copy. */
-        fun parse(stream: InputStream): TitleRatings {
+        fun parse(source: Source): TitleRatings {
             var films = emptyMap<String, Float>()
             var series = emptyMap<String, Float>()
-            JsonReader(InputStreamReader(stream, StandardCharsets.UTF_8).buffered()).use { reader ->
+            JsonReader(source).use { reader ->
                 reader.beginObject()
                 while (reader.hasNext()) {
                     when (reader.nextName()) {
