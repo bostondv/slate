@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.dp
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
@@ -39,7 +40,6 @@ import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.HeroStage
 import com.slate.tv.ui.components.LocalRailFocusRequester
-import com.slate.tv.ui.components.SectionHeroHeight
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateSpinner
@@ -150,7 +150,7 @@ internal fun ServicePane(
                     item(key = "featured", contentType = "featured") {
                         HeroStage(
                             hero = featured,
-                            height = SectionHeroHeight,
+                            height = ServiceHeroHeight,
                             startPadding = SlateSpace.s8,
                             onPlayClick = { onPlayVod(featured.itemKey) },
                             onSourcesClick = { onOpenDetail(featured.itemKey) },
@@ -199,6 +199,8 @@ internal fun ServicePane(
         }
     }
 }
+
+private val ServiceHeroHeight = 184.dp
 
 internal fun browseAllLabel(count: Int, mediaType: MediaType): String {
     val noun = when {

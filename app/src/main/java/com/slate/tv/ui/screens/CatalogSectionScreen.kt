@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.domain.CatalogSubTab
@@ -148,24 +151,49 @@ fun CatalogSectionScreen(
         )
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // One header for every tab. If each tab had its own, choosing one would remove the focused tab,
-        // and focus would fall to the rail and open it.
+    val density = LocalDensity.current
+    var subNavHeightPx by remember { mutableIntStateOf(0) }
+    val subNavHeight = with(density) { subNavHeightPx.toDp() }
+    var headerSolid by remember(selectedSubTab) { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (selectedSubTab == CatalogSubTab.DISCOVER) {
+            DiscoverPane(
+                mediaType = mediaType,
+                repository = repository,
+                syncProgress = syncProgress,
+                refreshNonce = refreshNonce,
+                topClearance = subNavHeight,
+                onScrolledPastHero = { headerSolid = it },
+                onOpenDetail = onOpenDetail,
+                onPlayVod = onPlayVod,
+                onPlayLive = onPlayLive,
+            )
+        } else {
+            key(selectedSubTab) {
+                Box(Modifier.fillMaxSize().padding(top = subNavHeight)) {
+                    BrowsePane(mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail, onPlayVod)
+                }
+            }
+        }
+        // One header for every tab, drawn over the flush-top hero on Discover. If each tab had its own,
+        // choosing one would remove the focused tab, and focus would fall to the rail and open it.
         SubNavBar(
             sectionTitle = sectionTitle,
             sectionAccentHex = 0L,
             tabs = tabs,
             selectedTab = selectedSubTab,
-            onSelectTab = { selectedSubTab = it },
+            onSelectTab = {
+                headerSolid = false
+                selectedSubTab = it
+            },
             statusCue = if (total > 0) formatCount(total) else "",
+            overHero = selectedSubTab == CatalogSubTab.DISCOVER,
+            solidBackdrop = headerSolid,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .onSizeChanged { subNavHeightPx = it.height },
         )
-        if (selectedSubTab == CatalogSubTab.DISCOVER) {
-            DiscoverPane(mediaType, repository, syncProgress, refreshNonce, onOpenDetail, onPlayVod, onPlayLive)
-        } else {
-            key(selectedSubTab) {
-                BrowsePane(mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail, onPlayVod)
-            }
-        }
     }
 }
 
@@ -175,6 +203,8 @@ private fun DiscoverPane(
     repository: SlateRepositoryContract,
     syncProgress: SyncProgress,
     refreshNonce: Int,
+    topClearance: Dp,
+    onScrolledPastHero: (Boolean) -> Unit,
     onOpenDetail: (String) -> Unit,
     onPlayVod: (String) -> Unit,
     onPlayLive: (String) -> Unit,
@@ -184,6 +214,8 @@ private fun DiscoverPane(
     var featured by remember(mediaType) { mutableStateOf(cached?.first) }
     val featuredFocused = remember(mediaType) { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val scrolledPastHero by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    LaunchedEffect(scrolledPastHero, featured) { onScrolledPastHero(featured == null || scrolledPastHero) }
     val carouselStates = rememberCarouselScrollStates(pageKey = mediaType)
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
     val onContinueClick = remember(onPlayVod) { { card: MediaCardModel -> onPlayVod(card.itemKey) } }
@@ -198,10 +230,11 @@ private fun DiscoverPane(
 
     val loaded = steady.rows
     when {
-        loaded == null -> SlateSpinner()
+        loaded == null -> SlateSpinner(Modifier.padding(top = topClearance))
         loaded.isEmpty() -> SlateEmptyState(
             title = "No ${if (mediaType == MediaType.MOVIE) "movies" else "series"} yet",
             subtitle = "Titles from your playlist appear here after it syncs.",
+            modifier = Modifier.padding(top = topClearance),
         )
         else -> {
             val shelves = loaded.arriving(key = mediaType)
@@ -211,7 +244,10 @@ private fun DiscoverPane(
                     .fillMaxSize()
                     .onFocusChanged { steady.onCardsFocusChanged(it.hasFocus) },
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-                contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
+                contentPadding = PaddingValues(
+                    top = if (featured == null) topClearance else 0.dp,
+                    bottom = SlateSize.edgeBottom,
+                ),
             ) {
                 featured?.let { hero ->
                     item(key = "featured", contentType = "featured") {
@@ -231,7 +267,11 @@ private fun DiscoverPane(
                         onLiveClick = onLiveClick,
                         onContinueClick = onContinueClick,
                         rowListState = carouselStates.stateFor(row.id),
-                        topMargin = SlateSpace.s8,
+                        topMargin = if (featured != null && row.id == shelves.firstOrNull()?.id) {
+                            SectionHeroHeight + SlateSpace.s8
+                        } else {
+                            topClearance + SlateSpace.s8
+                        },
                     )
                 }
             } }
