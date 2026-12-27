@@ -21,7 +21,7 @@ object UpcomingShelves {
     private const val SOON_DAYS = 365L
     private const val MIN_SOON = 4
     private const val MAX_SOON = 20
-    private const val MAX_PREMIERES = 8
+    private const val MAX_RETURNING = 8
     /** On the catalogue's popularity scale, as RankingEngine reads it. */
     private const val POPULAR = 25f
     /** The fourth shelf: in sight, not in the way. */
@@ -71,7 +71,7 @@ object UpcomingShelves {
             parseDate(episode.airDate)
         }
 
-    /** "S23 E7 · Thursday, January 7" for the title page; "" once it has aired. */
+    /** "Season 4 · Coming Friday, May 7" or "Next episode · S3 E8 · Tuesday, January 12"; "" once it has aired. */
     fun nextEpisodeLabel(episode: NextEpisodeEntity, today: LocalDate, zone: TimeZone): String {
         val day = airDay(episode, zone)?.takeIf { it >= today } ?: return ""
         val days = today.daysUntil(day).toLong()
@@ -80,8 +80,19 @@ object UpcomingShelves {
             days > YEARLESS_DAYS -> "${weekdayDayMonth.format(day)}, ${day.year}"
             else -> weekdayDayMonth.format(day)
         }
-        return "${code(episode)} · $words"
+        return when {
+            !isPremiere(episode) -> "Next episode · ${code(episode)} · $words"
+            days <= 1L -> "Season ${episode.seasonNumber} · $words"
+            else -> "Season ${episode.seasonNumber} · Coming $words"
+        }
     }
+
+    /** The first episode of a season after the first: the show is coming back. */
+    private fun isPremiere(episode: NextEpisodeEntity) = episode.episodeNumber == 1 && episode.seasonNumber > 1
+
+    /** "Season 4 · May 7" for a new season, else "S3 E8 · January 12". */
+    private fun returningLabel(episode: NextEpisodeEntity, day: LocalDate, today: LocalDate) =
+        "${if (isPremiere(episode)) "Season ${episode.seasonNumber}" else code(episode)} · ${dayLabel(day, today)}"
 
     private fun code(episode: NextEpisodeEntity) = "S${episode.seasonNumber} E${episode.episodeNumber}"
 
@@ -113,40 +124,44 @@ object UpcomingShelves {
     /**
      * The biggest releases of the next year, soonest first; null when there are too few to make a shelf.
      * [ownedKeys] and [ownedNames] (normalized title and year) are what the playlist already has.
-     * [premieres] are new seasons of shows the playlist has.
+     * [returning] are the next episodes of shows the playlist has; new seasons are kept ahead of other episodes.
      */
     fun comingSoon(
         mediaType: MediaType,
         upcoming: List<UpcomingTitleEntity>,
         ownedKeys: Set<String>,
         ownedNames: Set<Pair<String, Int>>,
-        premieres: List<Pair<VodItemEntity, NextEpisodeEntity>>,
+        returning: List<Pair<VodItemEntity, NextEpisodeEntity>>,
         today: LocalDate,
         zone: TimeZone,
     ): ShelfRowModel? {
         val last = today.plus(SOON_DAYS, DateTimeUnit.DAY)
         fun LocalDate.isSoon() = this in today..last
 
-        val returning = premieres
+        val back = returning
+            // A first episode of a first season is a new show, not a return
             .filter { (show, episode) ->
-                episode.episodeNumber == 1 && episode.seasonNumber > 1 && show.popularity >= POPULAR
+                (episode.seasonNumber > 1 || episode.episodeNumber > 1) && show.popularity >= POPULAR
             }
             .mapNotNull { (show, episode) -> airDay(episode, zone)?.takeIf { it.isSoon() }?.let { Triple(show, episode, it) } }
-            .sortedByDescending { it.first.popularity }
+            .sortedWith(
+                compareByDescending<Triple<VodItemEntity, NextEpisodeEntity, LocalDate>> { isPremiere(it.second) }
+                    .thenByDescending { it.first.popularity },
+            )
             .distinctBy { it.first.itemKey }
-            .take(MAX_PREMIERES)
+            .take(MAX_RETURNING)
             .map { (show, episode, day) ->
-                day to plainCard(show).copy(year = 0, dateLabel = "Season ${episode.seasonNumber} · ${dayLabel(day, today)}")
+                day to plainCard(show).copy(year = 0, dateLabel = returningLabel(episode, day, today))
             }
 
         val new = upcoming
             .filter { it.mediaType == mediaType.name && parseDate(it.releaseDate)?.isSoon() == true }
             .filterNot { itemKey(it.mediaType, it.tmdbId) in ownedKeys || (it.normalizedTitle to it.releaseYear) in ownedNames }
             .sortedByDescending { it.score }
-            .take(MAX_SOON - returning.size)
+            .take(MAX_SOON - back.size)
             .map { parseDate(it.releaseDate)!! to card(it, today) }
 
-        val cards = (new + returning).sortedBy { it.first }.map { it.second }
+        val cards = (new + back).sortedBy { it.first }.map { it.second }
         if (cards.size < MIN_SOON) return null
         return posterRow("soon_${mediaType.name}", "Coming soon", mediaType, cards)
     }
@@ -158,7 +173,10 @@ object UpcomingShelves {
             rows.toMutableList().apply { add(minOf(SOON_POSITION, size), comingSoon) }
         }
 
-    /** Next episodes of [series], the shows this profile saved or is watching, soonest first. */
+    /**
+     * Next episodes of [series], the shows this profile saved or is watching, soonest first. A new season is
+     * listed a year ahead, any other episode six weeks.
+     */
     fun comingUp(
         series: List<VodItemEntity>,
         episodes: List<NextEpisodeEntity>,
@@ -167,16 +185,18 @@ object UpcomingShelves {
     ): ShelfRowModel? {
         val byShow = episodes.associateBy { it.tmdbId }
         val last = today.plus(COMING_UP_DAYS, DateTimeUnit.DAY)
+        val lastPremiere = today.plus(SOON_DAYS, DateTimeUnit.DAY)
         val cards = series
             .mapNotNull { show ->
                 val episode = show.tmdbId?.let(byShow::get) ?: return@mapNotNull null
-                val day = airDay(episode, zone)?.takeIf { it in today..last } ?: return@mapNotNull null
+                val until = if (isPremiere(episode)) lastPremiere else last
+                val day = airDay(episode, zone)?.takeIf { it in today..until } ?: return@mapNotNull null
                 Triple(show, episode, day)
             }
             .sortedWith(compareBy({ it.third }, { it.second.airsAtMs }, { it.first.title }))
             .take(MAX_SOON)
             .map { (show, episode, day) ->
-                plainCard(show).copy(dateLabel = "${code(episode)} · ${dayLabel(day, today)}")
+                plainCard(show).copy(dateLabel = returningLabel(episode, day, today))
             }
         if (cards.isEmpty()) return null
         return posterRow("lib_coming_up", "Coming up", MediaType.SERIES, cards)
@@ -241,6 +261,8 @@ object UpcomingShelves {
         val day = parseDate(reminder.releaseDate)
         val out = day == null || day <= today
         val label = when {
+            reminder.episode > 1 -> "S${reminder.season} E${reminder.episode}" +
+                if (out) " is out" else " · ${dayLabel(day!!, today)}"
             reminder.season > 0 && out -> "Season ${reminder.season} is out"
             reminder.season > 0 -> "Season ${reminder.season} · ${dayLabel(day!!, today)}"
             item != null -> "Now available"

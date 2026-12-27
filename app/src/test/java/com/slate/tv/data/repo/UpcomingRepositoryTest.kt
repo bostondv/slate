@@ -165,7 +165,7 @@ class UpcomingRepositoryTest {
     fun `coming up lists followed shows and the title page names the next episode`() = runBlocking {
         db.extrasDao().insertNextEpisodes(listOf(NextEpisodeEntity(200, 2, 5, today.plusDays(1).toString(), 0, "")))
         assertNull(shelf(LibrarySubTab.CONTINUE, "lib_coming_up"))
-        assertEquals("S2 E5 · Tomorrow", repo.getTitleDetail("SERIES:tmdb:200")!!.nextEpisodeLabel)
+        assertEquals("Next episode · S2 E5 · Tomorrow", repo.getTitleDetail("SERIES:tmdb:200")!!.nextEpisodeLabel)
 
         db.savedItemDao().insert(SavedItemEntity(1, "SERIES:tmdb:200", "SERIES", 1))
         val card = shelf(LibrarySubTab.CONTINUE, "lib_coming_up")!!.vodItems.single()
@@ -241,6 +241,20 @@ class UpcomingRepositoryTest {
         repo.recordVodProgress(key, MediaType.SERIES, "Long Show", "", "", 5_000, 600_000, 1, 3, "e", "")
         assertEquals(1, db.reminderDao().getAllEntries().size)
         repo.recordVodProgress(key, MediaType.SERIES, "Long Show", "", "", 5_000, 600_000, 2, 1, "f", "")
+        assertTrue(db.reminderDao().getAllEntries().isEmpty())
+    }
+
+    @Test
+    fun `a next episode's reminder is spent once that episode is reached`() = runBlocking {
+        val key = "SERIES:tmdb:200"
+        db.extrasDao().insertNextEpisodes(listOf(NextEpisodeEntity(200, 2, 5, today.plusDays(5).toString(), 0, "")))
+        assertTrue(repo.getTitleDetail(key)!!.canRemind)
+        assertTrue(repo.toggleReminder(key))
+        assertTrue(shelf(LibrarySubTab.SAVED, "reminded_series")!!.vodItems.single().dateLabel.startsWith("S2 E5 · "))
+
+        repo.recordVodProgress(key, MediaType.SERIES, "Long Show", "", "", 5_000, 600_000, 2, 4, "e", "")
+        assertEquals(1, db.reminderDao().getAllEntries().size)
+        repo.recordVodProgress(key, MediaType.SERIES, "Long Show", "", "", 5_000, 600_000, 2, 5, "f", "")
         assertTrue(db.reminderDao().getAllEntries().isEmpty())
     }
 

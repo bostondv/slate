@@ -172,7 +172,7 @@ internal class UserActivityStore(
                 ?.let { if (it.completed) it.nextEpisodeId else it.episodeId }
             val watchedAt = previous?.lastWatchedAtMs?.takeIf { shown == episode?.episodeId && shown != null }
             putFinished(item, target, next, previous, watchedAt ?: System.currentTimeMillis())
-            reminderDao.consume(profileId, item.itemKey, target?.seasonNumber ?: 0)
+            reminderDao.consume(profileId, item.itemKey, target?.seasonNumber ?: 0, target?.episodeNumber ?: 0)
             if (previous?.completed != true) bumpVodAffinities(item, delta = 1.0f)
         } else {
             val before = if (episode != null) episodes.getOrNull(index - 1) else null
@@ -273,7 +273,7 @@ internal class UserActivityStore(
                 nextEpisodeTitle = nextEpisode?.title ?: carried?.nextEpisodeTitle.orEmpty(),
             ),
         )
-        reminderDao.consume(profileId, itemKey, seasonNumber)
+        reminderDao.consume(profileId, itemKey, seasonNumber, episodeNumber)
         // Progress is saved every few seconds; taste is one signal per sitting, not one per save
         val newSitting = previous == null || previous.episodeId != episodeId ||
             nowMs - previous.lastWatchedAtMs > SITTING_GAP_MS
