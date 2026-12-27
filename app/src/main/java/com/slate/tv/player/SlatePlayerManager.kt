@@ -30,6 +30,9 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.slate.tv.data.remote.ExternalSubtitleResult
 import com.slate.tv.data.remote.StalkerClient
+import com.slate.tv.data.source.MediaSourceUri
+import com.slate.tv.data.source.SourceSubtitle
+import kotlinx.coroutines.NonCancellable
 import com.slate.tv.data.remote.SubtitleClient
 import com.slate.tv.data.remote.providerErrorMessage
 import com.slate.tv.domain.MediaType
@@ -50,6 +53,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -143,6 +147,8 @@ class SlatePlayerManager(
     private val onSourceFailed: ((sourceId: String, errorCode: Int) -> Unit)? = null,
     private val onLiveChannelDead: ((channelKey: String) -> Unit)? = null,
     private val resolveStreamUrl: suspend (String) -> String = { it },
+    private val resolveSubtitles: suspend (String) -> List<SourceSubtitle> = { emptyList() },
+    private val releaseStreamUrl: suspend (String) -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -172,6 +178,12 @@ class SlatePlayerManager(
 
     private var zapJob: Job? = null
     private var resolveJob: Job? = null
+
+    /** The address last resolved from a personal source, until it is released. */
+    private var heldUrl: String? = null
+
+    /** The personal source's subtitle files for the stream being prepared. */
+    private var sideSubtitles: List<SourceSubtitle> = emptyList()
     private var reconnectJob: Job? = null
     private var lastResolvedUrl: String = ""
     private var tickerJob: Job? = null
@@ -839,7 +851,7 @@ class SlatePlayerManager(
         showTransientStatus(bannerMessage)
         vlcEngine.subtitleOptions = vlcSubtitleOptions(settings.subtitleSize, settings.subtitleStyle)
         withResolvedUrl(source) { playableUrl ->
-            vlcEngine.play(playableUrl, startPositionMs, playWhenReady)
+            vlcEngine.play(playableUrl, startPositionMs, playWhenReady, sideSubtitles.map { it.url })
         }
     }
 
@@ -1064,7 +1076,7 @@ class SlatePlayerManager(
         val mediaItem = MediaItem.Builder()
             .setUri(lastResolvedUrl.ifBlank { source.streamUrl })
             .setMediaId(source.sourceId)
-            .setSubtitleConfigurations(listOf(subtitleConfig))
+            .setSubtitleConfigurations(listOf(subtitleConfig) + sideSubtitles.map { it.toConfiguration() })
             .build()
 
         player.trackSelectionParameters = player.trackSelectionParameters
@@ -1110,6 +1122,7 @@ class SlatePlayerManager(
             }
             vlcEngine.stopAndRelease(keepLayout = true)
             teardownPlayerSync()
+            releaseHeld()
             _uiState.update { it.copy(isPlaying = false, isBuffering = false, statusMessage = null) }
         }
     }
@@ -1157,6 +1170,7 @@ class SlatePlayerManager(
 
             vlcEngine.stopAndRelease()
             teardownPlayerSync()
+            releaseHeld()
             releaseLoudnessEnhancer()
             currentRequest = null
             speed = 1f
@@ -1206,6 +1220,7 @@ class SlatePlayerManager(
             lastResolvedUrl = ""
             vlcEngine.stopAndRelease()
             teardownPlayerSync()
+            releaseHeld()
             _uiState.value = sessionState()
         }
     }
@@ -1304,6 +1319,7 @@ class SlatePlayerManager(
             val mediaItem = MediaItem.Builder()
                 .setUri(playableUrl)
                 .setMediaId(source.sourceId)
+                .setSubtitleConfigurations(sideSubtitles.map { it.toConfiguration() })
                 .build()
 
             frameRate.reset()
@@ -1321,15 +1337,30 @@ class SlatePlayerManager(
         resolveJob?.cancel()
         resolveJob = null
         val rawUrl = source.streamUrl
-        if (!rawUrl.startsWith("${StalkerClient.SCHEME}://")) {
+        val previous = heldUrl
+        heldUrl = null
+        sideSubtitles = emptyList()
+        if (!rawUrl.startsWith("${StalkerClient.SCHEME}://") && MediaSourceUri.parse(rawUrl) == null) {
+            release(previous)
             lastResolvedUrl = rawUrl
             onReady(rawUrl)
             return
         }
         resolveJob = scope.launch {
             try {
-                val resolved = withContext(Dispatchers.IO) { resolveStreamUrl(rawUrl) }
+                // Freed first, so a server with one tuner can open the next channel
+                previous?.let { withContext(NonCancellable + Dispatchers.IO) { releaseStreamUrl(it) } }
+                // Not cancellable: an address that was opened has to be seen to be released
+                val job = coroutineContext.job
+                val resolved = withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { resolveStreamUrl(rawUrl) }
+                        .also { if (!job.isActive || inBackground) release(it) }
+                }
                 if (!isActive || inBackground) return@launch
+                if (MediaSourceUri.parse(rawUrl) != null) {
+                    heldUrl = resolved
+                    sideSubtitles = resolveSubtitles(rawUrl)
+                }
                 lastResolvedUrl = resolved
                 onReady(resolved)
             } catch (e: CancellationException) {
@@ -1346,6 +1377,21 @@ class SlatePlayerManager(
             }
         }
     }
+
+    private fun release(url: String?) {
+        if (url != null) scope.launch(Dispatchers.IO) { releaseStreamUrl(url) }
+    }
+
+    private fun releaseHeld() {
+        release(heldUrl)
+        heldUrl = null
+    }
+
+    private fun SourceSubtitle.toConfiguration() = MediaItem.SubtitleConfiguration.Builder(Uri.parse(url))
+        .setMimeType(mimeType)
+        .setLanguage(language.ifBlank { null })
+        .setLabel(label.ifBlank { null })
+        .build()
 
     private fun markPlaying() {
         if (playingSinceMs == 0L) playingSinceMs = SystemClock.elapsedRealtime()

@@ -5,6 +5,10 @@ import android.graphics.Color
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.slate.tv.data.source.MediaSourceAdapter
+import com.slate.tv.data.source.SetupPairing
+import com.slate.tv.data.source.SetupField
+import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.Redactor
 import fi.iki.elonen.NanoHTTPD
@@ -41,6 +45,14 @@ sealed class PlaylistSetupSubmission {
         val xmltvUrl: String,
         override val preferredLanguage: String,
     ) : PlaylistSetupSubmission()
+
+    /** A personal source; [fields] are keyed by its adapter's setup field names. */
+    data class Source(
+        override val name: String,
+        val protocol: String,
+        val fields: Map<String, String>,
+        override val preferredLanguage: String,
+    ) : PlaylistSetupSubmission()
 }
 
 /** Replaces a forgotten PIN; [submit] returns null when done, else why not. */
@@ -70,6 +82,8 @@ class LocalQrSetupServer(
     private val defaultMac: String = "",
     /** When set, this is the only page served: a locked TV must not hand out backups or take a playlist. */
     private val pinReset: PinReset? = null,
+    /** Each gets a tab, ahead of the IPTV ones. */
+    private val sourceAdapters: List<MediaSourceAdapter> = emptyList(),
     private val onCredentialsSubmitted: (PlaylistSetupSubmission) -> Unit,
 ) : NanoHTTPD(port) {
 
@@ -136,6 +150,10 @@ class LocalQrSetupServer(
             return handleSmbPost(session)
         }
 
+        if (session.method == Method.POST && uri == "/api/source-test") {
+            return handleSourceTest(session)
+        }
+
         if (session.method == Method.POST && (uri == "/setup" || uri == "/")) {
             val files = HashMap<String, String>()
             try {
@@ -154,7 +172,18 @@ class LocalQrSetupServer(
             val lang = params["lang"]?.firstOrNull()?.trim().orEmpty().ifEmpty { "EN" }
 
             var validationError: String? = null
+            val adapter = sourceAdapters.firstOrNull { it.protocol.equals(mode, ignoreCase = true) }
             val submission: PlaylistSetupSubmission? = when {
+                adapter != null -> {
+                    val fields = sourceFields(adapter, params)
+                    if (adapter.setupFields.any { it.required && fields[it.name].isNullOrBlank() }) {
+                        null
+                    } else {
+                        PlaylistSetupSubmission.Source(name, adapter.protocol, fields, lang)
+                    }
+                }
+                // A personal source without an adapter must not be read as Xtream
+                SourceProtocol.PERSONAL.any { it.equals(mode, ignoreCase = true) } -> null
                 mode.equals("M3U", ignoreCase = true) -> {
                     val m3uUrl = params["m3u_url"]?.firstOrNull()?.trim().orEmpty()
                     val xmltvUrl = params["xmltv_url"]?.firstOrNull()?.trim().orEmpty()
@@ -207,7 +236,25 @@ class LocalQrSetupServer(
                     renderErrorPage(reason),
                 )
             }
-            onCredentialsSubmitted(submission)
+            var pairing: SetupPairing? = null
+            if (adapter != null && submission is PlaylistSetupSubmission.Source) {
+                pairing = try {
+                    runBlocking { adapter.beginPairing(submission.fields) }
+                } catch (e: Exception) {
+                    return newFixedLengthResponse(
+                        Response.Status.BAD_REQUEST,
+                        "text/html; charset=utf-8",
+                        // Only our own messages; a network failure's can carry the address
+                        renderErrorPage(
+                            escapeHtml(e.message?.takeIf { it.startsWith("Quick Connect") } ?: "Couldn't reach the server."),
+                        ),
+                    )
+                }
+            }
+            onCredentialsSubmitted(pairing?.let { (submission as PlaylistSetupSubmission.Source).copy(fields = it.fields) } ?: submission)
+            pairing?.let {
+                return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", renderPairingPage(it))
+            }
             return newFixedLengthResponse(
                 Response.Status.OK,
                 "text/html; charset=utf-8",
@@ -224,6 +271,37 @@ class LocalQrSetupServer(
             Response.Status.OK,
             "text/html; charset=utf-8",
             renderFormPage(initialTab),
+        )
+    }
+
+    private fun sourceFields(adapter: MediaSourceAdapter, params: Map<String, List<String>>): Map<String, String> =
+        adapter.setupFields.associate { field ->
+            val value = params[inputName(adapter, field)]?.firstOrNull().orEmpty()
+            field.name to if (field.type == "password") value else value.trim()
+        }
+
+    /** Tries a source's fields without saving them. */
+    private fun handleSourceTest(session: IHTTPSession): Response {
+        runCatching { session.parseBody(HashMap()) }
+        val mode = session.parameters["mode"]?.firstOrNull().orEmpty()
+        val adapter = sourceAdapters.firstOrNull { it.protocol == mode && it.canTestConnection }
+        var ok = false
+        val message = if (adapter == null) {
+            "This source has no connection test."
+        } else {
+            val fields = sourceFields(adapter, session.parameters)
+            if (adapter.setupFields.any { it.required && fields[it.name].isNullOrBlank() }) {
+                "Please fill in all required fields."
+            } else {
+                runCatching { runBlocking { adapter.testConnection(fields) } }
+                    .onSuccess { ok = true }
+                    .getOrElse { it.message ?: "Couldn't reach the source." }
+            }
+        }
+        return newFixedLengthResponse(
+            Response.Status.OK,
+            "application/json",
+            JSONObject().put("ok", ok).put("message", message).toString(),
         )
     }
 
@@ -853,9 +931,10 @@ class LocalQrSetupServer(
                 ${brandHeaderHtml("Local Wi-Fi")}
                 <main>
                   <h1>Connect Your TV</h1>
-                  <p class="sub">Send playlist credentials or encrypted household backups directly to SLATE on your local network. Nothing leaves your Wi-Fi.</p>
+                  <p class="sub">Send source details or encrypted household backups directly to SLATE on your local network. Nothing leaves your Wi-Fi.</p>
 
                   <div class="tablist" role="tablist" aria-label="Setup mode">
+                    ${sourceTabsHtml()}
                     <button type="button" role="tab" id="tab-xtream" aria-selected="${if (isXtreamInit) "true" else "false"}" onclick="setMode('XTREAM')">Xtream Codes</button>
                     <button type="button" role="tab" id="tab-m3u" aria-selected="false" onclick="setMode('M3U')">M3U + XMLTV</button>
                     <button type="button" role="tab" id="tab-stalker" aria-selected="false" onclick="setMode('STALKER')">MAC Portal</button>
@@ -864,11 +943,11 @@ class LocalQrSetupServer(
                   </div>
 
                   <section class="panel" id="playlist-panel" role="tabpanel" aria-labelledby="${if (isXtreamInit) "tab-xtream" else "tab-m3u"}"${if (isBackupInit || isSmbInit) " hidden" else ""}>
-                    <form method="POST" action="/$accessCode/setup" id="playlist-form" aria-label="Playlist credentials">
+                    <form method="POST" action="/$accessCode/setup" id="playlist-form" aria-label="Source credentials">
                       <input type="hidden" name="mode" id="mode-input" value="XTREAM" />
 
                       <div class="field">
-                        <label for="name-input">Playlist Name <span class="req" aria-hidden="true">*</span></label>
+                        <label for="name-input">Source Name <span class="req" aria-hidden="true">*</span></label>
                         <input type="text" id="name-input" name="name" value="Home TV" enterkeyhint="next" required />
                       </div>
 
@@ -921,6 +1000,8 @@ class LocalQrSetupServer(
                           <input type="url" id="stalker-xmltv-input" name="stalker_xmltv_url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" placeholder="https://example.com/epg.xml.gz" />
                         </div>
                       </div>
+
+                      ${sourceFieldsHtml()}
 
                       <div class="field">
                         <label for="lang-select">Preferred Language</label>
@@ -1017,6 +1098,7 @@ class LocalQrSetupServer(
                   var isXtream = m === 'XTREAM';
                   var isM3u = m === 'M3U';
                   var isStalker = m === 'STALKER';
+                  var sources = [${sourceAdapters.joinToString { "'${it.protocol}'" }}];
                   var playlistPanel = document.getElementById('playlist-panel');
                   var smbPanel = document.getElementById('smb-panel');
                   var backupPanel = document.getElementById('backup-panel');
@@ -1028,9 +1110,19 @@ class LocalQrSetupServer(
                   document.getElementById('tab-stalker').setAttribute('aria-selected', String(isStalker));
                   document.getElementById('tab-smb').setAttribute('aria-selected', String(isSmb));
                   document.getElementById('tab-backup').setAttribute('aria-selected', String(isBackup));
+                  sources.forEach(function(p) {
+                    var on = m === 'SOURCE_' + p;
+                    document.getElementById('tab-source-' + p).setAttribute('aria-selected', String(on));
+                    var group = document.getElementById('source-fields-' + p);
+                    group.hidden = !on;
+                    group.querySelectorAll('input').forEach(function(input) {
+                      input.required = on && input.dataset.required === 'true';
+                    });
+                  });
                   if (!isBackup && !isSmb) {
-                    playlistPanel.setAttribute('aria-labelledby', isXtream ? 'tab-xtream' : (isM3u ? 'tab-m3u' : 'tab-stalker'));
-                    document.getElementById('mode-input').value = m;
+                    var source = m.indexOf('SOURCE_') === 0 ? m.slice(7) : '';
+                    playlistPanel.setAttribute('aria-labelledby', source ? 'tab-source-' + source : (isXtream ? 'tab-xtream' : (isM3u ? 'tab-m3u' : 'tab-stalker')));
+                    document.getElementById('mode-input').value = source || m;
                     document.getElementById('xtream-fields').hidden = !isXtream;
                     document.getElementById('m3u-fields').hidden = !isM3u;
                     document.getElementById('stalker-fields').hidden = !isStalker;
@@ -1041,6 +1133,17 @@ class LocalQrSetupServer(
                     document.getElementById('portal-input').required = isStalker;
                     document.getElementById('mac-input').required = isStalker;
                   }
+                }
+                function testSource(protocol, btn) {
+                  var result = document.getElementById('test-result-' + protocol);
+                  btn.disabled = true;
+                  result.textContent = 'Testing connection\u2026';
+                  var body = new URLSearchParams(new FormData(document.getElementById('playlist-form')));
+                  fetch('/$accessCode/api/source-test', { method: 'POST', body: body })
+                    .then(function(r) { return r.json(); })
+                    .then(function(r) { result.textContent = r.message; })
+                    .catch(function() { result.textContent = 'Couldn\u2019t reach your TV.'; })
+                    .then(function() { btn.disabled = false; });
                 }
                 function togglePw(id, btn) {
                   var el = document.getElementById(id);
@@ -1071,6 +1174,53 @@ class LocalQrSetupServer(
         """.trimIndent()
     }
 
+    private fun inputName(adapter: MediaSourceAdapter, field: SetupField) = "${adapter.protocol}_${field.name}"
+
+    private fun sourceTabsHtml(): String = sourceAdapters.joinToString("") {
+        """<button type="button" role="tab" id="tab-source-${it.protocol}" aria-selected="false" onclick="setMode('SOURCE_${it.protocol}')">${escapeHtml(SourceProtocol.label(it.protocol))}</button>"""
+    }
+
+    private fun sourceFieldsHtml(): String = sourceAdapters.joinToString("") { adapter ->
+        val inputs = adapter.setupFields.joinToString("") { field ->
+            val id = inputName(adapter, field)
+            val mark = if (field.required) """<span class="req" aria-hidden="true">*</span>""" else """<span class="req">(optional)</span>"""
+            """<div class="field"><label for="$id">${escapeHtml(field.label)} $mark</label>""" +
+                """<input type="${escapeHtml(field.type)}" id="$id" name="$id" data-required="${field.required}" """ +
+                """placeholder="${escapeHtml(field.placeholder)}" autocorrect="off" autocapitalize="none" spellcheck="false" /></div>"""
+        }
+        val test = if (!adapter.canTestConnection) {
+            ""
+        } else {
+            """<div class="field"><button type="button" class="btn btn-secondary" id="test-${adapter.protocol}" onclick="testSource('${adapter.protocol}', this)">Test Connection</button>""" +
+                """<p class="hint" id="test-result-${adapter.protocol}" role="status"></p></div>"""
+        }
+        """<div class="field-group" id="source-fields-${adapter.protocol}" hidden>$inputs$test</div>"""
+    }
+
+    private fun renderPairingPage(pairing: SetupPairing): String = """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+          <meta name="theme-color" content="#0C0C0E" />
+          <title>SLATE · Enter the code</title>
+          ${sharedStyles()}
+          <style>.code { font: 700 3rem ui-monospace, monospace; letter-spacing: .3em; }</style>
+        </head>
+        <body>
+          <div class="shell">
+            ${brandHeaderHtml("Local Wi-Fi")}
+            <main>
+              <h1>Enter this code</h1>
+              <p class="code">${escapeHtml(pairing.code)}</p>
+              <p class="sub">${escapeHtml(pairing.instructions)}</p>
+            </main>
+          </div>
+        </body>
+        </html>
+    """.trimIndent()
+
     private fun renderSuccessPage(playlistName: String): String {
         return """
             <!doctype html>
@@ -1087,9 +1237,9 @@ class LocalQrSetupServer(
                 ${brandHeaderHtml("Connected")}
                 <main class="status-card" role="status" aria-live="polite">
                   <div class="status-badge ok"><span class="status-dot" aria-hidden="true"></span>Sent to TV</div>
-                  <h1>Playlist Saved</h1>
+                  <h1>Source Saved</h1>
                   <p class="sub" style="margin-block-end:0;"><strong>${escapeHtml(playlistName)}</strong> has been sent to your TV. Look at your screen as SLATE syncs your catalog.</p>
-                  <a href="/$accessCode/setup" class="btn btn-secondary">Add Another Playlist</a>
+                  <a href="/$accessCode/setup" class="btn btn-secondary">Add Another Source</a>
                 </main>
               </div>
             </body>

@@ -1,6 +1,7 @@
 package com.slate.tv
 
 import android.app.Application
+import android.provider.Settings
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -14,12 +15,21 @@ import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.data.remote.EmbyClient
+import com.slate.tv.data.remote.JellyfinClient
+import com.slate.tv.data.remote.PlexClient
 import com.slate.tv.domain.DvrFormatting
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import com.slate.tv.data.qr.LocalQrSetupServer
 import com.slate.tv.data.repo.SlateRepository
+import com.slate.tv.data.source.EmbySourceAdapter
+import com.slate.tv.data.source.JellyfinSourceAdapter
+import com.slate.tv.data.source.MediaSourceRegistry
+import com.slate.tv.data.source.PlexSourceAdapter
+import com.slate.tv.data.source.SmbSourceAdapter
+import com.slate.tv.data.source.SourceImageFetcher
 import com.slate.tv.player.SlatePlayerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,15 +94,31 @@ class SlateApp : Application(), ImageLoaderFactory {
                     .build()
             }
             .respectCacheHeaders(false)
+            // Posters kept beside the files on a shared folder; the repository is built just below
+            .components { add(SourceImageFetcher.Factory { repository.openSourceImage(it) }) }
             // Posters decoded four at a time took the GPU and CPU from the scroll they were for
             .bitmapFactoryMaxParallelism(2)
             .crossfade(false)
             .build()
 
+        val deviceId = "slate-" + Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
         repository = SlateRepository(
             context = this,
             db = database,
             httpClient = okHttpClient,
+            sources = MediaSourceRegistry(
+                listOf(
+                    PlexSourceAdapter(
+                        PlexClient(
+                            okHttpClient,
+                            clientIdentifier = deviceId,
+                        ),
+                    ),
+                    JellyfinSourceAdapter(JellyfinClient(okHttpClient, deviceId, BuildConfig.VERSION_NAME)),
+                    EmbySourceAdapter(EmbyClient(okHttpClient, deviceId, BuildConfig.VERSION_NAME)),
+                    SmbSourceAdapter(),
+                ),
+            ),
         )
 
         val secrets = KeystoreSecretStore(this)
@@ -109,6 +135,7 @@ class SlateApp : Application(), ImageLoaderFactory {
         qrSetupServer = LocalQrSetupServer(
             context = this,
             repository = repository,
+            sourceAdapters = repository.sources.adapters,
             refusePlaylist = { submission ->
                 when (submission) {
                     is PlaylistSetupSubmission.Xtream ->
@@ -116,6 +143,10 @@ class SlateApp : Application(), ImageLoaderFactory {
                     is PlaylistSetupSubmission.M3u -> accountRepository.refusalFor("", "", submission.m3uUrl)
                     is PlaylistSetupSubmission.Stalker ->
                         accountRepository.refusalFor(submission.portalUrl, submission.macAddress, "")
+                    is PlaylistSetupSubmission.Source ->
+                        accountRepository.refusalForSource(submission.protocol) { existing ->
+                            repository.sources[submission.protocol]?.isSameSource(existing, submission.fields) == true
+                        }
                 }
             },
             onSmbSubmitted = { smb ->
@@ -133,6 +164,8 @@ class SlateApp : Application(), ImageLoaderFactory {
                 }
             },
             resolveStreamUrl = repository::resolveStreamUrl,
+            resolveSubtitles = repository::sourceSubtitles,
+            releaseStreamUrl = { repository.releaseStreamUrl(it) },
         )
 
         accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)

@@ -19,7 +19,13 @@ data class RawProviderVodEntry(
     val addedEpochSec: Long = 0L,
     val providerRating: Float = 0f,
     val providerYear: Int? = null,
+    /** Ids a media server has already identified the title by; trusted over its name. */
+    val externalIds: ExternalIds? = null,
+    /** Used only when the catalogue has no backdrop. */
+    val backdropUrl: String = "",
 )
+
+data class ExternalIds(val tmdbId: Int? = null, val tvdbId: Int? = null, val imdbId: String = "")
 
 data class MatchedVodResult(
     val items: List<VodItemEntity>,
@@ -37,6 +43,7 @@ class CatalogMatcher(
 ) {
     private class MediaTypeIndex {
         val byTmdbId = HashMap<Int, TmdbCatalogEntity>()
+        val byImdbId = HashMap<String, TmdbCatalogEntity>()
         val byTitleYear = HashMap<Pair<String, Int>, TmdbCatalogEntity>()
         val byTitle = HashMap<String, MutableList<TmdbCatalogEntity>>()
     }
@@ -48,6 +55,7 @@ class CatalogMatcher(
         for (entry in catalogEntries) {
             val idx = indexFor(entry.mediaType)
             idx.byTmdbId[entry.tmdbId] = entry
+            if (entry.imdbId.isNotBlank()) idx.byImdbId[entry.imdbId] = entry
 
             val normTitle = TitleNormalizer.normalizeTitle(
                 entry.normalizedTitle.ifBlank { entry.canonicalTitle },
@@ -174,7 +182,7 @@ class CatalogMatcher(
             val match = if (LiveCuration.isAdult(entry.categoryName)) {
                 MatchResult(null, CONFIDENCE_UNMATCHED, TitleNormalizer.parse(entry.rawTitle))
             } else {
-                matchSingle(
+                matchByIds(entry) ?: matchSingle(
                     mediaType = entry.mediaType,
                     rawTitle = entry.rawTitle,
                     providerTmdbId = entry.providerTmdbId,
@@ -234,7 +242,9 @@ class CatalogMatcher(
                 val poster = CatalogSource.imageUrl(TMDB_POSTER_BASE, catalog.posterPath).ifEmpty {
                     group.firstOrNull { it.entry.streamIcon.isNotBlank() }?.entry?.streamIcon.orEmpty()
                 }
-                val backdrop = CatalogSource.imageUrl(TMDB_BACKDROP_BASE, catalog.backdropPath)
+                val backdrop = CatalogSource.imageUrl(TMDB_BACKDROP_BASE, catalog.backdropPath).ifEmpty {
+                    group.firstOrNull { it.entry.backdropUrl.isNotBlank() }?.entry?.backdropUrl.orEmpty()
+                }
                 // TheTVDB has no ratings, so its titles show the playlist's own, as unmatched ones do
                 val rating = if (RankingEngine.isUnrated(catalog.voteCount, catalog.voteAverage)) {
                     sortedGroup.firstOrNull { it.entry.providerRating > 0f }?.entry?.providerRating ?: 0f
@@ -299,7 +309,7 @@ class CatalogMatcher(
                     categoryId = bestGroup.entry.categoryId,
                     categoryName = bestGroup.entry.categoryName,
                     posterUrl = bestGroup.entry.streamIcon,
-                    backdropUrl = "",
+                    backdropUrl = bestGroup.entry.backdropUrl,
                     voteAverage = bestGroup.entry.providerRating,
                     voteCount = 0,
                     popularity = 0f,
@@ -320,6 +330,17 @@ class CatalogMatcher(
         }
 
         return MatchedVodResult(vodItems, vodSources)
+    }
+
+    private fun matchByIds(entry: RawProviderVodEntry): MatchResult? {
+        val ids = entry.externalIds ?: return null
+        val idx = indexFor(entry.mediaType)
+        val catalog = ids.tmdbId?.let { idx.byTmdbId[it] }
+            ?: idx.byImdbId[ids.imdbId]
+            // The TheTVDB catalogue files a title TMDB doesn't have under its TheTVDB id
+            ?: ids.tvdbId?.let { idx.byTmdbId[CatalogSource.TVDB_ID_BASE + it] }
+            ?: return null
+        return MatchResult(catalog, CONFIDENCE_HIGH, TitleNormalizer.parse(entry.rawTitle))
     }
 
     private fun indexFor(mediaType: String): MediaTypeIndex {

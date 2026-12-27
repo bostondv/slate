@@ -14,6 +14,7 @@ import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.remote.XtreamClient
+import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.data.repo.FOREIGN_KEY
 import com.slate.tv.data.repo.TitleLinks
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -125,7 +126,9 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                     .put("url", p.m3uUrl)
                     .put("epg", p.xmltvUrl)
                     .put("language", p.preferredLanguage)
-                    .put("order", p.priority),
+                    .put("order", p.priority)
+                    // Only personal sources carry it, so IPTV records stay as older TVs wrote them
+                    .apply { if (p.protocol in SourceProtocol.PERSONAL) put("extra", p.extraConfigJson) },
                 null,
             )
         }
@@ -512,6 +515,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             preferredLanguage = json.optString("language", "EN"),
             priority = json.optInt("order"),
             syncId = syncId,
+            extraConfigJson = if (json.has("extra")) json.getString("extra") else existing?.extraConfigJson.orEmpty(),
         )
         if (existing != null && existing.syncId == syncId) {
             val next = incoming.copy(
@@ -555,6 +559,9 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             com.slate.tv.data.remote.StalkerClient.normalizePortalUrl(p.host),
             com.slate.tv.data.remote.StalkerClient.normalizeMac(p.username).ifEmpty { p.username.trim() },
         )
+        SourceProtocol.PLEX, SourceProtocol.JELLYFIN, SourceProtocol.EMBY ->
+            CloudCrypto.mergeId(p.protocol.lowercase(), p.host, p.username)
+        SourceProtocol.SMB -> CloudCrypto.mergeId("smb", p.host, CloudCrypto.join(p.username, p.extraConfigJson))
         else -> CloudCrypto.mergeId("xtream", XtreamClient.normalizeHost(p.host), p.username)
     }
 

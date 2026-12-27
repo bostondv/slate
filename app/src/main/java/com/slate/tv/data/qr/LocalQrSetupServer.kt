@@ -7,6 +7,7 @@ import com.slate.tv.data.remote.LocalQrSetupServer as RemoteQrSetupServer
 import com.slate.tv.data.remote.PinReset
 import com.slate.tv.data.remote.PlaylistSetupSubmission
 import com.slate.tv.data.remote.StalkerClient
+import com.slate.tv.data.source.MediaSourceAdapter
 import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
@@ -30,6 +31,8 @@ class LocalQrSetupServer(
     context: Context,
     private val repository: SlateRepositoryContract,
     private val port: Int = RemoteQrSetupServer.DEFAULT_PORT,
+    /** Personal sources the phone page offers a tab for. */
+    private val sourceAdapters: List<MediaSourceAdapter> = emptyList(),
     /** Returns why a new playlist may not be added (plan limit), or null. */
     private val refusePlaylist: suspend (PlaylistSetupSubmission) -> String? = { null },
     /** Tests and saves an SMB/LAN recording folder sent from the phone setup page. */
@@ -85,6 +88,7 @@ class LocalQrSetupServer(
             refusePlaylist = refusePlaylist,
             onSmbSubmitted = onSmbSubmitted,
             defaultMac = defaultMac,
+            sourceAdapters = sourceAdapters,
             pinReset = resetPinOf?.let { profile ->
                 PinReset(profile.name) { secret, newPin ->
                     repository.resetProfilePin(profile.id, secret, newPin).also { problem ->
@@ -147,6 +151,12 @@ class LocalQrSetupServer(
                         portalUrl = submission.portalUrl,
                         macAddress = submission.macAddress,
                         xmltvUrl = submission.xmltvUrl,
+                        preferredLanguage = submission.preferredLanguage,
+                    )
+                    is PlaylistSetupSubmission.Source -> repository.saveSourcePlaylist(
+                        protocol = submission.protocol,
+                        name = submission.name,
+                        fields = submission.fields,
                         preferredLanguage = submission.preferredLanguage,
                     )
                 }

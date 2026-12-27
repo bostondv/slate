@@ -4,7 +4,7 @@ A fast, tidy player for your own media servers, shared folders, and playlists on
 
 Slate is a player. It comes with no channels, playlists or content.
 
-- **Media servers:** Plex and Jellyfin
+- **Media servers:** Plex, Jellyfin and Emby
 - **Shared folders:** SMB / NAS
 - **Playlists:** Xtream Codes, M3U and MAC / Stalker portals
 - **Live TV:** XMLTV guides (EPG), catch-up, and DVR recording with Premium
@@ -15,6 +15,8 @@ Slate is a player. It comes with no channels, playlists or content.
 Website: [getslate.fyi](https://www.getslate.fyi) · [Releases](https://github.com/bostondv/slate/releases) · [What's new](CHANGELOG.md)
 
 ![Slate's Home screen, with invented titles](.github/screenshots/home.jpg)
+
+<img src=".github/screenshots/sources.jpg" alt="The phone setup page, listing every source type" width="320">
 
 ## Build it
 

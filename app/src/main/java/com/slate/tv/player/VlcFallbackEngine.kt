@@ -81,7 +81,12 @@ class VlcFallbackEngine(
         mediaPlayer?.let { runCatching { it.setSpuDelay(delayMs * 1_000L) } }
     }
 
-    fun play(streamUrl: String, startPositionMs: Long = 0L, playWhenReady: Boolean = true) {
+    fun play(
+        streamUrl: String,
+        startPositionMs: Long = 0L,
+        playWhenReady: Boolean = true,
+        subtitleUrls: List<String> = emptyList(),
+    ) {
         val (vlc, mp) = ensurePlayer()
         runCatching { mp.stop() }
 
@@ -104,6 +109,7 @@ class VlcFallbackEngine(
                 addOption(":start-time=${pendingStartPositionMs / 1000L}")
             }
         }
+        subtitleUrls.forEach { media.addSlave(IMedia.Slave(IMedia.Slave.Type.Subtitle, 0, it)) }
         mp.media = media
         media.release()
         mp.play()

@@ -5,7 +5,9 @@
     python3 server.py --media media --demo     # invented catalogue for screenshots
     python3 server.py --latency 200 --error-rate 0.05 --max-connections 1 --log conn.jsonl
 
-Credentials are fixed test values: user "mock", password "mock".
+Credentials are fixed test values: user "mock", password "mock". With --plex it is also a Plex Media
+Server on the same port, token "mock". With --jellyfin it is also a Jellyfin server, user "mock",
+password "mock" or Quick Connect.
 """
 
 import argparse
@@ -23,9 +25,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import catalog as catalog_module
+import jellyfin as jellyfin_module
+import plex as plex_module
 import tsloop
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+JELLYFIN_PATHS = ("Users", "QuickConnect", "Shows", "Items", "Videos", "Sessions", "LiveTv", "LiveStreams")
 USER = PASSWORD = "mock"
 CHUNK = 188 * 350
 
@@ -109,6 +114,10 @@ class Provider:
         self.connections = Connections(args.max_connections, args.log)
         self.rng = random.Random(catalog_module.SEED)
         self.rng_lock = threading.Lock()
+        self.plex = plex_module.Plex() if args.plex else None
+        self.jellyfin = None
+        if args.jellyfin or args.emby:
+            self.jellyfin = jellyfin_module.Jellyfin("Emby" if args.emby else "Jellyfin")
         self.cache = {}
         self.cache_lock = threading.Lock()
         self.loops = {}
@@ -197,6 +206,57 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True
 
+    def do_POST(self):
+        self.write()
+
+    def do_DELETE(self):
+        self.write()
+
+    def write(self):
+        url = urlparse(self.path)
+        data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if not (self.provider.jellyfin and url.path.split("/")[1] in JELLYFIN_PATHS):
+            return self.error(404, "not found")
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        self.jellyfin_api(url.path, query, json.loads(data) if data else {})
+
+    def jellyfin_api(self, path, query, body):
+        p = self.provider
+        parts = path.split("/")[1:]
+        if path == "/Users/AuthenticateByName":
+            if (body.get("Username"), body.get("Pw")) != (USER, PASSWORD):
+                return self.error(401, "bad credentials")
+            return self.jellyfin_session()
+        if path == "/Users/AuthenticateWithQuickConnect":
+            if body.get("Secret") != "mock-secret":
+                return self.error(401, "bad secret")
+            return self.jellyfin_session()
+        # As on a real server, artwork needs no sign-in and streams carry the token in the address
+        if parts[0] == "Items" and len(parts) == 4 and parts[2] == "Images":
+            art = p.jellyfin.art(int(parts[1]))
+            return self.send_art(p.art("poster" if parts[3] == "Primary" else "backdrop", art))
+        if parts[0] == "Videos" and parts[-1] == "stream":
+            if query.get("api_key") != PASSWORD:
+                return self.error(401, "bad token")
+            if "liveStreamId" in query:
+                return self.stream("live", [parts[1] + ".ts"])
+            return self.stream("movie", [parts[1] + ".mp4"])
+        signing_in = parts[0] == "QuickConnect" and not p.args.emby
+        if p.args.emby:
+            authorised = self.headers.get("X-Emby-Token") == PASSWORD
+        else:
+            authorised = 'Token="%s"' % PASSWORD in self.headers.get("Authorization", "")
+        if not signing_in and not authorised:
+            return self.error(401, "bad token")
+        reply = p.jellyfin.respond(self.command, path, query, body)
+        if reply is None:
+            return self.error(404, "not found")
+        self.send_body(json.dumps(reply).encode())
+
+    def jellyfin_session(self):
+        user = {"Id": jellyfin_module.USER_ID, "Name": USER}
+        self.send_body(json.dumps({"AccessToken": PASSWORD, "ServerId": "slate-mock", "User": user}).encode())
+
     def route(self):
         p, url = self.provider, urlparse(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -222,6 +282,10 @@ class Handler(BaseHTTPRequestHandler):
             if query.get("username") != USER or query.get("password") != PASSWORD:
                 return self.send_body(b'{"user_info":{"auth":0}}', status=401)
             return self.api(head, query)
+        if p.plex and head in ("identity", "library", ":"):
+            return self.plex_api(url.path.rstrip("/"), query)
+        if p.jellyfin and head in JELLYFIN_PATHS:
+            return self.jellyfin_api(url.path.rstrip("/"), query, {})
         if head in ("live", "movie", "series", "timeshift") and len(parts) >= 4:
             if parts[1] != USER or parts[2] != PASSWORD:
                 return self.error(401, "bad credentials")
@@ -229,6 +293,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(os.path.join(p.args.media, "hls", parts[-1]), "video/mp2t")
             return self.stream(head, parts)
         self.error(404, "not found")
+
+    def plex_api(self, path, query):
+        p = self.provider
+        token = self.headers.get("X-Plex-Token") or query.get("X-Plex-Token")
+        if path != "/identity" and token != PASSWORD:
+            return self.error(401, "bad token")
+        parts = path.split("/")[1:]
+        if parts[:2] == ["library", "parts"]:
+            return self.stream("movie", parts)
+        if parts[:2] == ["library", "metadata"] and len(parts) > 3 and parts[3] in ("thumb", "art"):
+            art = p.plex.art(int(parts[2]))
+            return self.send_art(p.art("poster" if parts[3] == "thumb" else "backdrop", art))
+        container = p.plex.respond(path, query)
+        if container is None:
+            return self.error(404, "not found")
+        self.send_body(json.dumps({"MediaContainer": container}).encode())
 
     def api(self, head, query):
         p, base = self.provider, self.base()
@@ -368,8 +448,11 @@ def build_parser():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8899)
     parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--plex", action="store_true", help="also serve the demo titles as a Plex Media Server")
     assets = os.path.join(HERE, "..", "..", "app", "src", "main", "assets")
     seeds = [os.path.join(assets, name) for name in ("catalog_seed.json.gz", "catalog_seed_tvdb.json.gz")]
+    parser.add_argument("--jellyfin", action="store_true", help="also serve the demo titles as a Jellyfin server")
+    parser.add_argument("--emby", action="store_true", help="like --jellyfin, but answering as an Emby server")
     parser.add_argument("--seed", default=next(filter(os.path.exists, seeds), seeds[-1]))
     parser.add_argument("--media", default=os.path.join(HERE, "media"))
     parser.add_argument("--movies", type=int, default=50000)

@@ -224,7 +224,7 @@ fun LimitPromptPanel(
 
     SlateBottomPanel(onDismiss = account::dismissLimitPrompt) {
         Text(
-            text = if (elsewhere) "Slate is set up on another TV" else "Playlist limit reached",
+            text = if (elsewhere) "Slate is set up on another TV" else "Source limit reached",
             style = SlateTheme.typography.screenTitle,
             color = colors.inkPrimary,
         )
@@ -233,7 +233,7 @@ fun LimitPromptPanel(
             when (current) {
                 is LimitPrompt.ActiveElsewhere -> "Your playlists are in use there. You can use them on this TV instead."
                 is LimitPrompt.PlaylistLimit ->
-                    "Your plan allows ${current.max} ${if (current.max == 1) "playlist" else "playlists"}. " +
+                    "Your plan allows ${current.max} ${if (current.max == 1) "source" else "sources"}. " +
                         "Everything you have stays; remove one in Settings to add another."
             } + if (showPremiumAction) "" else plan.accountUrl?.let { " Plans are at ${it.removePrefix("https://")}." }.orEmpty(),
         )

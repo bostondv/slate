@@ -10,7 +10,7 @@ import androidx.room.PrimaryKey
 data class PlaylistConfigEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val protocol: String, // "XTREAM", "M3U", or "STALKER"
+    val protocol: String, // "XTREAM", "M3U", "STALKER", "PLEX", "JELLYFIN", "EMBY" or "SMB"; see SourceProtocol
     val host: String,
     val username: String,
     val password: String,
@@ -26,6 +26,11 @@ data class PlaylistConfigEntity(
     @ColumnInfo(defaultValue = "0") val priority: Int = 0,
     /** Identity of this playlist on every TV of a household; assigned lazily, never shown. */
     @ColumnInfo(defaultValue = "''") val syncId: String = "",
+    /**
+     * JSON for personal sources: server token and machineId, selected library ids, or the SMB share and
+     * subfolder. "" for IPTV.
+     */
+    @ColumnInfo(defaultValue = "''") val extraConfigJson: String = "",
 )
 
 /**

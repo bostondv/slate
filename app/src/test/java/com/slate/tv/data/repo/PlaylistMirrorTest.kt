@@ -54,4 +54,20 @@ class PlaylistMirrorTest {
         assertEquals(false, decoded[1].isActive)
         assertEquals(2, decoded[1].priority)
     }
+
+    @Test
+    fun keepsAPersonalSourceThatHasOnlyItsExtraConfig() {
+        val share = PlaylistConfigEntity(
+            name = "NAS",
+            protocol = "SMB",
+            host = "",
+            username = "",
+            password = "",
+            extraConfigJson = """{"share":"media"}""",
+        )
+
+        val decoded = SlateRepository.decodePlaylistsMirror(SlateRepository.encodePlaylistsMirror(listOf(share)))
+
+        assertEquals(share.extraConfigJson, decoded.single().extraConfigJson)
+    }
 }

@@ -10,10 +10,8 @@ import com.hierynomus.msfscc.fileinformation.FileStandardInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
-import com.hierynomus.smbj.SMBClient
-import com.hierynomus.smbj.SmbConfig
-import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
+import com.slate.tv.data.remote.SmbjShares
 import com.slate.tv.domain.DvrSettings
 import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.DvrStorageKind
@@ -24,10 +22,8 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.IOException
 import java.io.InputStream
 import java.util.EnumSet
-import java.util.concurrent.TimeUnit
 
 data class OpenedRecordingSink(
     val sink: RecordingSink,
@@ -49,14 +45,7 @@ class LocalAndSmbRecordingStorage(
     private val context: Context,
 ) : RecordingStorageProvider {
 
-    private val smbClient by lazy {
-        SMBClient(
-            SmbConfig.builder()
-                .withTimeout(15, TimeUnit.SECONDS)
-                .withSoTimeout(25, TimeUnit.SECONDS)
-                .build(),
-        )
-    }
+    private val smb = SmbjShares()
 
     override suspend fun listVolumes(smbConfig: DvrSmbConfig): List<DvrStorageVolume> = withContext(Dispatchers.IO) {
         val result = ArrayList<DvrStorageVolume>()
@@ -139,7 +128,7 @@ class LocalAndSmbRecordingStorage(
         if (storageId == DvrSettings.SMB_STORAGE_ID) {
             if (!smbConfig.isConfigured) return@withContext false
             runCatching {
-                withSmbShare(smbConfig) { share ->
+                smb.withShare(smbConfig) { share ->
                     if (share.fileExists(filePath)) share.rm(filePath)
                     true
                 }
@@ -161,7 +150,7 @@ class LocalAndSmbRecordingStorage(
         if (storageId == DvrSettings.SMB_STORAGE_ID) {
             if (!smbConfig.isConfigured) return 0L
             return runCatching {
-                withSmbShare(smbConfig) { share ->
+                smb.withShare(smbConfig) { share ->
                     share.getFileInformation(filePath, FileStandardInformation::class.java).endOfFile
                 }
             }.getOrDefault(0L)
@@ -183,14 +172,14 @@ class LocalAndSmbRecordingStorage(
             }.getOrNull()
         }
         if (!smbConfig.isConfigured) return null
-        return runCatching { openSmbReadStream(smbConfig, filePath, offset) }.getOrNull()
+        return runCatching { smb.open(smbConfig, filePath, offset) }.getOrNull()
     }
 
     override suspend fun testSmb(config: DvrSmbConfig): Result<DvrStorageVolume> = withContext(Dispatchers.IO) {
         runCatching {
             require(config.host.isNotBlank()) { "Enter the server address or IP." }
             require(config.share.isNotBlank()) { "Enter the shared folder name." }
-            withSmbShare(config) { share ->
+            smb.withShare(config) { share ->
                 val folder = ensureSmbFolder(share, config.folder)
                 val probeName = if (folder.isEmpty()) ".slate_probe" else "$folder\\.slate_probe"
                 share.openFile(
@@ -238,28 +227,7 @@ class LocalAndSmbRecordingStorage(
         stat.availableBytes to stat.totalBytes
     }.getOrDefault(0L to 0L)
 
-    private fun authFor(config: DvrSmbConfig): AuthenticationContext =
-        if (config.username.isBlank()) {
-            AuthenticationContext.guest()
-        } else {
-            AuthenticationContext(
-                config.username.trim(),
-                config.password.toCharArray(),
-                config.domain.trim().ifBlank { null },
-            )
-        }
-
-    private fun <T> withSmbShare(config: DvrSmbConfig, block: (DiskShare) -> T): T {
-        smbClient.connect(config.host.trim()).use { connection ->
-            connection.authenticate(authFor(config)).use { session ->
-                val share = session.connectShare(config.share.trim().trim('/', '\\')) as? DiskShare
-                    ?: throw IOException("Share '${config.share}' is not a file share.")
-                share.use { return block(it) }
-            }
-        }
-    }
-
-    private fun probeSmbSpace(config: DvrSmbConfig): Pair<Long, Long> = withSmbShare(config) { share ->
+    private fun probeSmbSpace(config: DvrSmbConfig): Pair<Long, Long> = smb.withShare(config) { share ->
         val info = share.shareInformation
         info.callerFreeSpace to info.totalSpace
     }
@@ -277,11 +245,9 @@ class LocalAndSmbRecordingStorage(
     }
 
     private fun openSmbSink(config: DvrSmbConfig, fileName: String): SmbFileRecordingSink {
-        val connection = smbClient.connect(config.host.trim())
+        val open = smb.connect(config)
         try {
-            val session = connection.authenticate(authFor(config))
-            val share = session.connectShare(config.share.trim().trim('/', '\\')) as? DiskShare
-                ?: throw IOException("Share '${config.share}' is not a file share.")
+            val share = open.share
             val folder = ensureSmbFolder(share, config.folder)
             val relativePath = if (folder.isEmpty()) fileName else "$folder\\$fileName"
             val remoteFile = share.openFile(
@@ -294,53 +260,11 @@ class LocalAndSmbRecordingStorage(
             )
             return SmbFileRecordingSink(
                 relativePath = relativePath,
-                connection = connection,
-                session = session,
-                share = share,
+                open = open,
                 remoteFile = remoteFile,
             )
         } catch (e: Exception) {
-            runCatching { connection.close() }
-            throw e
-        }
-    }
-
-    private fun openSmbReadStream(config: DvrSmbConfig, relativePath: String, offset: Long): InputStream {
-        val connection = smbClient.connect(config.host.trim())
-        try {
-            val session = connection.authenticate(authFor(config))
-            val share = session.connectShare(config.share.trim().trim('/', '\\')) as? DiskShare
-                ?: throw IOException("Share '${config.share}' is not a file share.")
-            val remoteFile = share.openFile(
-                relativePath,
-                EnumSet.of(AccessMask.GENERIC_READ),
-                null,
-                EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ, SMB2ShareAccess.FILE_SHARE_WRITE),
-                SMB2CreateDisposition.FILE_OPEN,
-                null,
-            )
-            val raw = remoteFile.inputStream
-            if (offset > 0L) {
-                var remaining = offset
-                while (remaining > 0L) {
-                    val skipped = raw.skip(remaining)
-                    if (skipped <= 0L) break
-                    remaining -= skipped
-                }
-            }
-            return object : InputStream() {
-                override fun read(): Int = raw.read()
-                override fun read(b: ByteArray, off: Int, len: Int): Int = raw.read(b, off, len)
-                override fun close() {
-                    runCatching { raw.close() }
-                    runCatching { remoteFile.close() }
-                    runCatching { share.close() }
-                    runCatching { session.close() }
-                    runCatching { connection.close() }
-                }
-            }
-        } catch (e: Exception) {
-            runCatching { connection.close() }
+            open.close()
             throw e
         }
     }
@@ -374,9 +298,7 @@ private class LocalFileRecordingSink(
 
 private class SmbFileRecordingSink(
     val relativePath: String,
-    private val connection: com.hierynomus.smbj.connection.Connection,
-    private val session: com.hierynomus.smbj.session.Session,
-    private val share: DiskShare,
+    private val open: SmbjShares.OpenShare,
     private val remoteFile: com.hierynomus.smbj.share.File,
 ) : RecordingSink {
     private val out = BufferedOutputStream(remoteFile.outputStream, 64 * 1024)
@@ -393,15 +315,13 @@ private class SmbFileRecordingSink(
     }
 
     override fun freeBytes(): Long = runCatching {
-        share.shareInformation.callerFreeSpace
+        open.share.shareInformation.callerFreeSpace
     }.getOrDefault(Long.MAX_VALUE)
 
     override fun close() {
         runCatching { out.flush() }
         runCatching { out.close() }
         runCatching { remoteFile.close() }
-        runCatching { share.close() }
-        runCatching { session.close() }
-        runCatching { connection.close() }
+        open.close()
     }
 }

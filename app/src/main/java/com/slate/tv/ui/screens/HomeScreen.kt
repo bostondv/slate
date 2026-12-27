@@ -222,14 +222,14 @@ fun HomeScreen(
                                 scope.launch { repository.syncAll(forceSnapshotRefresh = false) }
                             }
                         },
-                        secondaryActionLabel = "Manage playlists",
+                        secondaryActionLabel = "Manage sources",
                         onSecondaryAction = onManagePlaylists,
                     )
                 } else {
                     SlateEmptyState(
                         title = "Nothing to watch yet",
-                        subtitle = "Add or update a playlist in Settings to fill Home.",
-                        actionLabel = "Manage playlists",
+                        subtitle = "Add or update a source in Settings to fill Home.",
+                        actionLabel = "Manage sources",
                         onAction = onManagePlaylists,
                     )
                 }
