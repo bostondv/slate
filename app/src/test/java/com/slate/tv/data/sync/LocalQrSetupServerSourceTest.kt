@@ -62,6 +62,26 @@ class LocalQrSetupServerSourceTest {
         }
     }
 
+    @Test
+    fun `a source that can be tested says how it went without saving`() {
+        val tested = object : MediaSourceAdapter by FakeAdapter(SourceProtocol.SMB) {
+            override val canTestConnection = true
+            override suspend fun testConnection(fields: Map<String, String>): String =
+                if (fields["server"] == "nas") "Connected" else throw java.io.IOException("No such share")
+        }
+        serve(listOf(tested)) { base ->
+            assertTrue(page(base).contains("Test Connection"))
+            fun test(server: String): String {
+                val form = FormBody.Builder().add("mode", "SMB").add("SMB_server", server).add("SMB_password", "p").build()
+                return httpClient.newCall(Request.Builder().url("$base/api/source-test").post(form).build())
+                    .execute().use { it.body!!.string() }
+            }
+            assertEquals("""{"ok":true,"message":"Connected"}""", test("nas"))
+            assertEquals("""{"ok":false,"message":"No such share"}""", test("other"))
+            assertTrue(submissions.isEmpty())
+        }
+    }
+
     private fun serve(adapters: List<MediaSourceAdapter>, test: (String) -> Unit) {
         // Free on 127.0.0.1 too: with port 0 the server can share a port with another program
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }

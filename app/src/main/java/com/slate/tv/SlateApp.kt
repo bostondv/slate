@@ -26,6 +26,8 @@ import com.slate.tv.data.repo.SlateRepository
 import com.slate.tv.data.source.JellyfinSourceAdapter
 import com.slate.tv.data.source.MediaSourceRegistry
 import com.slate.tv.data.source.PlexSourceAdapter
+import com.slate.tv.data.source.SmbSourceAdapter
+import com.slate.tv.data.source.SourceImageFetcher
 import com.slate.tv.player.SlatePlayerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +92,8 @@ class SlateApp : Application(), ImageLoaderFactory {
                     .build()
             }
             .respectCacheHeaders(false)
+            // Posters kept beside the files on a shared folder; the repository is built just below
+            .components { add(SourceImageFetcher.Factory { repository.openSourceImage(it) }) }
             // Posters decoded four at a time took the GPU and CPU from the scroll they were for
             .bitmapFactoryMaxParallelism(2)
             .crossfade(false)
@@ -109,6 +113,7 @@ class SlateApp : Application(), ImageLoaderFactory {
                         ),
                     ),
                     JellyfinSourceAdapter(JellyfinClient(okHttpClient, deviceId, BuildConfig.VERSION_NAME)),
+                    SmbSourceAdapter(),
                 ),
             ),
         )

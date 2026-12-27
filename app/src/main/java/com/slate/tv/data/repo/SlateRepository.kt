@@ -534,6 +534,12 @@ class SlateRepository(
     }
 
     /** Whoever streamed [playbackUrl] is done with it. */
+    suspend fun openSourceImage(url: String): java.io.InputStream? = withContext(Dispatchers.IO) {
+        val uri = MediaSourceUri.parse(url) ?: return@withContext null
+        val source = playlistDao.getById(uri.sourceId) ?: return@withContext null
+        sources[source.protocol]?.openImage(source, uri.ref)
+    }
+
     suspend fun releaseStreamUrl(playbackUrl: String) = withContext(Dispatchers.IO) {
         for (adapter in sources.adapters) {
             try {

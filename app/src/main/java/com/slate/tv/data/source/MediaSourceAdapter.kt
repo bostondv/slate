@@ -6,6 +6,7 @@ import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.db.VodCategoryEntity
 import com.slate.tv.data.remote.XtreamSeriesInfo
 import com.slate.tv.domain.RawProviderVodEntry
+import java.io.InputStream
 
 /** Values of [PlaylistConfigEntity.protocol]. */
 object SourceProtocol {
@@ -79,6 +80,16 @@ interface MediaSourceAdapter {
 
     /** Whether [fields] describe the source already stored as [existing] (same [protocol]). */
     fun isSameSource(existing: PlaylistConfigEntity, fields: Map<String, String>): Boolean
+
+    /** Whether setup offers to try [fields] before saving them. */
+    val canTestConnection: Boolean get() = false
+
+    /** Says what worked; throws with the reason when [fields] can't reach the source. */
+    suspend fun testConnection(fields: Map<String, String>): String =
+        throw UnsupportedOperationException("This source has no connection test")
+
+    /** The picture behind an artwork [MediaSourceUri.ref] that has no web address. */
+    suspend fun openImage(source: PlaylistConfigEntity, ref: String): InputStream? = null
 
     /** For a sign-in approved elsewhere, what to tell the person before [connect] waits for it. */
     suspend fun beginPairing(fields: Map<String, String>): SetupPairing? = null
