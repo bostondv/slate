@@ -12,6 +12,10 @@ object RankingEngine {
     private const val PRIOR_MEAN_RATING = 6.5f
     private const val RECENCY_HALF_LIFE_DAYS = 180.0
     private const val MIN_RECENCY_FLOOR = 0.05
+    private const val NEW_RELEASE_DAYS = 365L
+    private const val NEW_SEASON_DAYS = 180L
+    private const val WELL_RATED_MIN_RATING = 7.2f
+    private const val WELL_RATED_MIN_VOTES = 40
 
     /**
      * Quality gate for featured discovery shelves.
@@ -64,6 +68,33 @@ object RankingEngine {
             microGenreMask = item.microGenreMask,
             nowEpochMs = nowEpochMs,
         )
+    }
+
+    /** Premiered in the last year. A new season doesn't make a long-running series new. */
+    fun isNewRelease(item: VodItemEntity, nowEpochMs: Long): Boolean =
+        daysSinceRelease(item.releaseDate, item.releaseYear, nowEpochMs) <= NEW_RELEASE_DAYS
+
+    /** An older series with an episode in the last few months. */
+    fun hasNewSeason(item: VodItemEntity, nowEpochMs: Long): Boolean {
+        if (item.mediaType != "SERIES" || isNewRelease(item, nowEpochMs)) return false
+        // No year fallback: without a date there is nothing to say a season is new
+        val latestDay = parseEpochDay(item.latestReleaseDate) ?: return false
+        return nowEpochMs.floorDiv(MS_PER_DAY) - latestDay <= NEW_SEASON_DAYS
+    }
+
+    fun isNewAndWellRated(item: VodItemEntity, nowEpochMs: Long): Boolean =
+        item.voteCount >= WELL_RATED_MIN_VOTES && item.voteAverage >= WELL_RATED_MIN_RATING &&
+            isNewRelease(item, nowEpochMs)
+
+    /**
+     * Rating plus freshness, ignoring popularity, trending and vote volume beyond a light prior,
+     * so an acclaimed small release can lead a blockbuster.
+     */
+    fun computeFreshAcclaimScore(item: VodItemEntity, nowEpochMs: Long): Float {
+        val count = item.voteCount.coerceAtLeast(0).toFloat()
+        val rating = (count * item.voteAverage + WELL_RATED_MIN_VOTES * PRIOR_MEAN_RATING) /
+            (count + WELL_RATED_MIN_VOTES)
+        return rating + computeRecencyDecay(daysSinceRelease(item.releaseDate, item.releaseYear, nowEpochMs))
     }
 
     fun computeRecencyDecay(daysSinceRelease: Long): Float {

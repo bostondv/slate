@@ -82,6 +82,62 @@ class RankingAndRowEngineTest {
     }
 
     @Test
+    fun `a long running series with a new season is in New Seasons and not New Series`() {
+        val simpsons = makeVod(1, "SERIES", releaseDate = "1989-12-17", year = 1989, voteCount = 9000)
+            .copy(latestReleaseDate = "2026-12-06")
+        val series = listOf(simpsons) +
+            (2..5).map { makeVod(it, "SERIES", releaseDate = "2026-10-01") } +
+            (6..8).map {
+                makeVod(it, "SERIES", releaseDate = "2015-01-01", year = 2015).copy(latestReleaseDate = "2026-11-01")
+            }
+
+        val (_, home) = RowEngine.buildHomeFeed(
+            movies = emptyList(), series = series, liveChannels = emptyList(), epgByChannelId = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs,
+        )
+        val (_, discover) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.SERIES, subTab = CatalogSubTab.DISCOVER, items = series, categories = emptyList(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs,
+        )
+
+        for ((rows, newId, seasonsId) in listOf(
+            Triple(home, "popular_new_series", "new_seasons_series"),
+            Triple(discover, "sec_pop_SERIES", "sec_seasons_SERIES"),
+        )) {
+            fun keys(id: String) = rows.first { it.id == id }.vodItems.map { it.itemKey }
+            assertFalse(simpsons.itemKey in keys(newId))
+            assertTrue(simpsons.itemKey in keys(seasonsId))
+        }
+    }
+
+    @Test
+    fun `a recent acclaimed film with few votes surfaces past the blockbusters`() {
+        val indie = makeVod(99, voteCount = 60, voteAverage = 8.4f, popularity = 4f, microGenreMask = 0L)
+        val blockbusters = (1..30).map { makeVod(it, voteCount = 5000, voteAverage = 6.8f, popularity = 500f) }
+        val movies = blockbusters + indie + (40..43).map { makeVod(it, voteCount = 3000, voteAverage = 7.4f) }
+
+        val (_, home) = RowEngine.buildHomeFeed(
+            movies = movies, series = emptyList(), liveChannels = emptyList(), epgByChannelId = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs,
+        )
+        val (_, discover) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs,
+        )
+
+        assertEquals(indie.itemKey, home.first { it.id == "new_rated_movies" }.vodItems.first().itemKey)
+        assertEquals(indie.itemKey, discover.first { it.id == "sec_rated_new_MOVIE" }.vodItems.first().itemKey)
+    }
+
+    @Test
+    fun `new and well rated needs a recent premiere a rating and enough votes`() {
+        assertTrue(RankingEngine.isNewAndWellRated(makeVod(1, voteCount = 40, voteAverage = 7.2f), nowMs))
+        assertFalse(RankingEngine.isNewAndWellRated(makeVod(2, voteCount = 39, voteAverage = 9f), nowMs))
+        assertFalse(RankingEngine.isNewAndWellRated(makeVod(3, voteAverage = 7.1f), nowMs))
+        assertFalse(RankingEngine.isNewAndWellRated(makeVod(4, releaseDate = "2024-01-01", year = 2024), nowMs))
+    }
+
+    @Test
     fun `quality gate excludes cam unmatched and low vote filler`() {
         val valid = makeVod(1, voteCount = 120)
         val camOnly = makeVod(2, allSourcesAreCam = true)

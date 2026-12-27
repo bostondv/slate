@@ -2,7 +2,7 @@
 
 ## What exists
 - `Movies` and `Series` with title, count and tabs `Discover`, `Genres`, `Streaming`, `All`; the tab is remembered.
-- **`Discover`:** a Featured banner over type-pure shelves; it scrolls away with the page.
+- **`Discover`:** a Featured banner over type-pure shelves; it scrolls away with the page. `Popular new`, `New and well-rated` and (Series) `New seasons` follow the same rules as on Home (home-rail.md).
 - **`Coming soon`:** the fourth shelf of `Discover` (last on a shorter page): the biggest releases of the next year the playlist lacks, soonest first, a date under each poster. Series also lists up to 8 returning popular shows the playlist has, new seasons first (`Season 4 · January 14`), then next episodes (`S3 E8 · January 12`). Not on Kids profiles, nor with fewer than 4 titles. Nothing to play: OK opens the title page. Reminded titles carry a `Reminded` badge; holding OK offers `Remind me`/`Reminder set`, `Open`, `Save`/`Saved`.
 - **`Genres` / `Streaming` / `All`:** a text list on the left (genres, providers, playlist folders) beside a five-column poster grid. The caption sits under the focused poster, starting at its left edge. `Streaming` lists every service with all its titles in the playlist, not a first few. The grid follows the focused list row once it settles; old posters stay until new ones arrive.
 

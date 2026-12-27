@@ -137,7 +137,7 @@ object RowEngine {
             mediaType = MediaType.MOVIE,
             accentHex = MOVIE_ACCENT,
             sortCue = "$popularLabel & Recent",
-            items = gatedMovies.sortedByDescendingOnce {
+            items = gatedMovies.filter { RankingEngine.isNewRelease(it, nowEpochMs) }.sortedByDescendingOnce {
                 RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
             },
             basePriority = 100f,
@@ -150,10 +150,45 @@ object RowEngine {
             mediaType = MediaType.SERIES,
             accentHex = SERIES_ACCENT,
             sortCue = "$popularLabel & Recent",
-            items = gatedSeries.sortedByDescendingOnce {
+            items = gatedSeries.filter { RankingEngine.isNewRelease(it, nowEpochMs) }.sortedByDescendingOnce {
                 RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
             },
             basePriority = 99f,
+            lastWatchedByKey = lastWatchedByKey,
+        )
+        addVodCandidate(
+            candidates,
+            id = "new_rated_movies",
+            title = "New & Well-Rated Movies",
+            mediaType = MediaType.MOVIE,
+            accentHex = MOVIE_ACCENT,
+            sortCue = "Rating & Recent",
+            items = newAndWellRated(gatedMovies, nowEpochMs),
+            basePriority = 86.9f,
+            lastWatchedByKey = lastWatchedByKey,
+        )
+        addVodCandidate(
+            candidates,
+            id = "new_rated_series",
+            title = "New & Well-Rated Series",
+            mediaType = MediaType.SERIES,
+            accentHex = SERIES_ACCENT,
+            sortCue = "Rating & Recent",
+            items = newAndWellRated(gatedSeries, nowEpochMs),
+            basePriority = 86.8f,
+            lastWatchedByKey = lastWatchedByKey,
+        )
+        addVodCandidate(
+            candidates,
+            id = "new_seasons_series",
+            title = "New Seasons",
+            mediaType = MediaType.SERIES,
+            accentHex = SERIES_ACCENT,
+            sortCue = "Recently Updated",
+            items = gatedSeries.filter { RankingEngine.hasNewSeason(it, nowEpochMs) }.sortedByDescendingOnce {
+                RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
+            },
+            basePriority = 86.7f,
             lastWatchedByKey = lastWatchedByKey,
         )
         addVodCandidate(
@@ -454,7 +489,29 @@ object RowEngine {
                     mediaType,
                     accent,
                     "$popularLabel & Recent",
-                    gated.sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) },
+                    gated.filter { RankingEngine.isNewRelease(it, nowEpochMs) }
+                        .sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) },
+                    lastWatchedByKey = lastWatchedByKey,
+                )
+                addRowIfViable(
+                    rows,
+                    "sec_rated_new_$typeStr",
+                    "New & Well-Rated $label",
+                    mediaType,
+                    accent,
+                    "Rating & Recent",
+                    newAndWellRated(gated, nowEpochMs),
+                    lastWatchedByKey = lastWatchedByKey,
+                )
+                addRowIfViable(
+                    rows,
+                    "sec_seasons_$typeStr",
+                    "New Seasons",
+                    mediaType,
+                    accent,
+                    "Recently Updated",
+                    gated.filter { RankingEngine.hasNewSeason(it, nowEpochMs) }
+                        .sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) },
                     lastWatchedByKey = lastWatchedByKey,
                 )
                 addRowIfViable(
@@ -1159,6 +1216,10 @@ object RowEngine {
         }
     }
 
+    private fun newAndWellRated(pool: List<VodItemEntity>, nowEpochMs: Long): List<VodItemEntity> =
+        pool.filter { RankingEngine.isNewAndWellRated(it, nowEpochMs) }
+            .sortedByDescendingOnce { RankingEngine.computeFreshAcclaimScore(it, nowEpochMs) }
+
     private fun addVodCandidate(
         candidates: MutableList<CandidateRow>,
         id: String,
@@ -1237,7 +1298,9 @@ object RowEngine {
                 val adjacentVod = recentVodWindow.flatten().toSet()
                 val nonAdjacent = row.vodItems.filterNot { it.itemKey in adjacentVod }
                 val isSemanticAnchorRow = row.id.startsWith("because_you_watched_") ||
-                    row.id.startsWith("provider_")
+                    row.id.startsWith("provider_") ||
+                    // Small pools: keep the shelf even when some of its titles showed just above
+                    row.id.startsWith("new_rated_") || row.id.startsWith("new_seasons_")
                 if (!isSemanticAnchorRow && nonAdjacent.size < MIN_VOD_ROW_ITEMS) return null
                 // Prefer unseen non-adjacent items first, then seen non-adjacent, then adjacent fallback for semantic anchor rows
                 val fresh = nonAdjacent.filterNot { it.itemKey in usedVodKeys }
