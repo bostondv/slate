@@ -84,7 +84,7 @@ class DataKeptOnMigrationTest {
 
     /** Builds an old version from Room's exported schema with one row in every table. */
     private fun createFilledDatabase(file: File, version: Int): Map<String, List<Map<String, String?>>> {
-        val schema = JSONObject(File("schemas/${SlateDatabase::class.java.name}/$version.json").readText())
+        val schema = JSONObject(File("../slate-core/schemas/${SlateDatabase::class.java.name}/$version.json").readText())
             .getJSONObject("database")
         file.parentFile?.mkdirs()
         val written = LinkedHashMap<String, List<Map<String, String?>>>()

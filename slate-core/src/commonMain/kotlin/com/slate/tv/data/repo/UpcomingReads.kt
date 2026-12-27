@@ -5,6 +5,7 @@ import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.UpcomingTitleEntity
 import com.slate.tv.data.db.VodItemEntity
+import com.slate.tv.platform.currentTimeMillis
 import com.slate.tv.domain.CatalogMatcher
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.MediaType
@@ -13,20 +14,18 @@ import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.domain.TitleNormalizer
 import com.slate.tv.domain.TitleState
 import com.slate.tv.domain.UpcomingShelves
-import java.time.ZoneId
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
-import kotlinx.datetime.toKotlinTimeZone
 import kotlinx.datetime.toLocalDateTime
 
 /** Database reads for titles that are not out, or not in the playlist, yet. Kids is the caller's to keep out. */
-internal class UpcomingReads(
+class UpcomingReads(
     database: SlateDatabase,
-    private val now: () -> Long = System::currentTimeMillis,
-    private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val now: () -> Long = ::currentTimeMillis,
+    private val zone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) {
     private val extrasDao = database.extrasDao()
     private val vodDao = database.vodDao()
@@ -39,7 +38,7 @@ internal class UpcomingReads(
 
     fun today(): LocalDate = Instant.fromEpochMilliseconds(now()).toLocalDateTime(timeZone()).date
 
-    private fun timeZone(): TimeZone = zone().toKotlinTimeZone()
+    private fun timeZone(): TimeZone = zone()
 
     /**
      * What a catalogue title the playlist lacks is: its row in the daily list, else, for a saved one that has

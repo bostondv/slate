@@ -58,6 +58,14 @@ Debug builds have no playlist limit. To work on accounts and Premium, build with
 cd snapshot-builder && python3 -m unittest
 ```
 
+Apple apps use the shared code as `SlateCore.xcframework`. To check it still builds (macOS with Xcode):
+
+```bash
+./gradlew --no-watch-fs :slate-core:smokeCheckXCFramework
+```
+
+It is written to `slate-core/build/XCFrameworks/debug/`.
+
 ## Contribute
 
 Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a vulnerability privately, as in [SECURITY.md](SECURITY.md).
