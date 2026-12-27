@@ -321,6 +321,8 @@ data class ReminderEntity(
     /** The new season waited for, on a show the library has; 0 for a title that isn't out yet. */
     val season: Int,
     val remindedAtMs: Long,
+    /** The episode of [season] waited for; 1 or 0 for the whole new season. */
+    @ColumnInfo(defaultValue = "0") val episode: Int = 0,
 )
 
 /**

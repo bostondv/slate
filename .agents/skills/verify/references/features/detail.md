@@ -7,7 +7,7 @@
 - **Plex, Jellyfin and Emby titles:** the default profile's progress and watched marks are sent to the server, and `Play` resumes from the server's position when it is newer than this TV's.
 - **Thumbs:** pressing the chosen thumb again clears it. Thumbs up counts towards suggestions like several viewings; thumbs down takes the title off suggestion shelves (Home, Discover, More like this), never off Search, browse, Saved or Continue Watching, and never empties a shelf.
 - **Series:** season tabs and a row of episode stills (number, title, length, watched, progress); moving down from the tabs lands on the next episode to watch.
-- **Next episode:** a series still going shows `Next episode: S23 E7 · Thursday 7 January` under the facts.
+- **Next episode:** a series still going shows `Next episode · S23 E7 · Thursday, January 7` under the facts, or `Season 4 · Coming Friday, May 7` when the next episode opens a new season. Either can be reminded of with `Remind me` (not on Kids).
 - **Cast shelf:** below the header and episodes, above `More like this`. Portrait photos (initials when there is none) with name and part; directors and creators come last, marked `Director` / `Creator`, and someone who also acts appears once with both.
 - **Related titles:** `More like this` shelf that pushes onto the Detail stack.
 - **Person page:** opened from the cast shelf. Photo, name, counts, then `Movies` and `Series` shelves of this playlist's titles (newest first, no camera-only copies, Kids filter). It sits on the Detail stack (`PERSON:<id>`), so title → person → title chains go on without limit. With nothing to show it says `Nothing else here` and offers `Back`.

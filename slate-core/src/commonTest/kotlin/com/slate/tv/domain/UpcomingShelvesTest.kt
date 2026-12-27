@@ -77,17 +77,18 @@ class UpcomingShelvesTest {
     }
 
     @Test
-    fun `series coming soon adds new seasons of popular shows the playlist has`() {
+    fun `series coming soon adds returning popular shows the playlist has`() {
         val new = (1..3).map { film(it, "2027-03-0$it", type = "SERIES") }
         val premieres = listOf(
             show(10) to episode(10, "2027-01-14", season = 4, number = 1),
             show(11) to episode(11, "2027-01-15", season = 1, number = 1), // a new show, not a return
-            show(12) to episode(12, "2027-01-16", season = 4, number = 2), // mid season
+            show(12) to episode(12, "2027-03-09", season = 4, number = 2), // mid season
             show(13, popularity = 3f) to episode(13, "2027-01-17", season = 4, number = 1),
             show(14) to episode(14, "2028-06-01", season = 4, number = 1),
         )
         val row = soon(new, type = MediaType.SERIES, premieres = premieres)!!
-        assertEquals(listOf("S10", "T1", "T2", "T3"), row.titles())
+        assertEquals(listOf("S10", "T1", "T2", "T3", "S12"), row.titles())
+        assertEquals("S4 E2 · March 9", row.vodItems.last().dateLabel)
         val card = row.vodItems.first()
         assertEquals("Season 4 · January 14", card.dateLabel)
         assertEquals("SERIES:tmdb:10", card.itemKey)
@@ -110,11 +111,21 @@ class UpcomingShelvesTest {
         // 02:00 UTC on the 26th is the evening of the 25th in Toronto
         val atMs = Instant.parse("2026-12-26T02:00:00Z").toEpochMilliseconds()
         val next = episode(1, "2026-12-25", season = 23, atMs = atMs)
-        assertEquals("S23 E7 · Saturday, December 26", UpcomingShelves.nextEpisodeLabel(next, today, utc))
-        assertEquals("S23 E7 · Tomorrow", UpcomingShelves.nextEpisodeLabel(next, today, TimeZone.of("America/Toronto")))
-        assertEquals("S23 E7 · Thursday, January 7", UpcomingShelves.nextEpisodeLabel(episode(1, "2027-01-07", 23), today, utc))
-        assertEquals("S3 E7 · Today", UpcomingShelves.nextEpisodeLabel(episode(1, "2026-12-24"), today, utc))
+        assertEquals("Next episode · S23 E7 · Saturday, December 26", UpcomingShelves.nextEpisodeLabel(next, today, utc))
+        assertEquals("Next episode · S23 E7 · Tomorrow", UpcomingShelves.nextEpisodeLabel(next, today, TimeZone.of("America/Toronto")))
+        assertEquals("Next episode · S23 E7 · Thursday, January 7", UpcomingShelves.nextEpisodeLabel(episode(1, "2027-01-07", 23), today, utc))
+        assertEquals("Next episode · S3 E7 · Today", UpcomingShelves.nextEpisodeLabel(episode(1, "2026-12-24"), today, utc))
         assertEquals("", UpcomingShelves.nextEpisodeLabel(episode(1, "2026-12-23"), today, utc))
+    }
+
+    @Test
+    fun `a new season is named on the title page and listed a year ahead`() {
+        val premiere = episode(1, "2027-05-07", season = 4, number = 1)
+        assertEquals("Season 4 · Coming Friday, May 7", UpcomingShelves.nextEpisodeLabel(premiere, today, utc))
+        val tomorrow = episode(1, "2026-12-25", season = 4, number = 1)
+        assertEquals("Season 4 · Tomorrow", UpcomingShelves.nextEpisodeLabel(tomorrow, today, utc))
+        val row = UpcomingShelves.comingUp(listOf(show(1)), listOf(premiere), today, utc)!!
+        assertEquals("Season 4 · May 7", row.vodItems.single().dateLabel)
     }
 
     @Test

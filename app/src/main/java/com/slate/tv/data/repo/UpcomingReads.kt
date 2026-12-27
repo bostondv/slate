@@ -91,7 +91,7 @@ internal class UpcomingReads(
 
     /**
      * The reminder "Remind me" would set now, or null when there is nothing to wait for. [owned] is the library's
-     * copy: of a show, only a new season can be waited for.
+     * copy: of a show, its next episode or new season can be waited for.
      */
     suspend fun reminderFor(itemKey: String, profileId: Long, owned: VodItemEntity?): ReminderEntity? {
         val (mediaType, tmdbId) = UpcomingShelves.parseKey(itemKey) ?: return null
@@ -104,11 +104,10 @@ internal class UpcomingReads(
         }
         if (mediaType != "SERIES") return null
         val episode = extrasDao.getNextEpisode(tmdbId) ?: return null
-        if (episode.episodeNumber != 1 || episode.seasonNumber <= 1) return null
         val day = UpcomingShelves.airDay(episode, timeZone())?.takeIf { it >= today() } ?: return null
         return ReminderEntity(
             profileId, itemKey, mediaType, owned.title, owned.posterUrl, day.toString(), owned.releaseYear,
-            episode.seasonNumber, nowMs,
+            episode.seasonNumber, nowMs, episode.episodeNumber,
         )
     }
 
@@ -136,7 +135,7 @@ internal class UpcomingReads(
             extrasDao.getUpcomingTitle(mediaType, tmdbId)?.releaseDate
         } else {
             extrasDao.getNextEpisode(tmdbId)
-                ?.takeIf { it.episodeNumber == 1 && it.seasonNumber == reminder.season }
+                ?.takeIf { it.seasonNumber == reminder.season && it.episodeNumber == maxOf(reminder.episode, 1) }
                 ?.let { UpcomingShelves.airDay(it, timeZone())?.toString() }
         }
         return if (date.isNullOrBlank()) reminder else reminder.copy(releaseDate = date)
@@ -210,19 +209,18 @@ internal class UpcomingReads(
         val ownedNames = upcoming.map { it.normalizedTitle }.distinct().chunked(IN_LIMIT)
             .flatMap { linkDao.getNamed(type, it) }
             .mapTo(HashSet()) { it.normalizedTitle to it.releaseYear }
-        val row = UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, premieres(mediaType, today), today, timeZone())
+        val row = UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, returning(mediaType, today), today, timeZone())
             ?: return null
         val reminded = reminderDao.getAll(profileId).mapTo(HashSet()) { it.itemKey }
         return row.copy(vodItems = row.vodItems.map { it.copy(isReminded = it.itemKey in reminded) })
     }
 
-    private suspend fun premieres(mediaType: MediaType, today: LocalDate) =
+    private suspend fun returning(mediaType: MediaType, today: LocalDate) =
         if (mediaType != MediaType.SERIES) {
             emptyList()
         } else {
             // From the day before: the date where it airs can be a day behind this TV's
             val episodes = extrasDao.getNextEpisodes(today.minus(1, DateTimeUnit.DAY).toString())
-                .filter { it.episodeNumber == 1 && it.seasonNumber > 1 }
                 .associateBy { it.tmdbId }
             episodes.keys.chunked(IN_LIMIT)
                 .flatMap { vodDao.getAllActiveMatchedItemsByTmdbIds(mediaType.name, it) }

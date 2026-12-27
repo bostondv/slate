@@ -33,9 +33,12 @@ interface ReminderDao {
     @Query("DELETE FROM reminders WHERE profileId = :profileId AND itemKey = :itemKey")
     suspend fun delete(profileId: Long, itemKey: String)
 
-    /** Watched or started: any reminder for a new title, a new season's once that season is reached. */
-    @Query("DELETE FROM reminders WHERE profileId = :profileId AND itemKey = :itemKey AND season <= :watchedSeason")
-    suspend fun consume(profileId: Long, itemKey: String, watchedSeason: Int)
+    /** Watched or started: any reminder for a new title, a season's or episode's once that far is reached. */
+    @Query(
+        "DELETE FROM reminders WHERE profileId = :profileId AND itemKey = :itemKey AND " +
+            "(season < :watchedSeason OR (season = :watchedSeason AND episode <= :watchedEpisode))",
+    )
+    suspend fun consume(profileId: Long, itemKey: String, watchedSeason: Int, watchedEpisode: Int)
 
     @Query("SELECT * FROM reminders WHERE profileId = :profileId AND itemKey = :itemKey")
     suspend fun get(profileId: Long, itemKey: String): ReminderEntity?

@@ -2798,6 +2798,7 @@ class SlateRepository(
                                     put("releaseDate", r.releaseDate)
                                     put("releaseYear", r.releaseYear)
                                     put("season", r.season)
+                                    put("episode", r.episode)
                                     put("remindedAtMs", r.remindedAtMs)
                                     links[r.itemKey]?.let { put("name", it.name).put("year", it.releaseYear) }
                                 },
@@ -3017,6 +3018,7 @@ class SlateRepository(
                                     releaseYear = obj.optInt("releaseYear"),
                                     season = obj.optInt("season"),
                                     remindedAtMs = obj.optLong("remindedAtMs", 0L),
+                                    episode = obj.optInt("episode"),
                                 ),
                             )
                             restoreLink(obj, restoredPlaylistIds)

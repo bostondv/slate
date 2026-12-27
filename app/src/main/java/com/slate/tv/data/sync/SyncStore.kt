@@ -220,6 +220,8 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             val content = JSONObject().put("mediaType", r.mediaType).put("title", r.title).put("poster", r.posterUrl)
                 .put("releaseDate", r.releaseDate).put("releaseYear", r.releaseYear).put("season", r.season)
                 .put("remindedAt", r.remindedAtMs).named(r.itemKey)
+            // Left out when unset, so reminders already synced keep their hash
+            if (r.episode > 0) content.put("episode", r.episode)
             val sent = records.size
             add(Collections.REMINDER, r.profileId, itemKey(r.itemKey), "${r.profileId}|${r.itemKey}", content, r.remindedAtMs)
             // As for a saved title: added after the hash
@@ -431,7 +433,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                     ReminderEntity(
                         profileId, local, json.getString("mediaType"), json.getString("title"), json.optString("poster"),
                         json.optString("releaseDate"), json.optInt("releaseYear"), json.optInt("season"),
-                        json.optLong("remindedAt"),
+                        json.optLong("remindedAt"), json.optInt("episode"),
                     ),
                 )
             }

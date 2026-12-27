@@ -562,9 +562,9 @@ private fun DetailHeader(
             } else if (model.nextEpisodeLabel.isNotBlank()) {
                 Spacer(Modifier.height(SlateSpace.s8))
                 Text(
-                    text = "Next episode: ${model.nextEpisodeLabel}",
+                    text = model.nextEpisodeLabel,
                     style = SlateTheme.typography.metaTabular,
-                    color = colors.inkSecondary,
+                    color = colors.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
