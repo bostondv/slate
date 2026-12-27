@@ -69,6 +69,7 @@ import com.slate.tv.ui.components.SlateRow
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
 import com.slate.tv.ui.components.formatCount
+import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.components.rememberCarouselScrollStates
 import com.slate.tv.ui.components.rememberGridRowWrap
 import com.slate.tv.ui.components.wrapRows
@@ -119,7 +120,7 @@ private data class BrowseItem(val key: String, val label: String, val accentHex:
 
 /**
  * Movies and Series: Discover (one featured title over shelves), and Genres, Streaming and All, each a
- * text list on the left with posters on the right.
+ * text list on the left with posters on the right. Streaming has a page of shelves per service.
  */
 @Composable
 fun CatalogSectionScreen(
@@ -171,7 +172,7 @@ fun CatalogSectionScreen(
         } else {
             key(selectedSubTab) {
                 Box(Modifier.fillMaxSize().padding(top = subNavHeight)) {
-                    BrowsePane(mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail)
+                    BrowsePane(mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail, onPlayVod)
                 }
             }
         }
@@ -287,6 +288,7 @@ private fun BrowsePane(
     syncProgress: SyncProgress,
     refreshNonce: Int,
     onOpenDetail: (String) -> Unit,
+    onPlayVod: (String) -> Unit,
 ) {
     var categories by remember(mediaType) { mutableStateOf<List<VodCategoryEntity>?>(null) }
     LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
@@ -327,15 +329,12 @@ private fun BrowsePane(
     }
 
     LaunchedEffect(subTab, selectedKey, syncProgress.lastSyncMs, refreshNonce) {
+        // ServicePane reads its own
+        if (subTab == CatalogSubTab.PROVIDERS) return@LaunchedEffect
         val rows = repository.buildCatalogSectionFeed(
             mediaType = mediaType,
             subTab = subTab,
             genreId = if (subTab == CatalogSubTab.GENRES) selectedKey.toIntOrNull() else null,
-            providerBit = if (subTab == CatalogSubTab.PROVIDERS) {
-                ProviderBits.MAJOR_PROVIDERS.firstOrNull { it.id == selectedKey }?.bit
-            } else {
-                null
-            },
             categoryId = if (subTab == CatalogSubTab.FOLDERS) selectedKey else null,
         ).second
         val cards = rows.flatMap { it.vodItems }.distinctBy { it.itemKey }
@@ -381,12 +380,35 @@ private fun BrowsePane(
             }
         }
         Spacer(Modifier.width(SlateSpace.s14))
-        PosterGrid(
-            cards = shown?.takeIf { it.first == wantedKey }?.second,
-            gridKey = "$subTab/${shown?.first}",
-            onOpenDetail = onOpenDetail,
-            modifier = Modifier.weight(1f),
-        )
+        if (subTab == CatalogSubTab.PROVIDERS) {
+            val provider = ProviderBits.MAJOR_PROVIDERS.first { it.id == selectedKey }
+            Box(Modifier.weight(1f)) {
+                // Between two services there is only the spinner
+                if (wantedKey != selectedKey) {
+                    SlateSpinner()
+                } else {
+                    key(selectedKey) {
+                        ServicePane(
+                            mediaType = mediaType,
+                            provider = provider,
+                            repository = repository,
+                            syncProgress = syncProgress,
+                            refreshNonce = refreshNonce,
+                            serviceRequester = selectedRequester,
+                            onOpenDetail = onOpenDetail,
+                            onPlayVod = onPlayVod,
+                        )
+                    }
+                }
+            }
+        } else {
+            PosterGrid(
+                cards = shown?.takeIf { it.first == wantedKey }?.second,
+                gridKey = "$subTab/${shown?.first}",
+                onOpenDetail = onOpenDetail,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 
@@ -402,6 +424,9 @@ internal fun PosterGrid(
     gridKey: String,
     onOpenDetail: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** The first poster takes focus once, then [onFirstFocused] is called. */
+    focusFirst: Boolean = false,
+    onFirstFocused: () -> Unit = {},
 ) {
     if (cards == null) {
         SlateSpinner(modifier)
@@ -442,12 +467,20 @@ internal fun PosterGrid(
                 gridItemsIndexed(items = cards, key = { _, it -> it.itemKey }, contentType = { _, _ -> "poster" }) { index, card ->
                     var focused by remember { mutableStateOf(false) }
                     // Its name reaches over the cells beside it
-                    Column(Modifier.zIndex(if (focused) 1f else 0f).wrapRows(wrap, index, cards.size)) {
+                    Column(
+                        Modifier
+                            .zIndex(if (focused) 1f else 0f)
+                            .wrapRows(wrap, index, cards.size)
+                            .focusWhen(focusFirst && index == 0),
+                    ) {
                         PosterCard2x3(
                             card = card,
                             onClick = { onOpenDetail(card.itemKey) },
                             onLongClick = menu?.let { { it.open(card) } },
-                            onFocusChanged = { focused = it },
+                            onFocusChanged = {
+                                focused = it
+                                if (it && index == 0) onFirstFocused()
+                            },
                             modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
                         )
                         Box(Modifier.fillMaxWidth().padding(top = SlateSpace.s8).height(CaptionHeight)) {

@@ -4,7 +4,8 @@
 - `Movies` and `Series` with title, count and tabs `Discover`, `Genres`, `Streaming`, `All`; the tab is remembered.
 - **`Discover`:** a Featured banner over type-pure shelves; it scrolls away with the page. `Popular new`, `New and well-rated` and (Series) `New seasons` follow the same rules as on Home (home-rail.md).
 - **`Coming soon`:** the fourth shelf of `Discover` (last on a shorter page): the biggest releases of the next year the playlist lacks, soonest first, a date under each poster. Series also lists up to 8 returning popular shows the playlist has, new seasons first (`Season 4 · January 14`), then next episodes (`S3 E8 · January 12`). Not on Kids profiles, nor with fewer than 4 titles. Nothing to play: OK opens the title page. Reminded titles carry a `Reminded` badge; holding OK offers `Remind me`/`Reminder set`, `Open`, `Save`/`Saved`.
-- **`Genres` / `Streaming` / `All`:** a text list on the left (genres, providers, playlist folders) beside a five-column poster grid. The caption sits under the focused poster, starting at its left edge. `Streaming` lists every service with all its titles in the playlist, not a first few. The grid follows the focused list row once it settles; old posters stay until new ones arrive.
+- **`Genres` / `All`:** a text list on the left (genres, playlist folders) beside a five-column poster grid. The caption sits under the focused poster, starting at its left edge. The grid follows the focused list row once it settles; old posters stay until new ones arrive.
+- **`Streaming`:** the services (plain text and a color block, no logos) beside that service's page: a Featured banner (well-rated, unwatched, with a backdrop) that scrolls away, then shelves `New`, `New seasons` (Series), `Popular`, `Top rated` (150+ votes), `Coming soon` (not on Kids profiles) and up to three genres with 5+ titles. A shelf with fewer than 3 titles is left out. `Browse all N movies/series` at the foot opens the service's complete poster grid; Back returns to the page. The page follows the focused service once it settles, with a spinner in between.
 
 ## Entry points
 - Sidebar → `Movies` or `Series`.
@@ -12,6 +13,7 @@
 ## D-pad & runtime checks
 - **Scoped totals:** `Movies` displays only the movie count; `Series` displays only the series count. Under a Kids profile, both totals reflect only Kids-allowlisted items.
 - **Switching tabs:** the page changes at once with the spinner in the middle until its titles arrive, focus stays on the tab, and the sidebar stays closed.
+- **Streaming focus:** `DPAD_RIGHT` from a service lands on Featured's Play (or the first shelf); `DPAD_LEFT` from the start of any shelf, from Play or from `Browse all` returns to that same service. Opening `Browse all` focuses the first poster; Back focuses `Browse all` again.
 - **Vertical grid navigation:** In `Genres` and `All`, scroll rapidly down multiple rows — focus stays fully visible, the first row's poster tops are never cut, and moving along a row never moves the grid; switching the list row resets grid scroll to row 0.
 - **Row wrapping:** `DPAD_RIGHT` on a row's last poster goes to the first of the next row; `DPAD_LEFT` on a row's first poster goes to the last of the row above, scrolling it back if needed. `DPAD_LEFT` on the very first poster leaves the grid for the list, and again for the sidebar rail; `DPAD_RIGHT` on the very last poster stays put.
 - **Sub-nav active-tab entry:** From row 0 of `Genres` or `All`, `DPAD_UP` focuses the active tab (confirm with `DPAD_CENTER`).

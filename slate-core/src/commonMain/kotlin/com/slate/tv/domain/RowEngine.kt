@@ -581,33 +581,7 @@ object RowEngine {
                 }
             }
 
-            CatalogSubTab.PROVIDERS -> {
-                val providers = if (providerBit != null) {
-                    ProviderBits.MAJOR_PROVIDERS.filter { it.bit == providerBit }
-                } else {
-                    ProviderBits.MAJOR_PROVIDERS
-                }
-                for (provider in providers) {
-                    val matching = gated
-                        .filter { (it.providerMask and provider.bit) != 0L }
-                        .sortedWith(
-                            compareByDescending<VodItemEntity> { it.latestReleaseDate.ifBlank { it.releaseDate } }
-                                .thenByDescending { it.popularity },
-                        )
-                    addRowIfViable(
-                        rows,
-                        "prov_${typeStr}_${provider.id}",
-                        "New on ${provider.label}",
-                        mediaType,
-                        provider.accentHex,
-                        "Most Recent First",
-                        matching,
-                        providerName = provider.label,
-                        providerAccent = provider.accentHex,
-                        lastWatchedByKey = lastWatchedByKey,
-                    )
-                }
-            }
+            CatalogSubTab.PROVIDERS -> Unit // A page per service: see ServiceShelves
 
             CatalogSubTab.SAVED -> {
                 val vodByKey = filteredAll.associateBy { it.itemKey }
@@ -1336,7 +1310,7 @@ object RowEngine {
      * [FEATURED_POOL] take turns, so a page shows a few different ones through a day and the same one on
      * every visit in between.
      */
-    private fun selectHeroStage(
+    internal fun selectHeroStage(
         movies: List<VodItemEntity>,
         series: List<VodItemEntity>,
         liveCards: List<LiveCardModel>,
@@ -1438,7 +1412,7 @@ object RowEngine {
         return genreIdsCsv.split(',').any { it.trim() == target }
     }
 
-    private val GENRE_LABELS = mapOf(
+    internal val GENRE_LABELS = mapOf(
         28 to "Action",
         12 to "Adventure",
         16 to "Animation",

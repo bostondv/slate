@@ -49,6 +49,8 @@ import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.KidsFilter
+import com.slate.tv.domain.ServiceFeed
+import com.slate.tv.domain.ServiceShelves
 import com.slate.tv.domain.ChannelGroupModel
 import com.slate.tv.domain.KidsLiveAllowlist
 import com.slate.tv.domain.KidsLiveCategoryModel
@@ -919,6 +921,40 @@ class SlateRepository(
             if (it.second.isNotEmpty() && builtFor == profileId && generation == kidsAllowGeneration.get()) discoverFeeds[mediaType] = it
         }
     }
+
+    override suspend fun buildServiceFeed(mediaType: MediaType, providerBit: Long): ServiceFeed =
+        withContext(Dispatchers.IO) {
+            val provider = ProviderBits.MAJOR_PROVIDERS.first { it.bit == providerBit }
+            if (playlistDao.getActivePlaylists().isEmpty()) return@withContext ServiceFeed(null, emptyList(), emptyList())
+            val typeStr = mediaType.name
+            val isKids = isKidsProfileActive()
+            markBusy()
+            val items = if (isKids) {
+                vodDao.getAllActiveKidsMatchedItemsByMediaType(typeStr).filter { KidsFilter.isSafeForKids(it) }
+            } else {
+                vodDao.getAllActiveMatchedItemsByMediaType(typeStr)
+            }
+            val history = watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80)
+            val votes = titleVoteDao.getAll(profileId)
+            val affinities = VoteTaste.affinities(
+                userAffinityDao.getAll(profileId).associate { it.tagKey to it.score },
+                votes,
+                itemsByKeys(votes.map { it.itemKey }),
+            )
+            val comingSoon = if (isKids) null else upcoming.comingSoon(mediaType, profileId, providerBit)
+            withContext(Dispatchers.Default) {
+                ServiceShelves.build(
+                    mediaType = mediaType,
+                    provider = provider,
+                    items = items,
+                    nowEpochMs = System.currentTimeMillis(),
+                    lastWatchedByKey = history.associate { it.itemKey to it.lastWatchedAtMs },
+                    affinities = affinities,
+                    disliked = VoteTaste.disliked(votes),
+                    comingSoon = comingSoon,
+                )
+            }
+        }
 
     private suspend fun readCatalogSectionFeed(
         mediaType: MediaType,

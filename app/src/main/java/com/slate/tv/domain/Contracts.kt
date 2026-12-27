@@ -70,6 +70,9 @@ interface SlateRepositoryContract {
     /** The last full channel list, shown while a fresh one loads. */
     fun cachedLiveChannels(): List<LiveCardModel>? = null
     suspend fun buildCatalogSectionFeed(mediaType: MediaType, subTab: CatalogSubTab, genreId: Int? = null, providerBit: Long? = null, categoryId: String? = null): Pair<HeroStageModel?, List<ShelfRowModel>>
+
+    /** Movies or Series → Streaming: the page of the service with [providerBit]. */
+    suspend fun buildServiceFeed(mediaType: MediaType, providerBit: Long): ServiceFeed
     suspend fun buildLibraryFeed(subTab: LibrarySubTab): List<ShelfRowModel>
     suspend fun getVodCategories(mediaType: MediaType): List<VodCategoryEntity>
     /** Total playable titles of [mediaType] in active playlists (matched or not), Kids-filtered when a Kids profile is active. */
