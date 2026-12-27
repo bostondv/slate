@@ -115,7 +115,9 @@ class Provider:
         self.rng = random.Random(catalog_module.SEED)
         self.rng_lock = threading.Lock()
         self.plex = plex_module.Plex() if args.plex else None
-        self.jellyfin = jellyfin_module.Jellyfin() if args.jellyfin else None
+        self.jellyfin = None
+        if args.jellyfin or args.emby:
+            self.jellyfin = jellyfin_module.Jellyfin("Emby" if args.emby else "Jellyfin")
         self.cache = {}
         self.cache_lock = threading.Lock()
         self.loops = {}
@@ -239,8 +241,12 @@ class Handler(BaseHTTPRequestHandler):
             if "liveStreamId" in query:
                 return self.stream("live", [parts[1] + ".ts"])
             return self.stream("movie", [parts[1] + ".mp4"])
-        signing_in = parts[0] == "QuickConnect"
-        if not signing_in and 'Token="%s"' % PASSWORD not in self.headers.get("Authorization", ""):
+        signing_in = parts[0] == "QuickConnect" and not p.args.emby
+        if p.args.emby:
+            authorised = self.headers.get("X-Emby-Token") == PASSWORD
+        else:
+            authorised = 'Token="%s"' % PASSWORD in self.headers.get("Authorization", "")
+        if not signing_in and not authorised:
             return self.error(401, "bad token")
         reply = p.jellyfin.respond(self.command, path, query, body)
         if reply is None:
@@ -446,6 +452,7 @@ def build_parser():
     assets = os.path.join(HERE, "..", "..", "app", "src", "main", "assets")
     seeds = [os.path.join(assets, name) for name in ("catalog_seed.json.gz", "catalog_seed_tvdb.json.gz")]
     parser.add_argument("--jellyfin", action="store_true", help="also serve the demo titles as a Jellyfin server")
+    parser.add_argument("--emby", action="store_true", help="like --jellyfin, but answering as an Emby server")
     parser.add_argument("--seed", default=next(filter(os.path.exists, seeds), seeds[-1]))
     parser.add_argument("--media", default=os.path.join(HERE, "media"))
     parser.add_argument("--movies", type=int, default=50000)

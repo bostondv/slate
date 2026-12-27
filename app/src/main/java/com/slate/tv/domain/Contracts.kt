@@ -41,7 +41,7 @@ interface SlateRepositoryContract {
         preferredLanguage: String = "EN",
     ): PlaylistConfigEntity = throw UnsupportedOperationException("Stalker playlists are not supported")
 
-    /** Connects a personal source (Plex, Jellyfin, SMB) through its adapter and stores it. */
+    /** Connects a personal source (Plex, Jellyfin, Emby, SMB) through its adapter and stores it. */
     suspend fun saveSourcePlaylist(
         protocol: String,
         name: String,

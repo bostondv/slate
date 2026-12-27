@@ -119,6 +119,26 @@ class PlexTest(unittest.TestCase):
         self.assertEqual((0, 1), (watched["viewOffset"], watched["viewCount"]))
 
 
+class EmbyTest(unittest.TestCase):
+    """Emby answers Jellyfin's API, signed with its own token header and without Quick Connect."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = start("--emby", "--demo")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def test_only_the_emby_token_header_signs_in(self):
+        path = "/Users/mockuser/Views"
+        _, response = get(self.srv, path, {"X-Emby-Token": "mock"})
+        self.assertEqual("Emby Films", json.loads(response.read())["Items"][0]["Name"])
+        self.assertEqual(401, get(self.srv, path, {"Authorization": 'MediaBrowser Token="mock"'})[1].status)
+        self.assertEqual(401, get(self.srv, "/QuickConnect/Initiate")[1].status)
+
+
 class JellyfinTest(unittest.TestCase):
     AUTH = {"Authorization": 'MediaBrowser Token="mock"'}
 

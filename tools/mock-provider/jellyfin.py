@@ -1,4 +1,4 @@
-"""The demo titles as a Jellyfin server's libraries and Live TV, with watch state kept in memory."""
+"""The demo titles as a Jellyfin (or Emby) server's libraries and Live TV, with watch state kept in memory."""
 
 import time
 
@@ -10,7 +10,8 @@ USER_ID = "mockuser"
 
 
 class Jellyfin:
-    def __init__(self):
+    def __init__(self, name="Jellyfin"):
+        self.name = name  # "Emby" answers the same API
         self.state = {}  # item id -> UserData
         self.polls = 0
 
@@ -24,8 +25,8 @@ class Jellyfin:
             self.polls += 1
             return {"Authenticated": self.polls >= APPROVE_AFTER_POLLS}
         if parts[0] == "Users" and len(parts) == 3 and parts[2] == "Views":
-            return _page([{"Id": "films", "Name": "Jellyfin Films", "CollectionType": "movies"},
-                          {"Id": "shows", "Name": "Jellyfin Shows", "CollectionType": "tvshows"}])
+            return _page([{"Id": "films", "Name": "%s Films" % self.name, "CollectionType": "movies"},
+                          {"Id": "shows", "Name": "%s Shows" % self.name, "CollectionType": "tvshows"}])
         if parts[0] == "Users" and len(parts) == 3 and parts[2] == "Items":
             items = self._movies() if query.get("ParentId") == "films" else self._shows()
             start = int(query.get("StartIndex", 0))
@@ -39,7 +40,7 @@ class Jellyfin:
         if parts[0] == "Shows" and parts[2:] == ["Episodes"]:
             return _page(self._episodes(int(parts[1])))
         if path == "/LiveTv/Channels":
-            return _page([{"Id": str(n), "Name": "Jellyfin Channel %d" % n, "ChannelNumber": str(n)}
+            return _page([{"Id": str(n), "Name": "%s Channel %d" % (self.name, n), "ChannelNumber": str(n)}
                           for n in range(1, CHANNELS + 1)])
         if parts[0] == "Items" and parts[2:] == ["PlaybackInfo"]:
             return {"MediaSources": [{"Id": parts[1], "LiveStreamId": "tuner-" + parts[1],

@@ -22,11 +22,12 @@ data class JellyfinQuickConnect(val code: String, val secret: String)
 /**
  * A Jellyfin server's HTTP API. The token travels in a header, so API addresses are safe to fail with;
  * only the player's stream and subtitle addresses carry it.
+ * [EmbyClient] speaks the same API and differs only in how it signs its calls.
  */
-class JellyfinClient(
+open class JellyfinClient(
     private val http: OkHttpClient = XtreamClient.defaultClient(),
-    private val deviceId: String = "slate-tv",
-    private val version: String = "1.0",
+    protected val deviceId: String = "slate-tv",
+    protected val version: String = "1.0",
 ) {
     /** Watch state is asked for as playback starts, which must not hang on a sleeping server. */
     private val quickHttp by lazy { http.newBuilder().callTimeout(QUICK_TIMEOUT_MS, TimeUnit.MILLISECONDS).build() }
@@ -73,7 +74,7 @@ class JellyfinClient(
             val batch = page.optJSONArray("Items").objects()
             all.addAll(batch)
             if (all.size >= page.optInt("TotalRecordCount", all.size)) return all
-            if (batch.isEmpty()) throw IOException("Jellyfin library listing ended early")
+            if (batch.isEmpty()) throw IOException("The server's library listing ended early")
         }
     }
 
@@ -217,12 +218,10 @@ class JellyfinClient(
     ): String = withContext(Dispatchers.IO) {
         val address = url(baseUrl, path).newBuilder()
         query.forEach { (name, value) -> address.addQueryParameter(name, value) }
-        val auth = "MediaBrowser Client=\"SLATE\", Device=\"SLATE TV\", DeviceId=\"$deviceId\", Version=\"$version\"" +
-            token?.let { ", Token=\"$it\"" }.orEmpty()
         val request = Request.Builder()
             .url(address.build())
             .header("Accept", "application/json")
-            .header("Authorization", auth)
+            .authorize(token)
             .method()
             .build()
         client.newCall(request).execute().use { response ->
@@ -230,6 +229,13 @@ class JellyfinClient(
             response.body?.string().orEmpty()
         }
     }
+
+    protected val clientInfo: String
+        get() = "Client=\"SLATE\", Device=\"SLATE TV\", DeviceId=\"$deviceId\", Version=\"$version\""
+
+    /** Says who is calling; [token] is null while signing in. */
+    protected open fun Request.Builder.authorize(token: String?): Request.Builder =
+        header("Authorization", "MediaBrowser $clientInfo" + token?.let { ", Token=\"$it\"" }.orEmpty())
 
     private fun JSONArray?.objects(): List<JSONObject> =
         if (this == null) emptyList() else List(length()) { getJSONObject(it) }

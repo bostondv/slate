@@ -36,11 +36,11 @@ class LocalQrSetupServerSourceTest {
     @Test
     fun `adapters get tabs in order ahead of Xtream and their fields are submitted`() {
         val adapters = MediaSourceRegistry(
-            listOf(FakeAdapter(SourceProtocol.SMB), FakeAdapter(SourceProtocol.PLEX), FakeAdapter(SourceProtocol.JELLYFIN)),
+            listOf(FakeAdapter(SourceProtocol.SMB), FakeAdapter(SourceProtocol.PLEX), FakeAdapter(SourceProtocol.JELLYFIN), FakeAdapter(SourceProtocol.EMBY)),
         ).adapters
         serve(adapters) { base ->
             val html = page(base)
-            val tabs = listOf("tab-source-PLEX", "tab-source-JELLYFIN", "tab-source-SMB", "tab-xtream", "tab-m3u", "tab-stalker")
+            val tabs = listOf("tab-source-PLEX", "tab-source-JELLYFIN", "tab-source-EMBY", "tab-source-SMB", "tab-xtream", "tab-m3u", "tab-stalker")
                 .map { html.indexOf("id=\"$it\"") }
             assertTrue(tabs.all { it >= 0 })
             assertEquals(tabs.sorted(), tabs)

@@ -15,6 +15,7 @@ import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.data.remote.EmbyClient
 import com.slate.tv.data.remote.JellyfinClient
 import com.slate.tv.data.remote.PlexClient
 import com.slate.tv.domain.DvrFormatting
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import com.slate.tv.data.qr.LocalQrSetupServer
 import com.slate.tv.data.repo.SlateRepository
+import com.slate.tv.data.source.EmbySourceAdapter
 import com.slate.tv.data.source.JellyfinSourceAdapter
 import com.slate.tv.data.source.MediaSourceRegistry
 import com.slate.tv.data.source.PlexSourceAdapter
@@ -113,6 +115,7 @@ class SlateApp : Application(), ImageLoaderFactory {
                         ),
                     ),
                     JellyfinSourceAdapter(JellyfinClient(okHttpClient, deviceId, BuildConfig.VERSION_NAME)),
+                    EmbySourceAdapter(EmbyClient(okHttpClient, deviceId, BuildConfig.VERSION_NAME)),
                     SmbSourceAdapter(),
                 ),
             ),

@@ -16,6 +16,7 @@ Reach it at `http://10.0.2.2:8899` from an emulator, or the Mac's LAN address fr
 | --- | --- |
 | `--plex` | also a Plex Media Server on the same port (token `mock`) with the demo titles; use with `--demo` so they match |
 | `--jellyfin` | also a Jellyfin server on the same port (user `mock`, password `mock`, or Quick Connect, which approves itself) with the demo titles and Live TV; use with `--demo` so they match |
+| `--emby` | like `--jellyfin`, but answering as an Emby server (user `mock`, password `mock`; no Quick Connect) |
 | `--latency MS` | delay API and stream requests |
 | `--error-rate 0.05` | answer that share of requests with 503 |
 | `--max-connections 1` | 403 on a second simultaneous stream |
