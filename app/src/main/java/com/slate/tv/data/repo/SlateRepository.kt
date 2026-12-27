@@ -2,6 +2,7 @@ package com.slate.tv.data.repo
 
 import com.slate.tv.data.remote.SkipTimesClient
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.current
 import com.slate.tv.domain.SkipSegment
 import android.content.Context
 import android.content.SharedPreferences
@@ -857,6 +858,7 @@ class SlateRepository(
             }
 
             RowEngine.buildHomeFeed(
+                catalogSource = CatalogSource.current,
                 movies = movies,
                 series = series,
                 liveChannels = channels,
@@ -1031,6 +1033,7 @@ class SlateRepository(
         }
 
         RowEngine.buildCatalogSectionFeed(
+            catalogSource = CatalogSource.current,
             mediaType = mediaType,
             subTab = subTab,
             items = items,

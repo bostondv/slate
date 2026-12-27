@@ -54,7 +54,7 @@ Debug builds have no playlist limit. To work on accounts and Premium, build with
 ## Check your change
 
 ```bash
-./gradlew --no-watch-fs slateLint :app:lintDebug :app:compileDebugKotlin :app:testDebugUnitTest
+./gradlew --no-watch-fs slateLint :app:lintDebug :app:compileDebugKotlin :app:testDebugUnitTest :slate-core:jvmTest
 cd snapshot-builder && python3 -m unittest
 ```
 

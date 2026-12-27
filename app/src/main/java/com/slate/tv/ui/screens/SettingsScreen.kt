@@ -1,6 +1,7 @@
 package com.slate.tv.ui.screens
 
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.current
 import com.slate.tv.domain.ChannelGroupModel
 import androidx.activity.compose.BackHandler
 import com.slate.tv.data.update.UpdateChecker

@@ -11,9 +11,14 @@ import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.domain.TitleState
 import com.slate.tv.domain.UpcomingShelves
-import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
+import kotlinx.datetime.toKotlinTimeZone
+import kotlinx.datetime.toLocalDateTime
 
 /** Database reads for titles that are not out, or not in the playlist, yet. Kids is the caller's to keep out. */
 internal class UpcomingReads(
@@ -29,7 +34,9 @@ internal class UpcomingReads(
     private val historyDao = database.watchHistoryDao()
     private val voteDao = database.titleVoteDao()
 
-    fun today(): LocalDate = Instant.ofEpochMilli(now()).atZone(zone()).toLocalDate()
+    fun today(): LocalDate = Instant.fromEpochMilliseconds(now()).toLocalDateTime(timeZone()).date
+
+    private fun timeZone(): TimeZone = zone().toKotlinTimeZone()
 
     /**
      * What a catalogue title the playlist lacks is: its row in the daily list, else, for a saved one that has
@@ -75,7 +82,7 @@ internal class UpcomingReads(
         // A day still to come is worth saying; "not added yet" is for shelves
         val day = UpcomingShelves.parseDate(title.releaseDate)
         return TitleDetailModel(
-            card = card.copy(dateLabel = card.dateLabel.takeIf { day?.isBefore(today) == false }.orEmpty()),
+            card = card.copy(dateLabel = card.dateLabel.takeIf { day != null && day >= today }.orEmpty()),
             overview = title.overview,
             cast = emptyList(),
             genres = title.genreIdsCsv.split(',').mapNotNull { it.trim().toIntOrNull()?.let(genreName) },
@@ -106,7 +113,7 @@ internal class UpcomingReads(
 
     suspend fun nextEpisodeLabel(tmdbId: Int): String {
         val episode = extrasDao.getNextEpisode(tmdbId) ?: return ""
-        return UpcomingShelves.nextEpisodeLabel(episode, today(), zone())
+        return UpcomingShelves.nextEpisodeLabel(episode, today(), timeZone())
     }
 
     /** The "Coming soon" shelf of Movies or Series, or null. */
@@ -120,7 +127,7 @@ internal class UpcomingReads(
         val ownedNames = upcoming.map { it.normalizedTitle }.distinct().chunked(IN_LIMIT)
             .flatMap { linkDao.getNamed(type, it) }
             .mapTo(HashSet()) { it.normalizedTitle to it.releaseYear }
-        return UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, premieres(mediaType, today), today, zone())
+        return UpcomingShelves.comingSoon(mediaType, upcoming, ownedKeys, ownedNames, premieres(mediaType, today), today, timeZone())
     }
 
     private suspend fun premieres(mediaType: MediaType, today: LocalDate) =
@@ -128,7 +135,7 @@ internal class UpcomingReads(
             emptyList()
         } else {
             // From the day before: the date where it airs can be a day behind this TV's
-            val episodes = extrasDao.getNextEpisodes(today.minusDays(1).toString())
+            val episodes = extrasDao.getNextEpisodes(today.minus(1, DateTimeUnit.DAY).toString())
                 .filter { it.episodeNumber == 1 && it.seasonNumber > 1 }
                 .associateBy { it.tmdbId }
             episodes.keys.chunked(IN_LIMIT)
@@ -140,7 +147,7 @@ internal class UpcomingReads(
     suspend fun comingUp(shows: List<VodItemEntity>): ShelfRowModel? {
         if (shows.isEmpty()) return null
         val today = today()
-        return UpcomingShelves.comingUp(shows, extrasDao.getNextEpisodes(today.minusDays(1).toString()), today, zone())
+        return UpcomingShelves.comingUp(shows, extrasDao.getNextEpisodes(today.minus(1, DateTimeUnit.DAY).toString()), today, timeZone())
     }
 
     /** The series keys that count for "Coming up": saved, or watched lately. */

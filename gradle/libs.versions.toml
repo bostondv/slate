@@ -1,20 +1,21 @@
 [versions]
 agp = "8.6.1"
-kotlin = "2.0.21"
-ksp = "2.0.21-1.0.27"
+kotlin = "2.2.21"
+ksp = "2.2.21-2.0.4"
 coreKtx = "1.13.1"
 lifecycle = "2.8.6"
 activityCompose = "1.9.3"
 composeBom = "2024.10.01"
 tvFoundation = "1.0.0-alpha11"
 tvMaterial = "1.0.0"
-room = "2.6.1"
+room = "2.8.4"
 media3 = "1.5.0"
 jellyfinFfmpeg = "1.5.0+1"
 libvlc = "3.7.2"
 okhttp = "4.12.0"
 coil = "2.7.0"
 coroutines = "1.9.0"
+datetime = "0.6.2"
 nanohttpd = "2.3.1"
 smbj = "0.13.0"
 zxing = "3.5.3"
@@ -53,6 +54,7 @@ androidx-compose-material-icons-extended = { group = "androidx.compose.material"
 androidx-tv-foundation = { group = "androidx.tv", name = "tv-foundation", version.ref = "tvFoundation" }
 androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.ref = "tvMaterial" }
 
+androidx-room-common = { group = "androidx.room", name = "room-common", version.ref = "room" }
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
@@ -69,6 +71,7 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-datetime = { group = "org.jetbrains.kotlinx", name = "kotlinx-datetime", version.ref = "datetime" }
 nanohttpd = { group = "org.nanohttpd", name = "nanohttpd", version.ref = "nanohttpd" }
 smbj = { group = "com.hierynomus", name = "smbj", version.ref = "smbj" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
@@ -85,4 +88,5 @@ android-test = { id = "com.android.test", version.ref = "agp" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

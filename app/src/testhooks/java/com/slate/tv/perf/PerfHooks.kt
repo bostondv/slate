@@ -20,6 +20,7 @@ import coil.request.ImageResult
 import com.slate.tv.SlateApp
 import com.slate.tv.data.remote.TmdbSnapshotClient
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.current
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveSubTab

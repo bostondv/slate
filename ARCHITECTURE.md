@@ -50,10 +50,10 @@ flowchart TD
 | `data/remote` | Streaming HTTP/JSON/XMLTV/M3U/Stalker/Subtitle clients (`XtreamClient`, `StalkerClient`, `TmdbSnapshotClient`, `XmltvParser`, `SubtitleClient`, `LocalQrSetupServer`) | Hold UI state, write directly to Room, or buffer multi-MB payloads in RAM |
 | `data/cloud` | Account server client, protocol cryptography, entitlement check, linking, free-tier check (`AccountRepository`; contract: the server's `PROTOCOL.md`) | Block the UI, fail anything because the server is down, or send playlist details unencrypted |
 | `data/sync` | `SyncEngine`/`SyncStore` (account sync over portable keys, state in `sync_state`), encrypted backup, Trakt | Delete local data on a first link |
-| `data/db` | Room `SlateDatabase` (WAL + FTS4), entities, DAOs, schema exports (`app/schemas/`) | Perform network I/O or UI formatting |
+| `data/db` | Room `SlateDatabase` (WAL + FTS4), DAOs, schema exports (`app/schemas/`); entity classes live in `:slate-core` | Perform network I/O or UI formatting |
 | `data/repo` | `SlateRepository`, `CatalogSyncer`, `UserActivityStore` — single source of truth & sync orchestration | Expose raw DAOs to UI or block main thread |
 | `data/sync` | Encrypted `.slate` household backup/restore (`AES-256-GCM` + `PBKDF2WithHmacSHA256`) | Transmit credentials unencrypted or to third-party servers |
-| `domain` | Pure Kotlin models, contracts, `CatalogMatcher`, `RowEngine`, `RankingEngine`, `LiveCuration`, `KidsFilter`, `TitleNormalizer` | Import Android `Context`, Compose, or Room DAOs |
+| `domain` | In `:slate-core` (`commonMain`, also built for iOS/tvOS; `contracts` and `CatalogSource.current` stay in `:app`): pure Kotlin models, contracts, `CatalogMatcher`, `RowEngine`, `RankingEngine`, `LiveCuration`, `KidsFilter`, `TitleNormalizer` | Import Android `Context`, Compose, or Room DAOs |
 | `player` | `SlatePlayerManager`, `VlcFallbackEngine`, `PlayerScreen`, `PlayerOsd`, `PlayerDrawer` | Leak player surfaces or open two concurrent IPTV streams |
 | `ui` | `SlateRootApp`, `SlateViewModel`, screens, reusable components, `SlateTheme` tokens | Query network directly, hardcode colors, or use `GlobalScope` |
 
@@ -149,9 +149,9 @@ Audit with compiler reports from a clean release compile:
 
 Reports land in `app/build/compose_reports/` (`*-classes.txt`, `*-composables.txt`) and totals in `app/build/compose_metrics/`.
 
-**The bar**, for Home rails (`HomeScreen.kt`, `ShelfFeed.kt`, `HeroStage.kt`), `MediaCards.kt`, `GuideGrid.kt`, `LiveTvScreen.kt`, `SearchScreen.kt`, `DetailScreen.kt`, `domain/Models.kt` and `data/db/Entities.kt`: every restartable composable is skippable, and every unstable class or parameter is either fixed or listed below with its reason. Strong skipping compares unstable parameters by reference, so one matters when its value is rebuilt with equal contents.
+**The bar**, for Home rails (`HomeScreen.kt`, `ShelfFeed.kt`, `HeroStage.kt`), `MediaCards.kt`, `GuideGrid.kt`, `LiveTvScreen.kt`, `SearchScreen.kt`, `DetailScreen.kt`, `:slate-core`'s `domain/Models.kt` and `data/db/Entities.kt`: every restartable composable is skippable, and every unstable class or parameter is either fixed or listed below with its reason. Strong skipping compares unstable parameters by reference, so one matters when its value is rebuilt with equal contents.
 
-Fix with `@Immutable` / `@Stable`, or for `domain` types (no Compose imports) an entry in [app/compose_stability.conf](app/compose_stability.conf). Never mark a type that something mutates after creation.
+Fix with `@Immutable` / `@Stable`, or for `:slate-core` types (no Compose imports; every one is unstable to the app's compiler until listed) an entry in [app/compose_stability.conf](app/compose_stability.conf). Never mark a type that something mutates after creation.
 
 | Still unstable | Reason |
 | --- | --- |
@@ -179,7 +179,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 ./gradlew slateLint --no-watch-fs
 
 # 2. Unit tests + release APK build
-./gradlew testDebugUnitTest assembleRelease --no-watch-fs
+./gradlew testDebugUnitTest :slate-core:jvmTest assembleRelease --no-watch-fs
 ```
 
 1. **`slateLint` ([gradle/slate-lint.gradle.kts](gradle/slate-lint.gradle.kts)):** Enforces zero `Modifier.shadow(` in `ui/components/`, zero `GlobalScope`, zero conditional `.padding(` inside `isFocused` branches in `SlateFocusable.kt`, and zero raw `Color(0xFF...)` literals outside the explicit allowlist.

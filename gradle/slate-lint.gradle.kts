@@ -5,7 +5,7 @@ import org.gradle.api.GradleException
  *
  * Enforces:
  * 1. No raw Modifier.shadow( / .shadow( in ui/components/ (GPU jank ban on 10-foot TV cards).
- * 2. No GlobalScope anywhere in app/src/main/java/.
+ * 2. No GlobalScope anywhere in app/src/main/java/ or slate-core/src/.
  * 3. No conditional .padding( directly inside isFocused branches in SlateFocusable.kt (layout shift ban).
  * 4. No raw Color(0xFF... literals in ui/screens/ or ui/components/ outside the explicit allowlist.
  */
@@ -15,6 +15,7 @@ tasks.register("slateLint") {
 
     doLast {
         val srcRoot = file("app/src/main/java")
+        val coreSrcRoot = file("slate-core/src")
         val uiComponentsDir = file("app/src/main/java/com/slate/tv/ui/components")
         val uiScreensDir = file("app/src/main/java/com/slate/tv/ui/screens")
         val slateFocusableFile = file("app/src/main/java/com/slate/tv/ui/components/SlateFocusable.kt")
@@ -53,8 +54,8 @@ tasks.register("slateLint") {
 
         // Rule 2: Ban GlobalScope anywhere in app/src/main/java/
         val globalScopeRegex = Regex("""\bGlobalScope\b""")
-        if (srcRoot.exists()) {
-            srcRoot.walkTopDown()
+        listOf(srcRoot, coreSrcRoot).filter { it.exists() }.forEach { root ->
+            root.walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { file ->
                     file.readLines().forEachIndexed { idx, rawLine ->

@@ -116,7 +116,7 @@ class ItemTests(unittest.TestCase):
         self.assertTrue(item("M", movie(first_release={"date": "2026-12-01"}))["mm"] & flag)
 
     def test_matches_the_app(self):
-        source = Path(__file__).resolve().parent.parent / "app/src/main/java/com/slate/tv/domain/CatalogSource.kt"
+        source = Path(__file__).resolve().parent.parent / "slate-core/src/commonMain/kotlin/com/slate/tv/domain/CatalogSource.kt"
         value = re.search(r"TVDB_ID_BASE = ([\d_]+)", source.read_text(encoding="utf-8")).group(1)
         self.assertEqual(int(value), tvdb.TVDB_ID_BASE)
 

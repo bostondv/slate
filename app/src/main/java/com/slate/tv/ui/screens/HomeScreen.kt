@@ -214,7 +214,7 @@ fun HomeScreen(
                     }
                     SlateEmptyState(
                         title = "Couldn't load your playlist",
-                        subtitle = syncProgress.error,
+                        subtitle = syncProgress.error.orEmpty(),
                         actionLabel = if (retryCooldownSec > 0) "Retry in ${retryCooldownSec}s" else "Retry",
                         onAction = {
                             if (retryCooldownSec == 0 && !syncProgress.isRunning) {

@@ -7,6 +7,7 @@ import android.util.Log
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.TmdbCatalogEntity
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.current
 import com.slate.tv.domain.TitleNormalizer
 import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
