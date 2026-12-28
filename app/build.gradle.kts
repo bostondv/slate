@@ -30,7 +30,7 @@ fun envQuoted(key: String, default: String = ""): String {
     return "\"$value\""
 }
 
-// Store the APK is built for: "direct" (default) or "play" (no prices or purchase links)
+// Store the APK is built for: "direct" (default) or "play" (no prices, purchase links or recording)
 val store = providers.gradleProperty("slate.store").orNull ?: "direct"
 require(store == "direct" || store == "play") { "slate.store must be direct or play, not $store" }
 // Where title details come from: "tvdb" is TheTVDB, "tmdb" is TMDB, "none" ships no catalogue, key or address

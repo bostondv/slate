@@ -1,5 +1,6 @@
 package com.slate.tv.data.cloud
 
+import com.slate.tv.data.dvr.RECORDING_SUPPORTED
 import com.slate.tv.BuildConfig
 
 /** Plans offered by Slate Premium, in display order on the TV buy screen. */
@@ -27,7 +28,11 @@ enum class PremiumFeature(
     GENERAL(
         headlineTop = "ONE HOME.",
         headlineSecond = "EVERY TV IN STEP.",
-        lede = "Add Live TV DVR recording, up to 10 TVs, unlimited sources, and encrypted sync across every room.",
+        lede = if (RECORDING_SUPPORTED) {
+            "Add Live TV DVR recording, up to 10 TVs, unlimited sources, and encrypted sync across every room."
+        } else {
+            "Add up to 10 TVs, unlimited sources, and encrypted sync across every room."
+        },
     ),
     MULTIPLE_PLAYLISTS(
         headlineTop = "ADD UNLIMITED",

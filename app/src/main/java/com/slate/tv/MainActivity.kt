@@ -1,5 +1,6 @@
 package com.slate.tv
 
+import com.slate.tv.data.dvr.RECORDING_SUPPORTED
 import com.slate.tv.ui.components.HeldScroll
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
@@ -80,7 +81,7 @@ class MainActivity : ComponentActivity() {
                     setupUrl = setupUrl ?: app.qrSetupServer.baseUrl,
                     account = app.accountRepository,
                     billingProvider = app.billingProvider,
-                    dvr = app.dvrRepository,
+                    dvr = app.dvrRepository.takeIf { RECORDING_SUPPORTED },
                     updateChecker = app.updateChecker,
                 )
             }

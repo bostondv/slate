@@ -5,6 +5,7 @@ import android.graphics.Color
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.slate.tv.data.dvr.RECORDING_SUPPORTED
 import com.slate.tv.data.source.MediaSourceAdapter
 import com.slate.tv.data.source.SetupPairing
 import com.slate.tv.data.source.SetupField
@@ -78,6 +79,8 @@ class LocalQrSetupServer(
     private val onSmbSubmitted: suspend (DvrSmbConfig) -> Result<String> = {
         Result.failure(IllegalStateException("Network folder recording is not configured."))
     },
+    /** False hides the Network Folder tab: that folder is only for recordings. */
+    private val recordingSupported: Boolean = RECORDING_SUPPORTED,
     /** Pre-filled virtual MAG MAC (`00:1A:79:XX:XX:XX`) for this TV; user can overwrite it. */
     private val defaultMac: String = "",
     /** When set, this is the only page served: a locked TV must not hand out backups or take a playlist. */
@@ -146,7 +149,7 @@ class LocalQrSetupServer(
             return handleRestorePost(session)
         }
 
-        if (session.method == Method.POST && (uri == "/api/smb" || uri == "/smb")) {
+        if (recordingSupported && session.method == Method.POST && (uri == "/api/smb" || uri == "/smb")) {
             return handleSmbPost(session)
         }
 
@@ -264,7 +267,7 @@ class LocalQrSetupServer(
 
         val initialTab = when (uri) {
             "/backup", "/restore" -> "BACKUP"
-            "/smb", "/network" -> "SMB"
+            "/smb", "/network" -> if (recordingSupported) "SMB" else "XTREAM"
             else -> "XTREAM"
         }
         return newFixedLengthResponse(
@@ -938,7 +941,7 @@ class LocalQrSetupServer(
                     <button type="button" role="tab" id="tab-xtream" aria-selected="${if (isXtreamInit) "true" else "false"}" onclick="setMode('XTREAM')">Xtream Codes</button>
                     <button type="button" role="tab" id="tab-m3u" aria-selected="false" onclick="setMode('M3U')">M3U + XMLTV</button>
                     <button type="button" role="tab" id="tab-stalker" aria-selected="false" onclick="setMode('STALKER')">MAC Portal</button>
-                    <button type="button" role="tab" id="tab-smb" aria-selected="${if (isSmbInit) "true" else "false"}" onclick="setMode('SMB')">Network Folder</button>
+                    ${if (recordingSupported) """<button type="button" role="tab" id="tab-smb" aria-selected="${if (isSmbInit) "true" else "false"}" onclick="setMode('SMB')">Network Folder</button>""" else ""}
                     <button type="button" role="tab" id="tab-backup" aria-selected="${if (isBackupInit) "true" else "false"}" onclick="setMode('BACKUP')">Backup</button>
                   </div>
 
@@ -1108,7 +1111,8 @@ class LocalQrSetupServer(
                   document.getElementById('tab-xtream').setAttribute('aria-selected', String(isXtream));
                   document.getElementById('tab-m3u').setAttribute('aria-selected', String(isM3u));
                   document.getElementById('tab-stalker').setAttribute('aria-selected', String(isStalker));
-                  document.getElementById('tab-smb').setAttribute('aria-selected', String(isSmb));
+                  var smbTab = document.getElementById('tab-smb');
+                  if (smbTab) smbTab.setAttribute('aria-selected', String(isSmb));
                   document.getElementById('tab-backup').setAttribute('aria-selected', String(isBackup));
                   sources.forEach(function(p) {
                     var on = m === 'SOURCE_' + p;

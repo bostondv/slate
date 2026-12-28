@@ -1,5 +1,6 @@
 package com.slate.tv
 
+import com.slate.tv.data.dvr.RECORDING_SUPPORTED
 import com.slate.tv.data.db.getInstance
 import android.app.Application
 import android.provider.Settings
@@ -62,7 +63,7 @@ class SlateApp : Application(), ImageLoaderFactory {
     lateinit var accountRepository: DefaultAccountRepository
         private set
 
-    /** Local Live TV DVR recordings, schedules, and storage (internal, USB/SD, SMB LAN). */
+    /** Local Live TV DVR recordings, schedules, and storage (internal, USB/SD, SMB LAN). Never started in Play builds. */
     lateinit var dvrRepository: DvrRepository
         private set
 
@@ -130,7 +131,7 @@ class SlateApp : Application(), ImageLoaderFactory {
             secrets = secrets,
             scope = appScope,
         )
-        dvrRepository.start()
+        if (RECORDING_SUPPORTED) dvrRepository.start()
 
         // Started by the setup screens only (see MainActivity), never for the life of the app
         qrSetupServer = LocalQrSetupServer(
