@@ -27,7 +27,7 @@ enum class PremiumFeature(
     GENERAL(
         headlineTop = "ONE HOME.",
         headlineSecond = "EVERY TV IN STEP.",
-        lede = "Add Live TV DVR recording, up to 5 TVs, unlimited sources, and encrypted sync across every room.",
+        lede = "Add Live TV DVR recording, up to 10 TVs, unlimited sources, and encrypted sync across every room.",
     ),
     MULTIPLE_PLAYLISTS(
         headlineTop = "ADD UNLIMITED",
@@ -36,7 +36,7 @@ enum class PremiumFeature(
     ),
     MULTI_TV(
         headlineTop = "WATCH ON",
-        headlineSecond = "UP TO 5 TVS.",
+        headlineSecond = "UP TO 10 TVS.",
         lede = "Link every TV in your home to one Slate account, with playlists and profiles ready in every room.",
     ),
     TV_SYNC(
@@ -47,7 +47,7 @@ enum class PremiumFeature(
     DVR_RECORDING(
         headlineTop = "RECORD LIVE TV",
         headlineSecond = "FOR LATER.",
-        lede = "Upgrade to Slate Premium for DVR recording along with up to 5 TVs, unlimited sources, and encrypted sync.",
+        lede = "Upgrade to Slate Premium for DVR recording along with up to 10 TVs, unlimited sources, and encrypted sync.",
     ),
     ;
 

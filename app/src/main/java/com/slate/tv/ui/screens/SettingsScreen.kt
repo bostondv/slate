@@ -350,7 +350,7 @@ fun SettingsScreen(
                         key = "get_premium",
                         label = "Get Premium",
                         value = plan.price?.yearly.orEmpty(),
-                        help = "Up to 5 TVs, unlimited sources, and encrypted sync between TVs.",
+                        help = "Up to 10 TVs, unlimited sources, and encrypted sync between TVs.",
                     ) {
                         returnKey = "get_premium"
                         onOpenPremium(PremiumFeature.GENERAL)
@@ -377,7 +377,7 @@ fun SettingsScreen(
                         else -> "Premium"
                     },
                     help = if (!plan.premium && canOfferPremium) {
-                        "Upgrade to Slate Premium for up to 5 TVs, unlimited sources, and sync."
+                        "Upgrade to Slate Premium for up to 10 TVs, unlimited sources, and sync."
                     } else {
                         plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }.orEmpty()
                     },
@@ -420,7 +420,7 @@ fun SettingsScreen(
                     label = "Add another TV",
                     value = if (atTvLimit && canOfferPremium) "Premium" else "",
                     help = if (atTvLimit && canOfferPremium) {
-                        "The free plan covers 1 TV. Upgrade to Premium for up to 5 TVs."
+                        "The free plan covers 1 TV. Upgrade to Premium for up to 10 TVs."
                     } else {
                         "Shows a code for your phone."
                     },
