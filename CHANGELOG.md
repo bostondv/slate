@@ -6,6 +6,7 @@ What changed in each release of Slate, newest first. The newest heading is the a
 
 **New**
 - Connect Plex, Jellyfin, Emby and shared network folders (SMB/NAS) right alongside Xtream, M3U and MAC / Stalker playlists from the phone setup page.
+- Each streaming service under Movies and Series now opens its own discovery page with a featured title, themed shelves and a Browse all button.
 - Toggle Remind me with one click on Coming Soon titles, with a badge on each tile and saved reminders in Library.
 - See upcoming seasons and episodes right on Series pages and in Coming Soon.
 
@@ -14,6 +15,9 @@ What changed in each release of Slate, newest first. The newest heading is the a
 - Series now splits New Series and New Seasons into separate rows and highlights better-rated recent releases first.
 - The video player now uses the animated Slate mark while buffering.
 - Pressing Left or Right at the edge of a poster grid wraps cleanly to the previous or next row.
+
+**Fixed**
+- Progress and watched status updates sent to Plex, Jellyfin and Emby now stay strictly in order, so marking a finished title unwatched won't flip back to watched.
 
 ## v2026.12.26.1 - 2026-12-26
 
