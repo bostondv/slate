@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.room.withTransaction
+import kotlinx.coroutines.Job
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.CategoryKey
 import com.slate.tv.data.db.ChannelPrefsEntity
@@ -2247,8 +2248,8 @@ class SlateRepository(
             val episodes = if (vod.mediaType == "SERIES") getSeriesEpisodes(itemKey).inOrder() else emptyList()
             activity.setWatched(vod, episode, watched, episodes)
             if (sources.adapters.isNotEmpty() && profileId == ProfileEntity.DEFAULT_ID) {
-                scope.launch {
-                    val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@launch
+                enqueueSourceReport {
+                    val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@enqueueSourceReport
                     withSource(copy) { adapter, source ->
                         adapter.setWatched(source, episode?.episodeId ?: copy.streamId, watched)
                     }
@@ -2313,11 +2314,25 @@ class SlateRepository(
         reportSourceProgress(itemKey, episodeId, positionMs, durationMs)
     }
 
+    private val sourceReportLock = Any()
+    private var lastSourceReport: Job? = null
+
+    /** Runs personal-source progress and watched updates strictly in call order. */
+    private fun enqueueSourceReport(block: suspend () -> Unit) {
+        synchronized(sourceReportLock) {
+            val previous = lastSourceReport
+            lastSourceReport = scope.launch {
+                previous?.join()
+                block()
+            }
+        }
+    }
+
     /** Tells a personal source where the viewer got to, when its copy is the one that plays first. */
     private fun reportSourceProgress(itemKey: String, episodeId: String, positionMs: Long, durationMs: Long) {
         if (sources.adapters.isEmpty() || profileId != ProfileEntity.DEFAULT_ID) return
-        scope.launch {
-            val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@launch
+        enqueueSourceReport {
+            val copy = vodDao.getSourcesForItem(itemKey).firstOrNull() ?: return@enqueueSourceReport
             withSource(copy) { adapter, source ->
                 adapter.reportProgress(source, episodeId.ifBlank { copy.streamId }, positionMs, durationMs)
             }
