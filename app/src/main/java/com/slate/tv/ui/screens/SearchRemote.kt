@@ -44,6 +44,57 @@ sealed interface SearchAction {
 data class SearchOutcome(val focus: SearchFocus, val action: SearchAction? = null, val handled: Boolean = true)
 
 internal const val HISTORY_COLUMN = 6
+internal const val SEARCH_MIN_QUERY = 2
+
+sealed interface SearchContentState {
+    data object EmptyHistory : SearchContentState
+    data object History : SearchContentState
+    data object TooShort : SearchContentState
+    data object Loading : SearchContentState
+    data class Error(val message: String) : SearchContentState
+    data class NoMatches(val query: String) : SearchContentState
+    data object Results : SearchContentState
+}
+
+/** Which content area Search should display below the key row. */
+fun searchContentState(
+    query: String,
+    hasHistory: Boolean,
+    isLoading: Boolean,
+    hasResults: Boolean,
+    errorMessage: String? = null,
+    minQuery: Int = SEARCH_MIN_QUERY,
+): SearchContentState {
+    if (query.isEmpty()) {
+        return if (hasHistory) SearchContentState.History else SearchContentState.EmptyHistory
+    }
+    val trimmed = query.trim()
+    if (trimmed.length < minQuery) return SearchContentState.TooShort
+    if (!errorMessage.isNullOrBlank()) return SearchContentState.Error(errorMessage)
+    if (isLoading) return SearchContentState.Loading
+    return if (hasResults) SearchContentState.Results else SearchContentState.NoMatches(trimmed)
+}
+
+enum class VoiceErrorKind {
+    NO_MATCH,
+    PERMISSION,
+    BUSY,
+    NETWORK,
+    UNAVAILABLE,
+}
+
+/** Returns the first non-blank recognized phrase, trimmed, or null if none. */
+fun extractSpokenQuery(results: List<String>?): String? =
+    results?.firstOrNull { it.isNotBlank() }?.trim()
+
+/** User-facing message for an in-app speech recognition error, or null when silent is best. */
+fun voiceErrorMessage(kind: VoiceErrorKind): String? = when (kind) {
+    VoiceErrorKind.NO_MATCH -> null
+    VoiceErrorKind.PERMISSION -> "Allow microphone access in Settings to use voice search."
+    VoiceErrorKind.BUSY -> "Voice search is busy. Try again in a moment."
+    VoiceErrorKind.NETWORK -> "Couldn't reach voice search. Check your connection or use the letters below."
+    VoiceErrorKind.UNAVAILABLE -> "Voice search isn't available on this device. Use the letters below."
+}
 
 fun searchKeys(numbers: Boolean): List<SearchKey> =
     (if (numbers) "1234567890" else "abcdefghijklmnopqrstuvwxyz").map { SearchKey.Letter(it) } +

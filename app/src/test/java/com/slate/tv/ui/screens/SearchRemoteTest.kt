@@ -7,6 +7,7 @@ import com.slate.tv.ui.screens.SearchDirection.RIGHT
 import com.slate.tv.ui.screens.SearchDirection.UP
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -79,5 +80,68 @@ class SearchRemoteTest {
         assertEquals(0, walk(results, DOWN, UP, from = first).group)
         assertEquals(SearchZone.KEYS, walk(results, UP, from = first).zone)
         assertEquals(SearchAction.OpenResult(0, 3), searchMove(first, OK, results).action)
+    }
+
+    @Test
+    fun contentStateShowsLoadingBeforeResultsOrNoMatches() {
+        assertEquals(
+            SearchContentState.EmptyHistory,
+            searchContentState(query = "", hasHistory = false, isLoading = false, hasResults = false),
+        )
+        assertEquals(
+            SearchContentState.History,
+            searchContentState(query = "", hasHistory = true, isLoading = false, hasResults = false),
+        )
+        assertEquals(
+            SearchContentState.TooShort,
+            searchContentState(query = "a", hasHistory = true, isLoading = false, hasResults = false),
+        )
+        assertEquals(
+            SearchContentState.Loading,
+            searchContentState(query = "bat", hasHistory = true, isLoading = true, hasResults = false),
+        )
+        assertEquals(
+            SearchContentState.Loading,
+            searchContentState(query = "batman", hasHistory = true, isLoading = true, hasResults = true),
+        )
+        assertEquals(
+            SearchContentState.Results,
+            searchContentState(query = "batman", hasHistory = true, isLoading = false, hasResults = true),
+        )
+        assertEquals(
+            SearchContentState.NoMatches("zzzz"),
+            searchContentState(query = " zzzz ", hasHistory = true, isLoading = false, hasResults = false),
+        )
+        assertEquals(
+            SearchContentState.Error("Couldn't search right now. Try again."),
+            searchContentState(
+                query = "batman",
+                hasHistory = true,
+                isLoading = false,
+                hasResults = false,
+                errorMessage = "Couldn't search right now. Try again.",
+            ),
+        )
+        assertEquals(
+            SearchContentState.History,
+            searchContentState(query = "", hasHistory = true, isLoading = false, hasResults = false),
+        )
+    }
+
+    @Test
+    fun extractSpokenQueryReturnsFirstNonBlankTrimmedPhrase() {
+        assertNull(extractSpokenQuery(null))
+        assertNull(extractSpokenQuery(emptyList()))
+        assertNull(extractSpokenQuery(listOf("", "   ")))
+        assertEquals("the matrix", extractSpokenQuery(listOf("  ", "  the matrix  ", "matrix")))
+    }
+
+    @Test
+    fun voiceErrorMessagesAreSilentForNoMatchAndHelpfulOtherwise() {
+        assertNull(voiceErrorMessage(VoiceErrorKind.NO_MATCH))
+        assertNotNull(voiceErrorMessage(VoiceErrorKind.PERMISSION))
+        assertNotNull(voiceErrorMessage(VoiceErrorKind.BUSY))
+        assertNotNull(voiceErrorMessage(VoiceErrorKind.NETWORK))
+        assertNotNull(voiceErrorMessage(VoiceErrorKind.UNAVAILABLE))
     }
 }

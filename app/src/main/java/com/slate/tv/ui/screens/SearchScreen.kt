@@ -1,13 +1,18 @@
 package com.slate.tv.ui.screens
 
-import android.app.Activity
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.text.format.DateFormat
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +40,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +83,7 @@ import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.ShelfCaption
 import com.slate.tv.ui.components.SizedImage
+import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.focusRing
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
@@ -84,11 +91,11 @@ import com.slate.tv.ui.theme.SlateTheme
 import com.slate.tv.ui.theme.SlateTitleFont
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val DEBOUNCE_MS = 200L
-private const val MIN_QUERY = 2
 private const val OUT_OF_VIEW_PX = 10_000
 
 private sealed interface ResultGroup {
@@ -118,6 +125,7 @@ fun SearchScreen(
     covered: Boolean = false,
 ) {
     val colors = SlateTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var query by remember { mutableStateOf("") }
@@ -125,16 +133,20 @@ fun SearchScreen(
     var results by remember { mutableStateOf(SearchResultsModel()) }
     var onNow by remember { mutableStateOf<Map<String, GuideProgrammeModel>>(emptyMap()) }
     var history by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
     var listening by remember { mutableStateOf(false) }
+    var partialTranscript by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf<String?>(null) }
     // Set by voice and history, which should land on the results once they arrive
     var focusResults by remember { mutableStateOf(false) }
     var hasFocus by remember { mutableStateOf(false) }
     val consumedKeys = remember { mutableSetOf<Int>() }
+    val recognizerRef = remember { arrayOfNulls<SpeechRecognizer>(1) }
 
     fun record(text: String) {
         val trimmed = text.trim()
-        if (trimmed.length >= MIN_QUERY) scope.launch { history = repository.recordSearchQuery(trimmed) }
+        if (trimmed.length >= SEARCH_MIN_QUERY) scope.launch { history = repository.recordSearchQuery(trimmed) }
     }
 
     fun run(text: String) {
@@ -144,47 +156,144 @@ fun SearchScreen(
         record(text)
     }
 
-    val voiceLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
+    fun stopVoice(cancel: Boolean = true) {
         listening = false
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-                .orEmpty()
-            if (spoken.isNotEmpty()) run(spoken)
+        partialTranscript = ""
+        val recognizer = recognizerRef[0] ?: return
+        recognizerRef[0] = null
+        runCatching {
+            if (cancel) recognizer.cancel()
+            recognizer.destroy()
         }
     }
 
-    fun startVoice() {
+    // Use in-app SpeechRecognizer instead of launching ACTION_RECOGNIZE_SPEECH as an Activity,
+    // which on Google TV / Hisense TV draws a duplicate system voice button and input box over Search.
+    fun beginListening() {
         voiceMessage = null
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            voiceMessage = voiceErrorMessage(VoiceErrorKind.UNAVAILABLE)
+            return
+        }
+        stopVoice(cancel = true)
+        val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
+        if (recognizer == null) {
+            voiceMessage = voiceErrorMessage(VoiceErrorKind.UNAVAILABLE)
+            return
+        }
+        recognizerRef[0] = recognizer
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                listening = true
+                voiceMessage = null
+            }
+
+            override fun onBeginningOfSpeech() = Unit
+
+            override fun onRmsChanged(rmsdB: Float) = Unit
+
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+            override fun onEndOfSpeech() = Unit
+
+            override fun onError(error: Int) {
+                stopVoice(cancel = false)
+                voiceMessage = voiceErrorMessage(mapSpeechError(error))
+            }
+
+            override fun onResults(results: Bundle?) {
+                val spoken = extractSpokenQuery(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
+                stopVoice(cancel = false)
+                if (spoken != null) run(spoken)
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val spoken = extractSpokenQuery(partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION))
+                if (spoken != null) partialTranscript = spoken
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Search movies, series, or live channels")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
         }
         listening = true
-        runCatching { voiceLauncher.launch(intent) }.onFailure {
-            listening = false
-            voiceMessage = "Voice search isn't available on this device. Use the letters below."
+        partialTranscript = ""
+        runCatching { recognizer.startListening(intent) }.onFailure {
+            stopVoice(cancel = false)
+            voiceMessage = voiceErrorMessage(VoiceErrorKind.UNAVAILABLE)
         }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) beginListening() else voiceMessage = voiceErrorMessage(VoiceErrorKind.PERMISSION)
+    }
+
+    fun startVoice() {
+        if (listening) {
+            stopVoice(cancel = true)
+            return
+        }
+        voiceMessage = null
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            voiceMessage = voiceErrorMessage(VoiceErrorKind.UNAVAILABLE)
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            beginListening()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { stopVoice(cancel = true) }
+    }
+
+    LaunchedEffect(covered) {
+        if (covered && listening) stopVoice(cancel = true)
     }
 
     LaunchedEffect(Unit) { history = repository.getSearchHistory() }
 
     LaunchedEffect(query) {
         val trimmed = query.trim()
-        if (trimmed.length < MIN_QUERY) {
+        searchError = null
+        if (trimmed.length < SEARCH_MIN_QUERY) {
+            isSearching = false
             results = SearchResultsModel(query = trimmed)
+            onNow = emptyMap()
             return@LaunchedEffect
         }
+        isSearching = true
         delay(DEBOUNCE_MS)
-        val found = repository.search(trimmed)
-        val now = System.currentTimeMillis()
-        val epgIds = found.liveChannels.map { it.epgChannelId }.filter { it.isNotBlank() }
-        onNow = repository.getGuideProgrammes(epgIds, now, now + 1).mapValues { it.value.first() }
-        results = found
+        try {
+            val found = repository.search(trimmed)
+            val now = System.currentTimeMillis()
+            val epgIds = found.liveChannels.map { it.epgChannelId }.filter { it.isNotBlank() }
+            onNow = if (epgIds.isEmpty()) {
+                emptyMap()
+            } else {
+                repository.getGuideProgrammes(epgIds, now, now + 1)
+                    .mapNotNull { (id, list) -> list.firstOrNull()?.let { id to it } }
+                    .toMap()
+            }
+            results = found
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            results = SearchResultsModel(query = trimmed)
+            onNow = emptyMap()
+            searchError = "Couldn't search right now. Try again."
+        } finally {
+            isSearching = false
+        }
     }
 
     val showingResults = query.isNotEmpty()
@@ -197,9 +306,17 @@ fun SearchScreen(
     }
     // Results are for the text on screen, not for what was typed a moment ago
     val upToDate = results.query.trim() == query.trim()
+    val loading = isSearching || (query.trim().length >= SEARCH_MIN_QUERY && !upToDate && searchError == null)
+    val contentState = searchContentState(
+        query = query,
+        hasHistory = history.isNotEmpty(),
+        isLoading = loading,
+        hasResults = groups.isNotEmpty(),
+        errorMessage = searchError,
+    )
 
-    LaunchedEffect(results, focusResults) {
-        if (!focusResults || !upToDate || query.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(results, focusResults, loading) {
+        if (!focusResults || loading || !upToDate || query.isEmpty()) return@LaunchedEffect
         focusResults = false
         if (groups.isNotEmpty()) focus = focus.copy(zone = SearchZone.LIST, group = 0, item = 0)
     }
@@ -210,7 +327,7 @@ fun SearchScreen(
 
     fun context() = SearchContext(
         showingResults = showingResults,
-        groupSizes = groups.map { it.size },
+        groupSizes = if (loading) emptyList() else groups.map { it.size },
         historySize = history.size,
     )
 
@@ -308,9 +425,13 @@ fun SearchScreen(
     }
 
     // A loading Detail has nothing focusable yet, so focus alone can't tell that Back belongs to it
-    BackHandler(enabled = !covered && hasFocus && query.isNotEmpty()) {
-        edit("")
-        focus = SearchFocus()
+    BackHandler(enabled = !covered && hasFocus && (listening || query.isNotEmpty())) {
+        if (listening) {
+            stopVoice(cancel = true)
+        } else {
+            edit("")
+            focus = SearchFocus()
+        }
     }
 
     Column(
@@ -337,6 +458,7 @@ fun SearchScreen(
         Header(
             query = query,
             listening = listening,
+            partialTranscript = partialTranscript,
             micActive = focus.zone == SearchZone.MIC,
             onMicFocused = { focus = focus.copy(zone = SearchZone.MIC) },
             onMic = { move(SearchDirection.OK, focus.copy(zone = SearchZone.MIC)) },
@@ -348,19 +470,22 @@ fun SearchScreen(
         )
         voiceMessage?.let { Hint(it) }
 
-        when {
-            !showingResults && history.isEmpty() -> Hint("Find movies, series and live channels.")
-            !showingResults -> History(
+        when (contentState) {
+            SearchContentState.EmptyHistory -> Hint("Find movies, series and live channels.")
+            SearchContentState.History -> History(
                 entries = history,
                 focused = focus.item.takeIf { focus.zone == SearchZone.LIST },
                 onFocused = { focus = focus.copy(zone = SearchZone.LIST, item = it) },
                 onClick = { move(SearchDirection.OK, focus.copy(zone = SearchZone.LIST, item = it)) },
             )
-            query.trim().length < MIN_QUERY -> Hint("Keep typing.")
-            groups.isEmpty() -> {
-                if (upToDate) Hint("No matches for \"${query.trim()}\".")
-            }
-            else -> Results(
+            SearchContentState.TooShort -> Hint("Keep typing.")
+            SearchContentState.Loading -> SlateLoadingState(
+                message = "Searching…",
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+            is SearchContentState.Error -> Hint(contentState.message)
+            is SearchContentState.NoMatches -> Hint("No matches for \"${contentState.query}\".")
+            SearchContentState.Results -> Results(
                 groups = groups,
                 onNow = onNow,
                 focus = focus,
@@ -371,6 +496,19 @@ fun SearchScreen(
             )
         }
     }
+}
+
+private fun mapSpeechError(error: Int): VoiceErrorKind = when (error) {
+    SpeechRecognizer.ERROR_NO_MATCH,
+    SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+    SpeechRecognizer.ERROR_CLIENT,
+    -> VoiceErrorKind.NO_MATCH
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> VoiceErrorKind.PERMISSION
+    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> VoiceErrorKind.BUSY
+    SpeechRecognizer.ERROR_NETWORK,
+    SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+    -> VoiceErrorKind.NETWORK
+    else -> VoiceErrorKind.UNAVAILABLE
 }
 
 private fun searchText(size: Int, weight: FontWeight = FontWeight.Medium) =
@@ -395,7 +533,14 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun Header(query: String, listening: Boolean, micActive: Boolean, onMicFocused: () -> Unit, onMic: () -> Unit) {
+private fun Header(
+    query: String,
+    listening: Boolean,
+    partialTranscript: String,
+    micActive: Boolean,
+    onMicFocused: () -> Unit,
+    onMic: () -> Unit,
+) {
     val colors = SlateTheme.colors
     var micFocused by remember { mutableStateOf(false) }
     val title = TextStyle(
@@ -428,7 +573,7 @@ private fun Header(query: String, listening: Boolean, micActive: Boolean, onMicF
         Row {
             Text(
                 text = when {
-                    listening -> "Listening…"
+                    listening -> partialTranscript.ifBlank { "Listening…" }
                     query.isEmpty() -> "Search"
                     else -> query
                 },
