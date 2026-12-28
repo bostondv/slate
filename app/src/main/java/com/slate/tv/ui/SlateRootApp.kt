@@ -494,6 +494,7 @@ fun SlateRootApp(
                 showGetPremium = canOfferPremium,
                 onOpenPremium = { viewModel.openPremium(PremiumFeature.GENERAL) },
                 isRecordingActive = hasActiveDvrRecording,
+                showRecordings = dvr != null,
                 railFocusRequester = railFocusRequester,
                 activeProfile = activeProfile,
                 isProfilesActive = uiState.showProfiles,

@@ -97,6 +97,7 @@ fun SlateSidebarOverlay(
     showGetPremium: Boolean = false,
     onOpenPremium: () -> Unit = {},
     isRecordingActive: Boolean = false,
+    showRecordings: Boolean = true,
 ) {
     val colors = SlateTheme.colors
     val reducedMotion = SlateTheme.isReducedMotion
@@ -150,7 +151,7 @@ fun SlateSidebarOverlay(
             SlateBrandMark(expanded = open)
             Spacer(modifier = Modifier.height(SlateSpace.s10))
 
-            PrimaryDestinations.forEach { destination ->
+            PrimaryDestinations.filter { showRecordings || it != NavDestination.RECORDINGS }.forEach { destination ->
                 val active = !isProfilesActive && destination == activeDestination
                 RailItem(
                     label = destination.label,
