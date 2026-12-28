@@ -2454,9 +2454,11 @@ class SlateRepository(
         withContext(Dispatchers.IO) {
             titles.remember()
             database.withTransaction {
+                val affectedKeys = vodDao.getSourcesForPlaylist(playlistId).map { it.itemKey }.distinct()
                 vodDao.deleteSourcesForPlaylist(playlistId)
                 // Deactivate first so titles other playlists also carry move to one of them
                 playlistDao.setEnabled(playlistId, false)
+                refreshItemMetadata(affectedKeys)
                 reassignOrphanedTitles()
                 vodDao.deleteItemsForPlaylist(playlistId)
                 vodDao.deleteCategoriesForPlaylist(playlistId)
@@ -2476,11 +2478,28 @@ class SlateRepository(
         val sources = orphans.map { it.itemKey }.chunked(900)
             .flatMap { vodDao.getActiveSources(it) }
             .groupBy { it.itemKey }
-        if (sources.isEmpty()) return
+        updateItemsFromSources(orphans, sources)
+    }
+
+    /** Recomputes ownership and source summary metadata for titles that lost a provider's source(s). */
+    private suspend fun refreshItemMetadata(itemKeys: List<String>) {
+        if (itemKeys.isEmpty()) return
+        val items = itemKeys.chunked(900).flatMap { vodDao.getItemsByKeys(it) }
+        val sources = itemKeys.chunked(900)
+            .flatMap { vodDao.getAllSourcesForItems(it) }
+            .groupBy { it.itemKey }
+        updateItemsFromSources(items, sources)
+    }
+
+    private suspend fun updateItemsFromSources(
+        items: List<VodItemEntity>,
+        sourcesByItem: Map<String, List<VodSourceEntity>>,
+    ) {
+        if (items.isEmpty() || sourcesByItem.isEmpty()) return
         val names = (vodDao.getAllCategoriesByType("MOVIE") + vodDao.getAllCategoriesByType("SERIES"))
             .associate { Triple(it.playlistId, it.mediaType, it.categoryId) to it.name }
-        val moved = orphans.mapNotNull { item ->
-            val available = sources[item.itemKey] ?: return@mapNotNull null
+        val updated = items.mapNotNull { item ->
+            val available = sourcesByItem[item.itemKey] ?: return@mapNotNull null
             val best = available.first()
             val categoryId = best.categoryId.ifBlank { item.categoryId }
             item.copy(
@@ -2493,7 +2512,7 @@ class SlateRepository(
                 allSourcesAreCam = available.all { it.isCam },
             )
         }
-        moved.chunked(500).forEach { vodDao.insertItems(it) }
+        updated.chunked(500).forEach { vodDao.insertItems(it) }
     }
 
     // Phase 3: Profiles & Kids Mode

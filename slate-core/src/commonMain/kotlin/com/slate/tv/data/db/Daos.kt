@@ -210,7 +210,13 @@ interface VodDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategories(categories: List<VodCategoryEntity>)
 
-    @Query("DELETE FROM vod_items WHERE playlistId = :playlistId")
+    @Query(
+        """
+        DELETE FROM vod_items
+        WHERE playlistId = :playlistId
+          AND NOT EXISTS (SELECT 1 FROM vod_sources s WHERE s.itemKey = vod_items.itemKey)
+        """,
+    )
     suspend fun deleteItemsForPlaylist(playlistId: Long)
 
     @Query("DELETE FROM vod_sources WHERE playlistId = :playlistId")
@@ -219,7 +225,14 @@ interface VodDao {
     @Query("DELETE FROM vod_categories WHERE playlistId = :playlistId")
     suspend fun deleteCategoriesForPlaylist(playlistId: Long)
 
-    @Query("DELETE FROM vod_items WHERE playlistId = :playlistId AND mediaType = :mediaType")
+    @Query(
+        """
+        DELETE FROM vod_items
+        WHERE playlistId = :playlistId
+          AND mediaType = :mediaType
+          AND NOT EXISTS (SELECT 1 FROM vod_sources s WHERE s.itemKey = vod_items.itemKey)
+        """,
+    )
     suspend fun deleteItemsForPlaylistAndType(playlistId: Long, mediaType: String)
 
     @Query(
@@ -526,6 +539,16 @@ interface VodDao {
         """,
     )
     suspend fun getActiveSources(keys: List<String>): List<VodSourceEntity>
+
+    @Query(
+        """
+        SELECT s.* FROM vod_sources s
+        LEFT JOIN playlists p ON p.id = s.playlistId
+        WHERE s.itemKey IN (:keys)
+        ORDER BY COALESCE(p.isActive, 0) DESC, COALESCE(p.priority, 0) DESC, COALESCE(p.id, s.playlistId) ASC, s.sourceRank ASC
+        """,
+    )
+    suspend fun getAllSourcesForItems(keys: List<String>): List<VodSourceEntity>
 }
 
 @Dao
