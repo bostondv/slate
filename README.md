@@ -1,22 +1,70 @@
-# Slate
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/slate-lockup-dark.svg">
+    <img alt="Slate" src="brand/slate-lockup-light.svg" width="360">
+  </picture>
+</p>
 
-A fast, tidy player for your own media servers, shared folders, and playlists on Google TV and Android TV. Slate groups duplicate copies of a film into one card, sorts thousands of channels into a guide you can use, and stays out of the way while you watch.
+<p align="center"><strong>One fast, tidy TV app for your media server, your shared folders and your live TV.</strong><br>
+Open source, no ads, for Google TV and Android TV.</p>
 
-Slate is a player. It comes with no channels, playlists or content.
+<p align="center">
+  <a href="https://github.com/bostondv/slate/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/bostondv/slate?label=release"></a>
+  <a href="LICENSE"><img alt="Licence: GPL-3.0-or-later" src="https://img.shields.io/badge/licence-GPL--3.0--or--later-blue"></a>
+  <img alt="Android 8 or newer" src="https://img.shields.io/badge/Android%20TV-8%2B-3DDC84">
+</p>
 
-- **Media servers:** Plex, Jellyfin and Emby
-- **Shared folders:** SMB / NAS
-- **Playlists:** Xtream Codes, M3U and MAC / Stalker portals
-- **Live TV:** XMLTV guides (EPG), catch-up, and DVR recording with Premium
-- **Players:** Media3 with FFmpeg audio decoding, and LibVLC for streams Media3 can't play
-- **Private:** your library lives on the TV. Sync between TVs is optional and encrypted before it leaves the device
-- **One connection:** Slate opens one stream at a time and never tests streams in the background
-
-Website: [getslate.fyi](https://www.getslate.fyi) · [Releases](https://github.com/bostondv/slate/releases) · [What's new](CHANGELOG.md)
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="https://www.getslate.fyi">Website</a> ·
+  <a href="CHANGELOG.md">What's new</a> ·
+  <a href="#build-it">Build it</a>
+</p>
 
 ![Slate's Home screen, with invented titles](.github/screenshots/home.jpg)
 
-<img src=".github/screenshots/sources.jpg" alt="The phone setup page, listing every source type" width="320">
+Slate is a player. **It comes with no channels, playlists or content.** You bring your own.
+
+## What you get
+
+- **Everything in one place.** Plex, Jellyfin, Emby, SMB/NAS, Xtream Codes, M3U and MAC/Stalker portals.
+- **One card per title.** Slate groups duplicate copies of a film and picks a good one.
+- **A guide you can use.** XMLTV listings and catch-up across thousands of channels.
+- **Plays what you throw at it.** Media3 with FFmpeg audio decoding, plus LibVLC as a fallback.
+- **Made for the whole house.** Profiles, with kids profiles behind a PIN.
+- **No typing with a remote.** Scan a code and add your source from your phone.
+- **Private.** Your library lives on the TV. Sync is optional and encrypted before it leaves the device.
+
+| Movies and series | Live TV guide |
+| --- | --- |
+| ![Movies, with invented titles](.github/screenshots/movies.jpg) | ![The live TV guide, with invented channels](.github/screenshots/guide.jpg) |
+| **Details** | **Setup from your phone** |
+| ![A title's detail screen, invented](.github/screenshots/detail.jpg) | ![The setup screen with its QR code](.github/screenshots/setup.jpg) |
+
+## Install
+
+You need a Google TV or Android TV device with Android 8 or newer.
+
+1. On the TV, install **Downloader** (by AFTVnews) from Google Play.
+2. Allow Downloader to install unknown apps, in the TV's settings.
+3. In Downloader, enter code **6266796**, or `getslate.fyi/apk`.
+4. Open Slate and scan the code with your phone to add your source.
+
+Using adb, or want the checksum? See [the download page](https://www.getslate.fyi/download) or [Releases](https://github.com/bostondv/slate/releases).
+
+## Free and Premium
+
+| | Free | Premium |
+| --- | --- | --- |
+| Every player feature | Yes | Yes |
+| Live TV recording | No | Yes |
+| TVs | One | Up to 5 |
+| Playlists | One | More than one |
+| Sync between TVs | No | Yes |
+
+Premium is $2.99 a month, $19.99 a year or $49.99 once. Monthly and yearly start with a 14-day trial. It pays for the work and the sync server.
+
+If Slate is useful to you, a ⭐ helps other people find it.
 
 ## Build it
 
