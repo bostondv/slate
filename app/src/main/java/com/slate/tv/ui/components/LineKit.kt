@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -459,6 +460,34 @@ fun SlateEmptyState(
             }
         }
     }
+}
+
+/** Whether the device currently has a network connection. */
+val LocalIsOnline = compositionLocalOf { true }
+
+/** Navigates straight to Library > Offline; null in builds without saving or recording. */
+val LocalOpenDownloads = compositionLocalOf<(() -> Unit)?> { null }
+
+/** Re-checks connectivity immediately when the user selects "Try again". */
+val LocalRetryNetwork = compositionLocalOf<(() -> Unit)?> { null }
+
+/** Calm offline empty state shown when a screen needs the network and has nothing cached. */
+@Composable
+fun SlateOfflineState(
+    onRetry: () -> Unit,
+    onOpenDownloads: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    subtitle: String = "Connect to the internet to load this screen. Saved downloads stay ready offline.",
+) {
+    SlateEmptyState(
+        title = "You're offline",
+        subtitle = subtitle,
+        actionLabel = "Try again",
+        onAction = onRetry,
+        secondaryActionLabel = if (onOpenDownloads != null) "Open downloads" else null,
+        onSecondaryAction = onOpenDownloads,
+        modifier = modifier,
+    )
 }
 
 /** The mark's three squares lighting in turn, in the middle of the space whose content is on its way. */

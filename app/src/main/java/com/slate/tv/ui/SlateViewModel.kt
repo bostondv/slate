@@ -78,6 +78,8 @@ data class SlateUiState(
     val pinErrorMessage: String? = null,
     val pinErrorNonce: Int = 0,
     val isBootstrapping: Boolean = true,
+    /** Set on offline cold start or "Open downloads" so Library opens straight to Offline. */
+    val openLibraryOffline: Boolean = false,
     /** Slate started on a profile with a PIN: nothing behind the PIN pad or the picker is shown until one is unlocked. */
     val startLocked: Boolean = false,
     val refreshNonce: Int = 0,
@@ -88,6 +90,8 @@ private const val EXIT_SAVE_TIMEOUT_MS = 1_000L
 
 class SlateViewModel(
     private val repository: SlateRepositoryContract,
+    private val isOnline: StateFlow<Boolean> = MutableStateFlow(true),
+    private val canOpenOffline: Boolean = false,
 ) : ViewModel() {
 
     val syncProgress: StateFlow<SyncProgress> = repository.syncProgress
@@ -112,10 +116,13 @@ class SlateViewModel(
             repository.bootstrapInitialState()
             val hasPlaylist = repository.activePlaylist.value != null || repository.allPlaylists.value.isNotEmpty()
             val locked = repository.activeProfile.value?.takeIf { it.hasPin }
+            val startOffline = !isOnline.value && canOpenOffline
             _uiState.update {
                 it.copy(
                     isBootstrapping = false,
-                    showQrSetup = !hasPlaylist,
+                    showQrSetup = !hasPlaylist && !startOffline,
+                    activeDestination = if (startOffline) NavDestination.LIBRARY else it.activeDestination,
+                    openLibraryOffline = startOffline,
                     startLocked = locked != null,
                     showProfiles = locked != null,
                     pinPrompt = locked?.let(::unlockPrompt),
@@ -177,6 +184,21 @@ class SlateViewModel(
                 showProfiles = false,
             )
         }
+    }
+
+    fun openDownloads() {
+        _uiState.update {
+            it.copy(
+                activeDestination = NavDestination.LIBRARY,
+                openLibraryOffline = true,
+                detailStack = emptyList(),
+                showProfiles = false,
+            )
+        }
+    }
+
+    fun consumeOpenLibraryOffline() {
+        _uiState.update { if (!it.openLibraryOffline) it else it.copy(openLibraryOffline = false) }
     }
 
     fun openProfiles() {
@@ -724,10 +746,12 @@ class SlateViewModel(
 
     class Factory(
         private val repository: SlateRepositoryContract,
+        private val isOnline: StateFlow<Boolean> = MutableStateFlow(true),
+        private val canOpenOffline: Boolean = false,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SlateViewModel(repository) as T
+            return SlateViewModel(repository, isOnline, canOpenOffline) as T
         }
     }
 }

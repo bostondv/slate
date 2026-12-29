@@ -62,9 +62,13 @@ import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.LocalCardMenu
+import com.slate.tv.ui.components.LocalIsOnline
+import com.slate.tv.ui.components.LocalOpenDownloads
+import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.PosterCard2x3
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
+import com.slate.tv.ui.components.SlateOfflineState
 import com.slate.tv.ui.components.SlateRow
 import com.slate.tv.ui.components.SubNavBar
 import com.slate.tv.ui.components.SubNavTabItem
@@ -229,8 +233,17 @@ private fun DiscoverPane(
     }
 
     val loaded = steady.rows
+    val isOnline = LocalIsOnline.current
+    val onOpenDownloads = LocalOpenDownloads.current
+    val onRetryNetwork = LocalRetryNetwork.current
     when {
         loaded == null -> SlateSpinner(Modifier.padding(top = topClearance))
+        loaded.isEmpty() && !isOnline -> SlateOfflineState(
+            onRetry = { onRetryNetwork?.invoke() },
+            onOpenDownloads = onOpenDownloads,
+            subtitle = "Connect to load ${if (mediaType == MediaType.MOVIE) "movies" else "series"}. Saved downloads stay ready offline.",
+            modifier = Modifier.padding(top = topClearance),
+        )
         loaded.isEmpty() -> SlateEmptyState(
             title = "No ${if (mediaType == MediaType.MOVIE) "movies" else "series"} yet",
             subtitle = "Titles from your playlist appear here after it syncs.",

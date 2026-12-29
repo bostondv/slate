@@ -100,6 +100,9 @@ import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.DownloadBar
 import com.slate.tv.ui.components.IconActionButton
 import com.slate.tv.ui.components.LocalDownloads
+import com.slate.tv.ui.components.LocalIsOnline
+import com.slate.tv.ui.components.LocalOpenDownloads
+import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.LocalFocusMemory
 import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.MenuAction
@@ -116,6 +119,7 @@ import com.slate.tv.ui.components.SlateChoiceList
 import com.slate.tv.ui.components.SlateEmptyState
 import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateLoadingState
+import com.slate.tv.ui.components.SlateOfflineState
 import com.slate.tv.ui.components.SlateTab
 import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.components.cleanSynopsis
@@ -252,6 +256,16 @@ fun DetailScreen(
         val model = detail
         when {
             isLoading -> SlateLoadingState(message = "Loading…", modifier = Modifier.padding(start = SlateSize.railCollapsed))
+            model == null && !LocalIsOnline.current -> {
+                val onRetryNetwork = LocalRetryNetwork.current
+                val onOpenDownloads = LocalOpenDownloads.current
+                SlateOfflineState(
+                    onRetry = { onRetryNetwork?.invoke() },
+                    onOpenDownloads = onOpenDownloads,
+                    subtitle = "This title isn't cached offline. Saved downloads stay ready in Library.",
+                    modifier = Modifier.padding(start = SlateSize.railCollapsed),
+                )
+            }
             model == null -> SlateEmptyState(
                 title = "Not available",
                 subtitle = "This title is no longer in your playlist.",

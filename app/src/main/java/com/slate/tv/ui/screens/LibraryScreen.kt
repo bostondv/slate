@@ -85,9 +85,17 @@ fun LibraryScreen(
     lastPlayedKey: String? = null,
     isReturnTarget: Boolean = true,
     onConsumeLastPlayedKey: () -> Unit = {},
+    openOfflineInitially: Boolean = false,
+    onConsumedOpenOffline: () -> Unit = {},
 ) {
     val showSavingTabs = dvr != null || downloads != null
-    var savedTab by rememberTab("library", LibraryTab.SAVED)
+    var savedTab by rememberTab("library", if (openOfflineInitially) LibraryTab.OFFLINE else LibraryTab.SAVED)
+    LaunchedEffect(openOfflineInitially) {
+        if (openOfflineInitially) {
+            savedTab = LibraryTab.OFFLINE
+            onConsumedOpenOffline()
+        }
+    }
     val tabs = remember(showSavingTabs, dvr != null) {
         if (!showSavingTabs) {
             emptyList()

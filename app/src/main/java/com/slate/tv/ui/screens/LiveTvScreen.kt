@@ -85,8 +85,12 @@ import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.ChannelLogoBadge
+import com.slate.tv.ui.components.LocalIsOnline
+import com.slate.tv.ui.components.LocalOpenDownloads
+import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateEmptyState
+import com.slate.tv.ui.components.SlateOfflineState
 import com.slate.tv.ui.components.SlateTab
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SubNavBar
@@ -395,6 +399,17 @@ fun LiveTvScreen(
                     subtitle = "Add the ones you want. A group can mix channels from any part of your playlist.",
                     actionLabel = "Add channels",
                     onAction = { pickingFor = ownGroup },
+                    modifier = Modifier.focusRequester(emptyRequester).focusGroup(),
+                )
+            }
+
+            channels.isEmpty() && !LocalIsOnline.current -> {
+                val onOpenDownloads = LocalOpenDownloads.current
+                val onRetryNetwork = LocalRetryNetwork.current
+                SlateOfflineState(
+                    onRetry = { onRetryNetwork?.invoke() },
+                    onOpenDownloads = onOpenDownloads,
+                    subtitle = "Live TV needs a network connection. Saved downloads and recordings stay ready offline.",
                     modifier = Modifier.focusRequester(emptyRequester).focusGroup(),
                 )
             }

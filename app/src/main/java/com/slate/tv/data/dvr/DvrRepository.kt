@@ -365,6 +365,7 @@ class DvrRepository(
                 ),
             ),
             startPositionMs = if (recording.isRecording || recording.watched) 0L else recording.positionMs,
+            posterUrl = recording.channelLogoUrl,
             isCatchUp = false,
         )
     }

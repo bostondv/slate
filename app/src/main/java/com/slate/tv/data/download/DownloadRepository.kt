@@ -66,6 +66,7 @@ class DownloadRepository(
     premium: Flow<Boolean>,
     recording: Flow<List<Long>>,
     private val scope: CoroutineScope,
+    private val network: StateFlow<DownloadNetwork>? = null,
 ) {
     private val dao = database.downloadDao()
     private val prefs = context.getSharedPreferences("slate_downloads", Context.MODE_PRIVATE)
@@ -83,7 +84,12 @@ class DownloadRepository(
     )
     val settings: StateFlow<DownloadSettings> = _settings.asStateFlow()
 
-    private val conditions = MutableStateFlow(DownloadConditions(wifiOnly = _settings.value.wifiOnly))
+    private val conditions = MutableStateFlow(
+        DownloadConditions(
+            network = network?.value ?: DownloadNetwork.NONE,
+            wifiOnly = _settings.value.wifiOnly,
+        ),
+    )
 
     private val source = HttpDownloadSource(
         client = client,
@@ -131,7 +137,16 @@ class DownloadRepository(
         .distinctUntilChanged()
 
     fun start() {
-        watchNetwork()
+        val externalNetwork = network
+        if (externalNetwork != null) {
+            scope.launch {
+                externalNetwork.collect { kind ->
+                    conditions.update { it.copy(network = kind) }
+                }
+            }
+        } else {
+            watchNetwork()
+        }
         scope.launch {
             // Known before the first pass, or every queued row would be parked as non-Premium for a moment
             val premium = premiumFlow.first()

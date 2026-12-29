@@ -37,8 +37,12 @@ import com.slate.tv.ui.components.CalmScroll
 import com.slate.tv.ui.components.HeroStage
 import com.slate.tv.ui.components.bringWhole
 import com.slate.tv.ui.components.HeroStageHeight
+import com.slate.tv.ui.components.LocalIsOnline
+import com.slate.tv.ui.components.LocalOpenDownloads
+import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
+import com.slate.tv.ui.components.SlateOfflineState
 import com.slate.tv.ui.components.SlateSpinner
 import com.slate.tv.ui.components.SlateSyncStatusStrip
 import com.slate.tv.ui.components.rememberCarouselScrollStates
@@ -70,6 +74,10 @@ fun HomeScreen(
     onConsumeLastPlayedKey: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
+    val isOnline = LocalIsOnline.current
+    val onOpenDownloads = LocalOpenDownloads.current
+    val onRetryNetwork = LocalRetryNetwork.current
+    val scope = rememberCoroutineScope()
     val cached = remember { repository.cachedHomeFeed }
     var isLoading by remember { mutableStateOf(cached == null) }
     var isRefreshing by remember { mutableStateOf(false) }
@@ -198,13 +206,23 @@ fun HomeScreen(
             }
 
             rows.isEmpty() -> {
-                if (syncProgress.isRunning) {
+                if (!isOnline && !syncProgress.isRunning) {
+                    SlateOfflineState(
+                        onRetry = {
+                            onRetryNetwork?.invoke()
+                            if (isOnline && !syncProgress.isRunning) {
+                                scope.launch { repository.syncAll(forceSnapshotRefresh = false) }
+                            }
+                        },
+                        onOpenDownloads = onOpenDownloads,
+                        subtitle = "Home needs a connection to load your playlist. Downloads and recordings stay ready offline.",
+                    )
+                } else if (syncProgress.isRunning) {
                     SlateEmptyState(
                         title = "Getting your library ready",
                         subtitle = syncProgress.detail.ifBlank { "Reading movies, series and channels from your playlist." },
                     )
                 } else if (!syncProgress.error.isNullOrBlank()) {
-                    val scope = rememberCoroutineScope()
                     var retryCooldownSec by remember(syncProgress.error) { mutableIntStateOf(15) }
                     LaunchedEffect(retryCooldownSec) {
                         if (retryCooldownSec > 0) {
@@ -297,7 +315,7 @@ fun HomeScreen(
         }
         // Over the banner picture only: further down it would sit on a poster
         val atTop by remember { derivedStateOf { columnListState.firstVisibleItemIndex == 0 } }
-        if (rows.isNotEmpty() && atTop) {
+        if (rows.isNotEmpty() && atTop && isOnline) {
             SlateSyncStatusStrip(
                 syncProgress = syncProgress,
                 modifier = Modifier

@@ -9,6 +9,8 @@
 
 ## Entry points
 - Sidebar → `Library`.
+- Cold start with no network (when saving or recording is enabled) lands straight on `Library > Offline` with no spinner, sign-in, or setup screen blocking it.
+- `Open downloads` on any offline empty state (`Home`, `Live TV`, `Movies`, `Series`, `Detail`).
 
 ## D-pad & runtime checks
 - **Favorite channels:** follow the order set in Live TV → Favorites; channel up/down from one steps through the favorites in that order.

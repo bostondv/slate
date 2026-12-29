@@ -20,6 +20,7 @@ import com.slate.tv.data.cloud.KeystoreSecretStore
 import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.data.dvr.DvrRepository
+import com.slate.tv.data.network.NetworkMonitor
 import com.slate.tv.data.remote.PlaylistSetupSubmission
 import com.slate.tv.data.remote.EmbyClient
 import com.slate.tv.data.remote.JellyfinClient
@@ -70,6 +71,10 @@ class SlateApp : Application(), ImageLoaderFactory {
     lateinit var accountRepository: DefaultAccountRepository
         private set
 
+    /** Tracks connectivity synchronously from startup and signals reconnects. */
+    lateinit var networkMonitor: NetworkMonitor
+        private set
+
     /** Local Live TV DVR recordings, schedules, and storage (internal, USB/SD, SMB LAN). Never started in Play builds. */
     lateinit var dvrRepository: DvrRepository
         private set
@@ -84,6 +89,7 @@ class SlateApp : Application(), ImageLoaderFactory {
         super.onCreate()
 
         database = SlateDatabase.getInstance(this)
+        networkMonitor = NetworkMonitor(this).also { it.start() }
 
         okHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -132,6 +138,7 @@ class SlateApp : Application(), ImageLoaderFactory {
                     SmbSourceAdapter(),
                 ),
             ),
+            isOnline = { networkMonitor.isOnline.value },
         )
 
         val secrets = KeystoreSecretStore(this)
@@ -197,8 +204,18 @@ class SlateApp : Application(), ImageLoaderFactory {
                     .mapNotNull { playlistOfSource(it.channelKey) }
             },
             scope = appScope,
+            network = networkMonitor.network,
         )
         if (SAVING_SUPPORTED) downloads.start()
+        appScope.launch {
+            networkMonitor.reconnections.collect {
+                accountRepository.onForeground()
+                billingProvider.onForeground()
+                if (repository.activePlaylist.value != null) {
+                    repository.syncAll(forceSnapshotRefresh = false)
+                }
+            }
+        }
         appScope.launch { updateChecker?.checkIfDue() }
         appScope.launch {
             playerManager.uiState.map { it.isPlaying }.distinctUntilChanged()
@@ -219,6 +236,7 @@ class SlateApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader = coilImageLoader
 
     override fun onTerminate() {
+        runCatching { networkMonitor.close() }
         runCatching { qrSetupServer.close() }
         runCatching { dvrRepository.close() }
         runCatching { playerManager.stopAndRelease() }

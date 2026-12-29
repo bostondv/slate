@@ -50,7 +50,10 @@ import com.slate.tv.ui.components.CardMenuController
 import com.slate.tv.ui.components.CardMenuHost
 import com.slate.tv.ui.components.FocusMemory
 import com.slate.tv.ui.components.LocalCardMenu
+import com.slate.tv.ui.components.LocalIsOnline
+import com.slate.tv.ui.components.LocalOpenDownloads
 import com.slate.tv.ui.components.LocalPaneInset
+import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.LocalFocusMemory
 import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.QrSetupOverlay
@@ -78,6 +81,8 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 // ~6s of eager retries (may pull focus out of the rail after a destination switch);
@@ -97,8 +102,11 @@ fun SlateRootApp(
     dvr: DvrRepository? = null,
     updateChecker: UpdateChecker? = null,
     downloads: DownloadRepository? = null,
+    isOnline: StateFlow<Boolean> = remember { MutableStateFlow(true) },
+    onRetryNetwork: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
+    val online by isOnline.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
     val syncProgress by viewModel.syncProgress.collectAsState()
     val activePlaylist by viewModel.activePlaylist.collectAsState()
@@ -295,6 +303,14 @@ fun SlateRootApp(
         }
     }
     val onPlayVod: (String) -> Unit = remember(viewModel) { { key -> viewModel.playVod(key) } }
+    val onOpenDownloads: (() -> Unit)? = if (downloads != null || dvr != null) {
+        {
+            shellFocus.clear()
+            viewModel.openDownloads()
+        }
+    } else {
+        null
+    }
     var openSettingsAbout by remember { mutableStateOf(false) }
 
     Box(
@@ -310,6 +326,9 @@ fun SlateRootApp(
         CalmScroll(before = 44.dp, after = 44.dp) { CompositionLocalProvider(
             LocalCardMenu provides cardMenu,
             LocalDownloads provides downloadsUi,
+            LocalIsOnline provides online,
+            LocalOpenDownloads provides onOpenDownloads,
+            LocalRetryNetwork provides onRetryNetwork,
         ) {
         if (uiState.isBootstrapping) {
             SlateLoadingState(message = "Starting…")
@@ -448,6 +467,8 @@ fun SlateRootApp(
                                 uiState.kidsLiveEditor == null &&
                                 uiState.pinPrompt == null,
                             onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
+                            openOfflineInitially = uiState.openLibraryOffline,
+                            onConsumedOpenOffline = viewModel::consumeOpenLibraryOffline,
                         )
 
                         NavDestination.SETTINGS -> SettingsScreen(

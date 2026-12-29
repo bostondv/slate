@@ -122,6 +122,7 @@ class SlateRepository(
     /** Only the app's own instance loads the extras files; tests leave them out. */
     private val extrasClient: OkHttpClient? = null,
     val sources: MediaSourceRegistry = MediaSourceRegistry(),
+    private val isOnline: () -> Boolean = { true },
 ) : SlateRepositoryContract {
 
     constructor(
@@ -129,6 +130,7 @@ class SlateRepository(
         db: SlateDatabase,
         httpClient: OkHttpClient,
         sources: MediaSourceRegistry = MediaSourceRegistry(),
+        isOnline: () -> Boolean = { true },
     ) : this(
         context = context,
         database = db,
@@ -139,6 +141,7 @@ class SlateRepository(
         skipTimes = SkipTimesClient(httpClient),
         extrasClient = httpClient,
         sources = sources,
+        isOnline = isOnline,
     )
 
     private val playlistDao = database.playlistDao()
@@ -305,12 +308,15 @@ class SlateRepository(
         refreshPlaylists()
 
         // Never block first paint on the network: cached data renders while this runs.
-        if (activePlaylists.any { isEmptyPlaylist(it) }) {
-            scope.launch { syncAll(forceSnapshotRefresh = false) }
-        } else if (activePlaylists.any { needsSync(it) }) {
-            scope.launch {
-                awaitIdle()
-                syncAll(forceSnapshotRefresh = false)
+        // When offline, stay quiet until connectivity returns and triggers a refresh.
+        if (isOnline()) {
+            if (activePlaylists.any { isEmptyPlaylist(it) }) {
+                scope.launch { syncAll(forceSnapshotRefresh = false) }
+            } else if (activePlaylists.any { needsSync(it) }) {
+                scope.launch {
+                    awaitIdle()
+                    syncAll(forceSnapshotRefresh = false)
+                }
             }
         }
         Unit

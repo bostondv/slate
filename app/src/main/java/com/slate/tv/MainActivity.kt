@@ -47,15 +47,21 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val viewModel: SlateViewModel = viewModel(
-                factory = SlateViewModel.Factory(app.repository),
+                factory = SlateViewModel.Factory(
+                    repository = app.repository,
+                    isOnline = app.networkMonitor.isOnline,
+                    canOpenOffline = SAVING_SUPPORTED || RECORDING_SUPPORTED,
+                ),
             )
             // Plan refresh, sync pull and the free-tier check happen on return to the app, after Home has drawn
             val owner = LocalLifecycleOwner.current
             LaunchedEffect(owner) {
                 owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     delay(5_000)
-                    app.accountRepository.onForeground()
-                    app.billingProvider.onForeground()
+                    if (app.networkMonitor.isOnline.value) {
+                        app.accountRepository.onForeground()
+                        app.billingProvider.onForeground()
+                    }
                 }
             }
             val uiState by viewModel.uiState.collectAsState()
@@ -86,6 +92,8 @@ class MainActivity : ComponentActivity() {
                     dvr = app.dvrRepository.takeIf { RECORDING_SUPPORTED },
                     updateChecker = app.updateChecker,
                     downloads = app.downloads.takeIf { SAVING_SUPPORTED },
+                    isOnline = app.networkMonitor.isOnline,
+                    onRetryNetwork = { app.networkMonitor.refresh() },
                 )
             }
         }

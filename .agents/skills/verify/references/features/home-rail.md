@@ -7,7 +7,7 @@
 - Sync and sync errors show as one quiet line over the banner that never moves content. While loading, the spinner.
 
 ## Entry points
-- Cold start (when ≥1 playlist is configured).
+- Cold start (when ≥1 playlist is configured and online; offline cold start lands on `Library > Offline`).
 - Sidebar → `Home`.
 - `BACK` from Detail or Player launched from Home.
 
