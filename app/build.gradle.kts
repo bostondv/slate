@@ -39,10 +39,11 @@ require(catalogue in listOf("tvdb", "tmdb", "none")) { "slate.catalogue must be 
 val seedNames = mapOf("tmdb" to listOf("catalog_seed.json"), "tvdb" to listOf("catalog_seed_tvdb.json", "ratings_seed.json", "extras_seed.json", "episodes_seed.json"))
 val ownSeedNames = seedNames[catalogue].orEmpty()
 
-// The newest "## vYYYY.MM.DD[.N]" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
+// The newest "## vMAJOR.MINOR.PATCH" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
 val releaseVersion: List<Int> = providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.get()
-    .let { Regex("""^## v(\d{4}(?:\.\d+){2,3})""", RegexOption.MULTILINE).find(it) ?: error("CHANGELOG.md has no version heading") }
+    .let { Regex("""^## v(\d+\.\d+\.\d+)(?![\d.])""", RegexOption.MULTILINE).find(it) ?: error("CHANGELOG.md has no version heading") }
     .groupValues[1].split(".").map(String::toInt)
+require(releaseVersion[0] in 1..999 && releaseVersion[1] < 1000 && releaseVersion[2] < 1000) { "Version ${releaseVersion.joinToString(".")} is out of range" }
 
 // Release signing lives outside git: SLATE_SIGNING_DIR, or .slate-signing beside the repo.
 val signingDir = file(System.getenv("SLATE_SIGNING_DIR") ?: rootProject.file("../.slate-signing"))
@@ -62,8 +63,8 @@ android {
         applicationId = "com.slate.tv"
         minSdk = 26
         targetSdk = 34
-        // 2026.12.23.1 becomes 202612231; Android allows up to 2100000000
-        versionCode = releaseVersion.let { v -> (v[0] * 10_000 + v[1] * 100 + v[2]) * 10 + (v.getOrNull(3) ?: 0) }
+        // 1.2.3 becomes 301002003. The 300000000 keeps every version above the old date codes (up to 202612271)
+        versionCode = releaseVersion.let { (major, minor, patch) -> 300_000_000 + major * 1_000_000 + minor * 1_000 + patch }
         versionName = releaseVersion.joinToString(".")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
