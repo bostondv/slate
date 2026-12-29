@@ -33,7 +33,7 @@ import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.BillingProvider
 import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.data.cloud.PremiumFeature
-import com.slate.tv.data.cloud.createBillingProvider
+import com.slate.tv.data.cloud.DirectQrBillingProvider
 import com.slate.tv.domain.KidsLiveGate
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.NavDestination
@@ -91,7 +91,7 @@ fun SlateRootApp(
     setupUrl: String,
     modifier: Modifier = Modifier,
     account: AccountRepository? = null,
-    billingProvider: BillingProvider = remember { createBillingProvider() },
+    billingProvider: BillingProvider = remember { DirectQrBillingProvider() },
     dvr: DvrRepository? = null,
     updateChecker: UpdateChecker? = null,
 ) {
@@ -152,6 +152,8 @@ fun SlateRootApp(
     val hasActiveDvrRecording = remember(dvrRecordings) { dvrRecordings.any { it.isRecording } }
     val limitPromptOpen = account?.limitPrompt?.collectAsState()?.value != null
     val premiumOpen = uiState.premiumFeature != null && account != null
+    // A store's plans arrive after the first frame
+    billingProvider.changes.collectAsState().value
     val canOfferPremium = account != null && plan != null &&
         billingProvider.canOfferUpgrade(plan, isKids = activeProfile?.isKids == true)
     val canRecordDvr = activeProfile?.isKids != true &&

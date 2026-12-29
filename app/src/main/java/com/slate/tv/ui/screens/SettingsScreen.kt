@@ -379,7 +379,9 @@ fun SettingsScreen(
                     help = if (!plan.premium && canOfferPremium) {
                         "Upgrade to Slate Premium for up to 10 TVs, unlimited sources, and sync."
                     } else {
-                        plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }.orEmpty()
+                        plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }
+                            ?: "Manage a Google Play subscription at play.google.com/store/account/subscriptions."
+                                .takeIf { plan.playBilling && plan.premiumUntil > 0 }.orEmpty()
                     },
                 ) {
                     if (!plan.premium && canOfferPremium) {

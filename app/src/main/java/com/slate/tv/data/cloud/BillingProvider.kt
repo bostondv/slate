@@ -1,7 +1,14 @@
 package com.slate.tv.data.cloud
 
-import com.slate.tv.data.dvr.RECORDING_SUPPORTED
+import android.app.Activity
 import com.slate.tv.BuildConfig
+import com.slate.tv.data.dvr.RECORDING_SUPPORTED
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** Plans offered by Slate Premium, in display order on the TV buy screen. */
 enum class BillingPlan(val id: String, val label: String) {
@@ -68,7 +75,7 @@ fun PlanState.allowsFeature(feature: PremiumFeature): Boolean {
 /**
  * Clean gate helper for current and future Premium features.
  * Executes [onAllowed] when permitted; otherwise routes to [onUpgrade] (if checkout is available)
- * or [onBlocked] (e.g. Play Store build without in-app billing yet).
+ * or [onBlocked] (e.g. a store with nothing to sell right now).
  */
 inline fun gatePremiumFeature(
     feature: PremiumFeature,
@@ -108,17 +115,23 @@ sealed interface CheckoutTarget {
         val plan: BillingPlan,
     ) : CheckoutTarget
 
-    /** Placeholder for stores where checkout is not active yet (e.g. Play Store prior to BillingClient). */
+    /** Linked TV in the Play build: Google Play's own purchase screen. */
+    data class StoreSheet(val plan: BillingPlan) : CheckoutTarget
+
+    /** This build cannot check out. */
     data class Unavailable(val reason: String) : CheckoutTarget
 }
+
+private val NO_CHANGES: StateFlow<Any> = MutableStateFlow(Unit)
+private val NO_MESSAGE: StateFlow<String?> = MutableStateFlow(null)
 
 /**
  * Decouples the Premium UI from the underlying payment rail.
  * - `direct` builds use [DirectQrBillingProvider] (Stripe Checkout via 1-scan phone QR).
- * - `play` builds use [PlayBillingProvider] (disabled placeholder ready for Google Play BillingClient).
+ * - `play` builds use [PlayBillingProvider] (Google Play Billing).
  */
 interface BillingProvider {
-    /** False in store builds where external checkout is prohibited and native billing isn't wired yet. */
+    /** False while there is nothing to sell. */
     val supportsInAppCheckout: Boolean
 
     /** Ordered plans available to show on the buy screen; empty when billing is unavailable. */
@@ -130,6 +143,20 @@ interface BillingProvider {
         plan: PlanState,
         account: AccountState,
     ): CheckoutTarget
+
+    /** True when a store takes the payment on the TV itself. */
+    val isStore: Boolean get() = false
+
+    /** Emits when [offers] or [supportsInAppCheckout] change. */
+    val changes: StateFlow<Any> get() = NO_CHANGES
+
+    /** What the store has to say about the last purchase or restore. */
+    val message: StateFlow<String?> get() = NO_MESSAGE
+
+    /** Store builds only: the store's purchase screen, and handing over what was already bought. */
+    fun buy(activity: Activity, plan: BillingPlan) = Unit
+    fun restore() = Unit
+    fun onForeground() = Unit
 
     /** True when calm upsell entry points may be shown for this profile and plan state. */
     fun canOfferUpgrade(plan: PlanState, isKids: Boolean): Boolean =
@@ -198,24 +225,116 @@ class DirectQrBillingProvider(
     }
 }
 
-/**
- * Play Store billing placeholder. Keeps `-Pslate.store=play` 100% compliant (zero external prices,
- * zero QR checkout links) while letting Google Play BillingClient plug straight into [BillingProvider]
- * later without rewriting the TV UI.
- */
-class PlayBillingProvider : BillingProvider {
-    override val supportsInAppCheckout: Boolean = false
+/** Product ids in Play Console; the server knows the same two. */
+const val PLAY_SUBSCRIPTION = "premium"
+const val PLAY_LIFETIME = "premium_lifetime"
 
-    override fun offers(plan: PlanState): List<BillingOffer> = emptyList()
+/** A plan as Google Play sells it to this viewer: its own currency, and the trial only when they may have it. */
+data class StoreProduct(val plan: BillingPlan, val price: String, val trialDays: Int = 0)
 
-    override fun checkoutTarget(
-        selected: BillingPlan,
-        plan: PlanState,
-        account: AccountState,
-    ): CheckoutTarget = CheckoutTarget.Unavailable("Google Play billing is not enabled in this build.")
+data class StorePurchase(val productId: String, val token: String, val pending: Boolean)
+
+/** The calls into Google Play's billing library, which only the Play build contains. */
+interface StoreGateway {
+    val products: StateFlow<List<StoreProduct>>
+
+    /** What a purchase screen ended with: the purchases, or null when Google Play could not take the payment. */
+    val updates: Flow<List<StorePurchase>?>
+
+    suspend fun load()
+
+    /** Everything this Google account owns; null when Google Play cannot be asked. */
+    suspend fun owned(): List<StorePurchase>?
+
+    /** Opens Google Play's purchase screen. False when it cannot be shown. */
+    fun buy(activity: Activity, plan: BillingPlan, accountId: String): Boolean
 }
 
-fun createBillingProvider(
-    playStore: Boolean = BuildConfig.STORE == "play",
-    fallbackHost: String = BuildConfig.CLOUD_HOST,
-): BillingProvider = if (playStore) PlayBillingProvider() else DirectQrBillingProvider(fallbackHost)
+/**
+ * Google Play Billing. Google takes the money on the TV; the server verifies each purchase with Google and gives the
+ * account Premium, so a purchase is only offered to a linked TV and only while the server can verify it.
+ */
+class PlayBillingProvider(
+    private val gateway: StoreGateway,
+    private val account: AccountRepository,
+    private val scope: CoroutineScope,
+) : BillingProvider {
+    private val _message = MutableStateFlow<String?>(null)
+    override val message: StateFlow<String?> = _message.asStateFlow()
+    override val isStore: Boolean = true
+    override val changes: StateFlow<Any> = gateway.products
+    override val supportsInAppCheckout: Boolean get() = gateway.products.value.isNotEmpty()
+
+    init {
+        scope.launch {
+            gateway.updates.collect { bought ->
+                if (bought == null) _message.value = "Google Play could not take the payment. Nothing was charged."
+                else claim(bought)
+            }
+        }
+        // A TV that has just been linked may already have a purchase to hand over
+        scope.launch { account.account.collect { if (it is AccountState.Linked) sync() } }
+    }
+
+    override fun offers(plan: PlanState): List<BillingOffer> {
+        if (!plan.playBilling) return emptyList()
+        return gateway.products.value.sortedBy { it.plan.ordinal }.map { product ->
+            val trial = if (product.trialDays > 0) "${product.trialDays}-day free trial · " else ""
+            when (product.plan) {
+                BillingPlan.YEARLY -> BillingOffer(product.plan, "${product.price} a year", "Best value", "${trial}Renews yearly · Cancel anytime")
+                BillingPlan.MONTHLY -> BillingOffer(product.plan, "${product.price} a month", null, "${trial}Renews monthly · Cancel anytime")
+                BillingPlan.LIFETIME -> BillingOffer(product.plan, "${product.price} once", "Launch offer", "Pay once · No renewals")
+            }
+        }
+    }
+
+    override fun canOfferUpgrade(plan: PlanState, isKids: Boolean): Boolean =
+        plan.playBilling && super.canOfferUpgrade(plan, isKids)
+
+    override fun checkoutTarget(selected: BillingPlan, plan: PlanState, account: AccountState): CheckoutTarget =
+        if (account is AccountState.Linked) CheckoutTarget.StoreSheet(selected) else CheckoutTarget.LinkAndUpgradeQr(selected)
+
+    override fun buy(activity: Activity, plan: BillingPlan) {
+        _message.value = null
+        val accountId = account.accountId()
+        if (accountId == null || !gateway.buy(activity, plan, accountId)) {
+            _message.value = "Google Play is not available right now. Try again later."
+        }
+    }
+
+    override fun restore() {
+        _message.value = "Checking Google Play…"
+        scope.launch {
+            val owned = gateway.owned()
+            when {
+                owned == null -> _message.value = "Google Play is not available right now. Try again later."
+                owned.isEmpty() -> _message.value = "Google Play has no Premium purchase for this account."
+                else -> claim(owned)
+            }
+        }
+    }
+
+    override fun onForeground() {
+        scope.launch { sync() }
+    }
+
+    private suspend fun sync() {
+        gateway.load()
+        if (account.account.value is AccountState.Linked) gateway.owned()?.let { claim(it) }
+    }
+
+    private suspend fun claim(purchases: List<StorePurchase>) {
+        if (purchases.isEmpty() || account.account.value !is AccountState.Linked) return
+        // Lifetime last, so it is what replaces a subscription
+        val results = purchases.sortedBy { it.productId == PLAY_LIFETIME }.map {
+            if (it.pending) PlayClaim.PENDING else account.claimPlayPurchase(it.productId, it.token)
+        }
+        _message.value = when {
+            PlayClaim.GRANTED in results -> null
+            PlayClaim.PENDING in results -> "Payment pending. Premium switches on when Google Play confirms it."
+            PlayClaim.IN_USE in results -> "That Google Play purchase belongs to another Slate account. Sign in to that one."
+            PlayClaim.FAILED in results -> "Your purchase is safe, but Slate could not confirm it yet. Choose Restore purchases to try again."
+            else -> "Google Play has no active Premium purchase for this account."
+        }
+    }
+}

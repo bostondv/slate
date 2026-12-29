@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
                 owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     delay(5_000)
                     app.accountRepository.onForeground()
+                    app.billingProvider.onForeground()
                 }
             }
             val uiState by viewModel.uiState.collectAsState()

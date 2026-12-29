@@ -175,6 +175,7 @@ class DefaultAccountRepository(
             price = if (config.playStore || price == null) null else Price(label("monthly"), label("yearly"), label("lifetime")),
             trialDays = if (config.playStore || rawTrial <= 0) null else rawTrial,
             accountUrl = if (config.playStore) null else server.optString("account_url").ifBlank { null },
+            playBilling = config.playStore && server.optBoolean("play_billing", false),
         )
     }
 
@@ -198,6 +199,26 @@ class DefaultAccountRepository(
         }
         prefs.edit().putLong(ME_AT, clock()).apply()
         _plan.value = computePlan()
+    }
+
+    // ---- Google Play
+
+    override fun accountId(): String? = if (secrets.get(TOKEN) == null) null else entitlement()?.accountId
+
+    override suspend fun claimPlayPurchase(productId: String, token: String): PlayClaim {
+        val device = secrets.get(TOKEN) ?: return PlayClaim.FAILED
+        val body = JSONObject().put("product_id", productId).put("token", token)
+        val response = quietly { transport.call("POST", "/v1/billing/play", device, body) } ?: return PlayClaim.FAILED
+        if (response.status == 409) return PlayClaim.IN_USE
+        if (!response.ok) return PlayClaim.FAILED
+        return when (response.body.optString("status")) {
+            "granted" -> PlayClaim.GRANTED.also {
+                refreshAccount()
+                scope.launch { syncNow() }
+            }
+            "pending" -> PlayClaim.PENDING
+            else -> PlayClaim.INACTIVE
+        }
     }
 
     // ---- Linking

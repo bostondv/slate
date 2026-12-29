@@ -170,6 +170,8 @@ android {
     sourceSets {
         getByName("debug").java.srcDir("src/testhooks/java")
         getByName("benchmark").java.srcDir("src/testhooks/java")
+        // createBillingProvider, and what only one store may ship
+        getByName("main").java.srcDir("src/$store/java")
         if (store == "direct") {
             getByName("main").res.srcDir("src/direct/res")
         }
@@ -242,6 +244,7 @@ composeCompiler {
 
 dependencies {
     implementation(project(":slate-core"))
+    if (store == "play") implementation(libs.play.billing)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

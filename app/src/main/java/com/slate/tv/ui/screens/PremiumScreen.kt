@@ -1,5 +1,8 @@
 package com.slate.tv.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,13 +98,16 @@ fun PremiumScreen(
     var startedLinked by remember { mutableStateOf(false) }
     var refreshingPlans by remember { mutableStateOf(false) }
 
-    val offers = remember(plan, billingProvider) { billingProvider.offers(plan) }
+    val changes by billingProvider.changes.collectAsState()
+    val storeMessage by billingProvider.message.collectAsState()
+    val offers = remember(plan, billingProvider, changes) { billingProvider.offers(plan) }
 
     // Fetch fresh prices / trial_days when opening the buy screen if config isn't populated yet
     LaunchedEffect(Unit) {
         if (offers.isEmpty()) {
             refreshingPlans = true
             account.refresh()
+            billingProvider.onForeground()
             refreshingPlans = false
         }
     }
@@ -124,9 +130,16 @@ fun PremiumScreen(
 
     // Start 1-scan link + upgrade when an unlinked TV enters Step 2
     val activeOffer = selectedOffer
-    LaunchedEffect(activeOffer?.plan) {
+    LaunchedEffect(activeOffer?.plan, accountState is AccountState.Linked) {
         if (activeOffer == null) return@LaunchedEffect
         val target = billingProvider.checkoutTarget(activeOffer.plan, plan, accountState)
+        // A store takes the payment on this screen: no phone step, or none left once linked
+        if (target is CheckoutTarget.StoreSheet) {
+            selectedOffer = null
+            if (account.linking.value != LinkingState.Idle) account.cancelLinking()
+            context.findActivity()?.let { billingProvider.buy(it, target.plan) }
+            return@LaunchedEffect
+        }
         startedLinked = target is CheckoutTarget.DirectQr
         if (target is CheckoutTarget.LinkAndUpgradeQr) {
             account.startLinking(deviceName, afterLinkPlan = activeOffer.plan.id)
@@ -166,7 +179,7 @@ fun PremiumScreen(
             )
         }
 
-        activeOffer != null -> {
+        activeOffer != null && !(billingProvider.isStore && accountState is AccountState.Linked) -> {
             val target = remember(activeOffer.plan, plan, accountState, billingProvider) {
                 billingProvider.checkoutTarget(activeOffer.plan, plan, accountState)
             }
@@ -176,6 +189,7 @@ fun PremiumScreen(
                 target = target,
                 linking = linking,
                 startedLinked = startedLinked,
+                storeCheckout = billingProvider.isStore,
                 onRetryLink = { account.startLinking(deviceName, afterLinkPlan = activeOffer.plan.id) },
                 onChangePlan = leaveStepTwo,
                 onClose = {
@@ -206,9 +220,17 @@ fun PremiumScreen(
                 },
                 onClose = onClose,
                 modifier = modifier,
+                message = storeMessage,
+                onRestore = if (billingProvider.isStore && accountState is AccountState.Linked) billingProvider::restore else null,
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -222,6 +244,9 @@ internal fun PremiumPlansContent(
     onRetryLoad: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    message: String? = null,
+    /** Store builds, once linked. */
+    onRestore: (() -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
     val firstFocus = remember { FocusRequester() }
@@ -356,8 +381,19 @@ internal fun PremiumPlansContent(
                                 )
                             }
                         }
+                        if (message != null) {
+                            Spacer(Modifier.height(SlateSpace.s12))
+                            Text(
+                                text = message,
+                                style = SlateTheme.typography.bodySynopsis,
+                                color = colors.inkPrimary,
+                            )
+                        }
                         Spacer(Modifier.height(SlateSpace.s16))
                         SlateActionRow {
+                            if (onRestore != null) {
+                                SlateActionButton(onClick = onRestore) { ink -> ActionLabel("Restore purchases", ink) }
+                            }
                             if (isSignedOut) {
                                 SlateActionButton(onClick = onLinkExisting) { ink ->
                                     ActionLabel("Already have Premium? Link this TV", ink)
@@ -485,6 +521,8 @@ internal fun PremiumCheckoutQrContent(
     onChangePlan: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The phone step only links the TV; Google Play takes the payment here afterwards. */
+    storeCheckout: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     val primaryFocus = remember { FocusRequester() }
@@ -497,12 +535,12 @@ internal fun PremiumCheckoutQrContent(
     val qrContent: String? = when (target) {
         is CheckoutTarget.DirectQr -> target.qrUrl
         is CheckoutTarget.LinkAndUpgradeQr -> (linking as? LinkingState.Waiting)?.qrContent
-        is CheckoutTarget.Unavailable -> null
+        is CheckoutTarget.StoreSheet, is CheckoutTarget.Unavailable -> null
     }
     val shortUrl: String = when (target) {
         is CheckoutTarget.DirectQr -> target.displayUrl
         is CheckoutTarget.LinkAndUpgradeQr -> (linking as? LinkingState.Waiting)?.typedUrl.orEmpty()
-        is CheckoutTarget.Unavailable -> ""
+        is CheckoutTarget.StoreSheet, is CheckoutTarget.Unavailable -> ""
     }
 
     BackHandler(onBack = onChangePlan)
@@ -621,7 +659,7 @@ internal fun PremiumCheckoutQrContent(
             // Right column: Clear heading, chosen plan, 3 dead-simple steps, live spinner status
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "FINISH ON YOUR PHONE",
+                    text = if (storeCheckout) "LINK THIS TV FIRST" else "FINISH ON YOUR PHONE",
                     style = SlateTheme.typography.displayHero,
                     color = colors.inkPrimary,
                 )
@@ -656,7 +694,11 @@ internal fun PremiumCheckoutQrContent(
 
                 Spacer(Modifier.height(SlateSpace.s24))
 
-                val instructions = listOf(
+                val instructions = if (storeCheckout) listOf(
+                    "Open your phone's camera and point it at this square.",
+                    "Tap the link to sign in to your Slate account.",
+                    "Keep this screen open — Google Play then asks you to confirm here.",
+                ) else listOf(
                     "Open your phone's camera and point it at this square.",
                     "Tap the link to sign in and pay with Apple Pay, Google Pay, or card.",
                     "Keep this screen open — your TV unlocks automatically.",

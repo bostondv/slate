@@ -35,6 +35,7 @@ profileinstaller = "1.4.1"
 uiautomator = "2.3.0"
 
 [libraries]
+play-billing = { module = "com.android.billingclient:billing", version = "8.3.0" }
 androidx-benchmark-macro = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmark" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }

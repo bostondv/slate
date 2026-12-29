@@ -21,7 +21,12 @@ data class PlanState(
     val price: Price? = null,
     val trialDays: Int? = null,
     val accountUrl: String? = null,
+    /** Play build: the server can verify a Google Play purchase. */
+    val playBilling: Boolean = false,
 )
+
+/** What the server made of a Google Play purchase. */
+enum class PlayClaim { GRANTED, PENDING, INACTIVE, IN_USE, FAILED }
 
 sealed interface AccountState {
     /** [removedRemotely]: this TV was unlinked from the account page; local data is all still here. */
@@ -104,6 +109,10 @@ interface AccountRepository {
     fun dismissLimitPrompt()
     /** False (and sets [limitPrompt]) when the plan's playlist limit is reached. */
     suspend fun canAddPlaylist(): Boolean
+
+    /** The linked account's id, which Google Play is given with a purchase. */
+    fun accountId(): String? = null
+    suspend fun claimPlayPurchase(productId: String, token: String): PlayClaim = PlayClaim.FAILED
 }
 
 /** Static account for previews and UI tests; set the flows to the state you want to see. */

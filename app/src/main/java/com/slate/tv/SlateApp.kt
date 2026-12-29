@@ -180,8 +180,8 @@ class SlateApp : Application(), ImageLoaderFactory {
         appScope.launch { repository.playbackSettings.drop(1).collect { accountRepository.noteLocalChange() } }
     }
 
-    /** Payment rail for Slate Premium (direct Stripe QR now; Play Billing placeholder in Play builds). */
-    val billingProvider: BillingProvider by lazy { createBillingProvider() }
+    /** Payment rail for Slate Premium: Stripe by phone, or Google Play Billing in the Play build. */
+    val billingProvider: BillingProvider by lazy { createBillingProvider(this, accountRepository, appScope) }
 
     /** Direct builds only: a store build is updated by its store. It only tells the viewer. */
     val updateChecker: UpdateChecker? by lazy {
