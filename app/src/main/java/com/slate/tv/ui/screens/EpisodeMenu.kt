@@ -29,13 +29,14 @@ internal fun EpisodeMenu(
     onPlay: () -> Unit,
     onSetWatched: (Boolean) -> Unit,
     onDismiss: () -> Unit,
+    downloadActions: List<MenuAction> = emptyList(),
 ) {
     ActionMenu(
         title = "S${episode.seasonNumber} E${episode.episodeNumber} · ${episode.title}",
         actions = listOf(
             MenuAction("Play", onChoose = onPlay),
             MenuAction(watchedLabel(episode, inOrder)) { onSetWatched(!episode.completed) },
-        ),
+        ) + downloadActions,
         onDismiss = onDismiss,
     )
 }

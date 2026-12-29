@@ -85,7 +85,11 @@ private fun CaptionText(focused: MediaCardModel, modifier: Modifier = Modifier) 
         )
         // On a shelf of dates the date is already under the poster
         val meta = if (focused.dateLabel.isBlank()) focused else focused.copy(dateLabel = "", year = 0)
-        MetaLine(text = cardMeta(meta), rating = focused.rating)
+        val download = rememberTileMark(focused.itemKey)?.status.orEmpty()
+        MetaLine(
+            text = listOf(cardMeta(meta), download).filter { it.isNotBlank() }.joinToString(" · "),
+            rating = focused.rating,
+        )
     }
 }
 

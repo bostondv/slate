@@ -109,8 +109,9 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 | Buttons and focusable cards | `SlateFocusable.kt` | `SlateActionButton`, `SlateFocusableCard` |
 | Screen header with tabs | `SubNavBar.kt` | Uppercase name, quiet count, text tabs |
 | Page scrolling | `CalmScroll.kt` | A page moves only when the focused thing isn't fully in view, and only that far. `RowScroll` gives a sideways row the TV's usual motion back; `holdsSideways` (`SlateFocusable.kt`) keeps Right at the end of a row from jumping to another one |
-| Shelf and its caption line | `ShelfFeed.kt` | One line names the focused card, starting at that card's left edge; its space is always there. Cards carry no text or badges |
+| Shelf and its caption line | `ShelfFeed.kt` | One line names the focused card, starting at that card's left edge; its space is always there. Cards carry no text or badges, except the download mark; the caption names the download state |
 | Cards | `MediaCards.kt` | Poster `112dp` `2:3`; channel card `208dp` `16:9` with logo tile, number and `3dp` red progress; `SizedImage` decodes at card size |
+| Download mark and line | `Downloads.kt` | The one thing drawn on a poster: a small round mark bottom right (queued, downloading, paused, failed, downloaded) and, while unfinished, a progress line in place of the watched line. Failed uses `stateLive` |
 | Picture with words | `HeroStage.kt` | `heroScrim` draws left and bottom scrims in one pass |
 | Rail | `SlateSidebar.kt` | Icons on bare canvas; opens to `216dp` over a scrim |
 | Words for data | `Format.kt` | "2h 46m", "S1 E5", sentence-case row titles |
@@ -119,9 +120,9 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 * **Home:** a Featured banner, then shelves; the banner scrolls away with the page. Updates are one quiet line over the banner.
 * **Movies / Series:** Discover opens with the same kind of banner over shelves. Genres and All are a text list beside a five-column poster grid. Streaming is a text list of services beside that service's page: the same banner over its shelves, then Browse all, which opens the grid.
 * **Featured:** a recent, well rated title the profile hasn't started. The best six take turns, four hours each.
-* **Detail:** full-bleed picture, title, facts, three lines of synopsis, one line of cast, actions; season tabs and episode stills; More like this. Source quality and provider appear only in More sources (bottom panel).
+* **Detail:** full-bleed picture, title, facts, three lines of synopsis, one line of cast, actions; a download button; season tabs, `Download season` / `Next 3 unwatched`, and episode rows (still, number and title, facts, download state); More like this. Source quality and provider appear only in More sources (bottom panel).
 * **Library:** one page of shelves with counts.
-* **Settings:** section names on the left, that section's rows on the right, one line of help for the focused row. A choice list replaces the rows in place. Server addresses are masked.
+* **Settings:** section names on the left, that section's rows on the right, one line of help for the focused row. A choice list replaces the rows in place. Downloads and recording shows one storage bar (downloads, recordings, free) with a legend. Server addresses are masked.
 * **Setup:** QR on the left, title, three steps, address and progress in words on the right.
 * **Profiles:** round avatars; add and edit are two columns (choices, preview), with a colour for everyone and a character for kids. **PIN:** four dots over one row of digits.
 

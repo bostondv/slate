@@ -1,23 +1,9 @@
 package com.slate.tv.ui.screens
 
-import com.slate.tv.domain.CatalogSource
-import com.slate.tv.domain.current
-import com.slate.tv.domain.ChannelGroupModel
 import androidx.activity.compose.BackHandler
-import com.slate.tv.data.update.UpdateChecker
-import com.slate.tv.data.cloud.LinkingState
-import com.slate.tv.data.cloud.PremiumFeature
-import com.slate.tv.data.cloud.SyncStatus
-import com.slate.tv.data.dvr.DvrRepository
-import com.slate.tv.domain.DvrFormatting
-import com.slate.tv.domain.DvrSettings
-import com.slate.tv.ui.components.updateProblem
-import com.slate.tv.data.cloud.AccountState
-import com.slate.tv.data.cloud.AccountRepository
-import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,12 +12,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,27 +33,49 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.BuildConfig
+import com.slate.tv.data.cloud.AccountRepository
+import com.slate.tv.data.cloud.AccountState
+import com.slate.tv.data.cloud.LinkingState
+import com.slate.tv.data.cloud.PremiumFeature
+import com.slate.tv.data.cloud.SyncStatus
 import com.slate.tv.data.db.PlaylistConfigEntity
+import com.slate.tv.data.cloud.allowsFeature
+import com.slate.tv.data.download.DownloadRepository
+import com.slate.tv.data.dvr.DvrRepository
+import com.slate.tv.data.update.UpdateChecker
+import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.ChannelGroupModel
+import com.slate.tv.domain.DvrFormatting
+import com.slate.tv.domain.DvrSettings
 import com.slate.tv.domain.PlaybackSettings
 import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SubtitleSize
 import com.slate.tv.domain.SubtitleStyle
+import com.slate.tv.domain.SyncProgress
+import com.slate.tv.domain.current
 import com.slate.tv.player.SubtitlePreview
 import com.slate.tv.player.hasSeveralRefreshRates
-import com.slate.tv.domain.SyncProgress
+import com.slate.tv.ui.components.GroupHeading
+import com.slate.tv.ui.components.SlateBottomPanel
 import com.slate.tv.ui.components.SlateChoice
 import com.slate.tv.ui.components.SlateChoiceList
 import com.slate.tv.ui.components.SlateConfirmPanel
 import com.slate.tv.ui.components.SlateRow
 import com.slate.tv.ui.components.formatCount
 import com.slate.tv.ui.components.rememberTab
+import com.slate.tv.ui.components.updateProblem
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -78,13 +90,15 @@ enum class SettingsSection(val label: String) {
     PLAYBACK("Playback"),
     SUBTITLES("Subtitles and audio"),
     LIVE_TV("Live TV"),
-    RECORDING("Recording"),
+    RECORDING("Downloads and recording"),
     PROFILES("Profiles and Kids"),
     BACKUP("Backup"),
     ABOUT("About"),
 }
 
 private const val GROUPS_ROW = "groups"
+/** The storage bar's place among the rows; it is not a row and takes no focus. */
+private const val STORAGE_BLOCK = "storage"
 private const val TV_NAME_MAX = 60
 private val TvNames = listOf("Living room", "Bedroom", "Kitchen", "Office", "Den")
 private val ChannelChangeDelays = listOf(100L, 200L, 350L, 500L)
@@ -134,6 +148,7 @@ fun SettingsScreen(
     canOfferPremium: Boolean = false,
     onOpenPremium: (PremiumFeature) -> Unit = {},
     suppressLinkingOverlay: Boolean = false,
+    downloads: DownloadRepository? = null,
     updateChecker: UpdateChecker? = null,
     openAboutInitially: Boolean = false,
     onConsumedOpenAbout: () -> Unit = {},
@@ -171,6 +186,11 @@ fun SettingsScreen(
 
     val dvrSettings = dvr?.settings?.collectAsState()?.value
     val dvrVolumes = dvr?.storageVolumes?.collectAsState()?.value.orEmpty()
+    val recordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
+    val downloadSettings = downloads?.settings?.collectAsState()?.value
+    val downloadRows = downloads?.downloads?.collectAsState(initial = emptyList())?.value.orEmpty()
+    var deletingDownloads by remember { mutableStateOf(false) }
+    val downloadBytes = downloadRows.sumOf { it.bytesDownloaded }
 
     LaunchedEffect(openAboutInitially) {
         if (openAboutInitially) {
@@ -222,7 +242,7 @@ fun SettingsScreen(
         openRowKey = null
     }
     // Put focus back on the row that opened the list
-    val overlayOpen = removing != null || unlinking || addingTv || renamingTv ||
+    val overlayOpen = removing != null || deletingDownloads || unlinking || addingTv || renamingTv ||
         (!suppressLinkingOverlay && linking != null && linking != LinkingState.Idle)
     LaunchedEffect(returnKey, overlayOpen) {
         val key = returnKey ?: return@LaunchedEffect
@@ -544,10 +564,8 @@ fun SettingsScreen(
 
         SettingsSection.RECORDING -> if (dvr != null && dvrSettings != null) {
             val activeVol = dvrVolumes.firstOrNull { it.id == dvrSettings.storageId } ?: dvrVolumes.firstOrNull()
-            val storageLabel = activeVol?.let {
-                val space = if (it.available) DvrFormatting.formatEstimatedHours(it.freeBytes) else "Offline"
-                "${it.label} ($space)"
-            } ?: "TV internal storage"
+            val storageLabel = activeVol?.let { if (it.available) it.label else "${it.label} (Offline)" }
+                ?: "TV internal storage"
             val storageChoices = dvrVolumes.map { vol ->
                 val free = if (vol.available) {
                     "${DvrFormatting.formatBytes(vol.freeBytes)} · ${DvrFormatting.formatEstimatedHours(vol.freeBytes)}"
@@ -557,15 +575,41 @@ fun SettingsScreen(
                 SlateChoice(vol.id, vol.label, free)
             }.ifEmpty { listOf(SlateChoice(DvrSettings.INTERNAL_STORAGE_ID, "TV internal storage")) }
 
+            if (downloads != null && downloadSettings != null) {
+                if (canOfferPremium && plan?.allowsFeature(PremiumFeature.DOWNLOADS) == false) {
+                    rows += SettingRow(
+                        key = "get_premium",
+                        label = "Get Premium",
+                        help = "Downloads already on this TV stay playable. Renew or upgrade to get more.",
+                    ) {
+                        returnKey = "get_premium"
+                        onOpenPremium(PremiumFeature.DOWNLOADS)
+                    }
+                }
+                add(
+                    choice(
+                        "download_network", "Download over", "Which networks downloads may use.",
+                        listOf(true to "Wi-Fi only", false to "Wi-Fi and cellular"), downloadSettings.wifiOnly,
+                    ) { downloads.updateSettings(downloadSettings.copy(wifiOnly = it)) },
+                )
+                add(
+                    choice(
+                        "download_delete_watched", "Delete watched episodes",
+                        "Removes a downloaded episode after you finish it.",
+                        listOf(false to "Off", true to "On"), downloadSettings.deleteWatched,
+                    ) { downloads.updateSettings(downloadSettings.copy(deleteWatched = it)) },
+                )
+            }
+
             rows += SettingRow(
                 key = "dvr_storage",
-                label = "Storage location",
+                label = "Save to",
                 value = storageLabel,
-                help = "Save recordings to this TV, a plugged-in USB/SD drive, or a shared network folder on your Wi-Fi.",
+                help = "Where new downloads and recordings go: this TV, a USB/SD drive, or a network folder.",
             ) { openRowKey = "dvr_storage" }
             choices["dvr_storage"] = OpenChoice(
                 rowKey = "dvr_storage",
-                title = "Storage location",
+                title = "Save to",
                 note = "Plug in a USB drive or SD card, or set up a network folder (SMB) from your phone.",
                 choices = storageChoices,
                 selected = dvrSettings.storageId,
@@ -574,6 +618,21 @@ fun SettingsScreen(
                     closeChoice()
                 },
             )
+
+            rows += SettingRow(key = STORAGE_BLOCK, label = "Storage")
+            if (downloads != null) {
+                rows += SettingRow(
+                    key = "download_delete_all",
+                    label = "Delete all downloads",
+                    value = DvrFormatting.formatBytes(downloadBytes),
+                    help = if (downloadRows.isEmpty()) "Nothing is downloaded." else "Recordings are kept.",
+                ) {
+                    if (downloadRows.isNotEmpty()) {
+                        returnKey = "download_delete_all"
+                        deletingDownloads = true
+                    }
+                }
+            }
 
             rows += SettingRow(
                 key = "dvr_smb",
@@ -772,6 +831,16 @@ fun SettingsScreen(
                                 .verticalScroll(rememberScrollState()),
                         ) {
                             rows.forEach { row ->
+                                if (row.key == STORAGE_BLOCK) {
+                                    val volume = dvrVolumes.firstOrNull { it.id == dvrSettings?.storageId }
+                                        ?: dvrVolumes.firstOrNull()
+                                    StorageBlock(
+                                        downloads = downloads?.let { downloadBytes },
+                                        recordings = recordings.sumOf { it.bytesWritten },
+                                        free = volume?.takeIf { it.available }?.freeBytes,
+                                    )
+                                    return@forEach
+                                }
                                 SlateRow(
                                     label = row.label,
                                     detail = row.value,
@@ -860,7 +929,54 @@ fun SettingsScreen(
 
         if (choosingGroups) ChannelGroupOverlays(ownGroups, repository, ::reloadOwnGroups)
 
-        removing?.let { playlist ->
+        if (deletingDownloads && downloads != null) {
+            SlateConfirmPanel(
+                title = "Delete all downloads?",
+                message = "Every downloaded film and episode leaves this TV. Recordings are kept.",
+                confirmLabel = "Delete",
+                cancelLabel = "Keep",
+                onConfirm = {
+                    scope.launch {
+                        downloads.deleteAll()
+                        dvr?.refreshStorageVolumes()
+                    }
+                    deletingDownloads = false
+                },
+                onDismiss = { deletingDownloads = false },
+            )
+        }
+
+        val withDownloads = removing?.let { source -> downloadRows.count { it.playlistId == source.id } } ?: 0
+        if (removing != null && downloads != null && withDownloads > 0) {
+            val playlist = removing!!
+            fun remove(deleteDownloads: Boolean) {
+                scope.launch {
+                    if (deleteDownloads) downloads.deleteForPlaylist(playlist.id) else downloads.pauseForPlaylist(playlist.id)
+                    repository.deletePlaylist(playlist.id)
+                }
+                removing = null
+            }
+            SlateBottomPanel(onDismiss = { removing = null }) {
+                Column(modifier = Modifier.widthIn(max = 520.dp)) {
+                    SlateChoiceList(
+                        title = "Remove ${playlist.name}?",
+                        choices = listOf(
+                            SlateChoice("cancel", "Cancel"),
+                            SlateChoice("keep", "Remove, keep its downloads"),
+                            SlateChoice(
+                                "delete",
+                                "Remove and delete its downloads",
+                                if (withDownloads == 1) "1 title" else "$withDownloads titles",
+                            ),
+                        ),
+                        selectedKey = null,
+                        onChoose = {
+                            if (it == "cancel") removing = null else remove(deleteDownloads = it == "delete")
+                        },
+                    )
+                }
+            }
+        } else removing?.let { playlist ->
             SlateConfirmPanel(
                 title = "Remove ${playlist.name}?",
                 message = "Its movies, series and channels leave this TV. You can add it again from your phone.",
@@ -873,6 +989,45 @@ fun SettingsScreen(
                 onDismiss = { removing = null },
             )
         }
+    }
+}
+
+/** What downloads and recordings take, against what is free where new ones go. */
+@Composable
+private fun StorageBlock(downloads: Long?, recordings: Long, free: Long?) {
+    val colors = SlateTheme.colors
+    val used = (downloads ?: 0L) + recordings
+    val total = (used + (free ?: 0L)).coerceAtLeast(1L).toFloat()
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = SlateSpace.s14, vertical = SlateSpace.s10)) {
+        GroupHeading(title = "Storage", count = "${DvrFormatting.formatBytes(used)} used")
+        Spacer(Modifier.height(SlateSpace.s10))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .drawBehind {
+                    drawRect(colors.hairlineRail)
+                    val first = size.width * ((downloads ?: 0L) / total)
+                    val second = size.width * (recordings / total)
+                    drawRect(colors.inkPrimary, size = Size(first, size.height))
+                    drawRect(colors.inkMuted, topLeft = Offset(first, 0f), size = Size(second, size.height))
+                },
+        )
+        Spacer(Modifier.height(SlateSpace.s8))
+        Row(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14)) {
+            downloads?.let { Legend(colors.inkPrimary, "Downloads ${DvrFormatting.formatBytes(it)}") }
+            Legend(colors.inkMuted, "Recordings ${DvrFormatting.formatBytes(recordings)}")
+            free?.let { Legend(colors.hairlineRail, "${DvrFormatting.formatBytes(it)} free") }
+        }
+    }
+}
+
+@Composable
+private fun Legend(color: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(color))
+        Spacer(Modifier.width(SlateSpace.s6))
+        Text(text, style = SlateTheme.typography.metaTabular, color = SlateTheme.colors.inkSecondary)
     }
 }
 

@@ -22,6 +22,8 @@ import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.SourceOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,8 +42,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 data class DownloadSettings(
     val wifiOnly: Boolean = true,
-    /** A recording volume id: internal, `usb:<path>` or SMB. */
-    val storageId: String = DvrSettings.INTERNAL_STORAGE_ID,
+    val deleteWatched: Boolean = false,
 )
 
 enum class EnqueueResult { QUEUED, NOT_PREMIUM, UNAVAILABLE }
@@ -77,25 +78,38 @@ class DownloadRepository(
     private val _settings = MutableStateFlow(
         DownloadSettings(
             wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
-            storageId = prefs.getString(KEY_STORAGE, null) ?: DvrSettings.INTERNAL_STORAGE_ID,
+            deleteWatched = prefs.getBoolean(KEY_DELETE_WATCHED, false),
         ),
     )
     val settings: StateFlow<DownloadSettings> = _settings.asStateFlow()
 
     private val conditions = MutableStateFlow(DownloadConditions(wifiOnly = _settings.value.wifiOnly))
 
+    private val source = HttpDownloadSource(
+        client = client,
+        resolve = repository::resolveStreamUrl,
+        release = { repository.releaseStreamUrl(it) },
+        subtitles = repository::sourceSubtitles,
+        openImage = repository::openSourceImage,
+        extrasDir = files::extrasDir,
+        saveRow = { dao.setExtras(it.id, it.posterPath, it.backdropPath, it.subtitlesJson) },
+    )
+
+    private val sizes = ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var sizeProbe: Job? = null
+
+    @Volatile
+    private var playingPlaylist: Long? = null
+
+    /** Downloaded episodes finished in the player, removed once it has let go of them. */
+    private val finished = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+
     private val engine = DownloadEngine(
         dao = dao,
         files = files,
-        source = HttpDownloadSource(
-            client = client,
-            resolve = repository::resolveStreamUrl,
-            release = { repository.releaseStreamUrl(it) },
-            subtitles = repository::sourceSubtitles,
-            openImage = repository::openSourceImage,
-            extrasDir = files::extrasDir,
-            saveRow = { dao.setExtras(it.id, it.posterPath, it.backdropPath, it.subtitlesJson) },
-        ),
+        source = source,
         connectionLimit = ::connectionLimit,
         conditions = conditions,
         scope = scope,
@@ -139,7 +153,76 @@ class DownloadRepository(
         if (hasWork.first()) DownloadBackground.start(context, _settings.value.wifiOnly)
     }
 
-    fun playbackOn(sourceId: String?) = engine.playbackOn(sourceId?.let(::playlistOfSource))
+    fun playbackOn(sourceId: String?) {
+        playingPlaylist = sourceId?.let(::playlistOfSource)
+        if (playingPlaylist != null) sizeProbe?.cancel()
+        engine.playbackOn(playingPlaylist)
+    }
+
+    /**
+     * How big a film's file is, or null when asking isn't safe. Only asks a source with a connection to
+     * spare: a one-connection account is never probed, so looking at a page can't cut off a stream.
+     */
+    suspend fun sizeOf(itemKey: String, sourceIndex: Int): Long? = withContext(Dispatchers.IO) {
+        if (!SAVING_SUPPORTED || !premiumFlow.first()) return@withContext null
+        val request = repository.buildPlaybackRequestForItem(itemKey, sourceIndex, null)
+            ?.takeIf { it.mediaType == MediaType.MOVIE }
+            ?: return@withContext null
+        val option = request.sources.getOrNull(request.initialSourceIndex)?.takeIf { it.streamUrl.isNotBlank() }
+            ?: return@withContext null
+        sizes[option.streamUrl]?.let { return@withContext it }
+        val playlistId = playlistOfSource(option.sourceId) ?: return@withContext null
+        val taken = recordingFlow.first().count { it == playlistId } +
+            dao.getAll().count { it.playlistId == playlistId && it.downloadState == DownloadState.DOWNLOADING } +
+            if (playingPlaylist == playlistId) 1 else 0
+        val limit = connectionLimit(playlistId)
+        if (limit < 2 || taken >= limit) return@withContext null
+        val probe = async {
+            val row = DownloadEntity(
+                itemKey = itemKey,
+                mediaType = MediaType.MOVIE.name,
+                playlistId = playlistId,
+                streamId = "",
+                streamUrl = option.streamUrl,
+                title = "",
+                storageId = DvrSettings.INTERNAL_STORAGE_ID,
+                fileName = "",
+                state = DownloadState.QUEUED.name,
+                createdAtMs = 0,
+            )
+            runCatching {
+                val stream = source.open(row, 0)
+                stream.totalBytes.also { stream.close() }
+            }.getOrDefault(0L)
+        }
+        sizeProbe = probe
+        // Playback cancels the probe, not the caller
+        probe.join()
+        if (probe.isCancelled) return@withContext null
+        probe.await().takeIf { it > 0 }?.also { sizes[option.streamUrl] = it }
+    }
+
+    /** Playback saved its place; past the end of a downloaded episode it may be removed afterwards. */
+    fun noteProgress(itemKey: String, episodeId: String, positionMs: Long, durationMs: Long) {
+        if (episodeId.isEmpty() || durationMs <= 0) return
+        if (positionMs.toDouble() / durationMs >= WATCHED_FRACTION) finished += itemKey to episodeId
+    }
+
+    /** Removes what was finished, only with "Delete watched episodes" on. */
+    suspend fun sweepWatched() {
+        val done = finished.toList().also { finished.removeAll(it.toSet()) }
+        if (!_settings.value.deleteWatched) return
+        done.forEach { (itemKey, episodeId) ->
+            dao.find(itemKey, episodeId)?.takeIf { it.downloadState == DownloadState.DOWNLOADED }?.let { delete(it.id) }
+        }
+    }
+
+    suspend fun deleteAll() = dao.getAll().forEach { delete(it.id) }
+
+    /** For a source being removed while its files stay: nothing more is fetched from it. */
+    suspend fun pauseForPlaylist(playlistId: Long) =
+        dao.getAll().filter { it.playlistId == playlistId && it.downloadState != DownloadState.DOWNLOADED }
+            .forEach { pause(it.id) }
 
     /** Queues a film, or [episode] of a series. Kids profiles only get what they may watch. */
     suspend fun enqueue(itemKey: String, episode: EpisodeModel? = null, sourceIndex: Int = 0): EnqueueResult =
@@ -173,7 +256,8 @@ class DownloadRepository(
                     episodeNumber = request.episodeNumber,
                     posterUrl = request.posterUrl,
                     backdropUrl = request.backdropUrl,
-                    storageId = _settings.value.storageId,
+                    // One "Save to" setting serves recordings and downloads
+                    storageId = smbSettings().storageId,
                     fileName = "${UUID.randomUUID()}.$extension",
                     positionMs = request.startPositionMs,
                     state = DownloadState.QUEUED.name,
@@ -193,7 +277,7 @@ class DownloadRepository(
     suspend fun deleteForPlaylist(playlistId: Long) = engine.deleteForPlaylist(playlistId)
 
     fun updateSettings(next: DownloadSettings) {
-        prefs.edit().putBoolean(KEY_WIFI_ONLY, next.wifiOnly).putString(KEY_STORAGE, next.storageId).apply()
+        prefs.edit().putBoolean(KEY_WIFI_ONLY, next.wifiOnly).putBoolean(KEY_DELETE_WATCHED, next.deleteWatched).apply()
         val networkChanged = next.wifiOnly != _settings.value.wifiOnly
         _settings.value = next
         conditions.update { it.copy(wifiOnly = next.wifiOnly) }
@@ -306,6 +390,7 @@ class DownloadRepository(
 
     private companion object {
         const val KEY_WIFI_ONLY = "wifi_only"
-        const val KEY_STORAGE = "storage_id"
+        const val WATCHED_FRACTION = 0.92
+        const val KEY_DELETE_WATCHED = "delete_watched"
     }
 }

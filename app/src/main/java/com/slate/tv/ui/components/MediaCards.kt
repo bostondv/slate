@@ -155,6 +155,9 @@ private fun Poster(
 ) {
     val colors = SlateTheme.colors
     var imageFailed by remember(card.posterUrl) { mutableStateOf(false) }
+    val mark = rememberTileMark(card.itemKey)
+    // A download's line takes the place of the watched one while it is under way
+    val line = mark?.fraction?.takeIf { it > 0f } ?: card.progressFraction
     val posterReady = rememberLoadedImage(card.posterUrl, 232, 348) != null
 
     SlateFocusableCard(
@@ -169,7 +172,7 @@ private fun Poster(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .progressLine(card.progressFraction, colors.inkPrimary, colors.canvas.copy(alpha = 0.6f), inset = 6.dp),
+                .progressLine(line, colors.inkPrimary, colors.canvas.copy(alpha = 0.6f), inset = 6.dp),
         ) {
             // The title stands in while the poster loads, and for good when there is none
             if (!posterReady) {
@@ -196,6 +199,7 @@ private fun Poster(
                 )
             }
             // Over the picture, so the card is the same size with or without it
+            if (mark != null) DownloadBadgeMark(mark, Modifier.align(Alignment.BottomEnd))
             if (card.isReminded) {
                 Text(
                     text = "Reminded",

@@ -1,6 +1,7 @@
 package com.slate.tv
 
 import com.slate.tv.data.dvr.RECORDING_SUPPORTED
+import com.slate.tv.data.dvr.SAVING_SUPPORTED
 import com.slate.tv.ui.components.HeldScroll
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
                     billingProvider = app.billingProvider,
                     dvr = app.dvrRepository.takeIf { RECORDING_SUPPORTED },
                     updateChecker = app.updateChecker,
+                    downloads = app.downloads.takeIf { SAVING_SUPPORTED },
                 )
             }
         }

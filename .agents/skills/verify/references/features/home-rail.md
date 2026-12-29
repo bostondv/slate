@@ -1,7 +1,7 @@
 # Home & Shelves
 
 ## What exists
-- A Featured banner (picture, title, facts, `Play` and `Details`) above type-pure shelves; it scrolls away with the page. The title stays the same for four hours, then the next of six takes its turn. Cards carry no text; one caption names the focused card, starting at that card's left edge.
+- A Featured banner (picture, title, facts, `Play` and `Details`) above type-pure shelves; it scrolls away with the page. The title stays the same for four hours, then the next of six takes its turn. Cards carry no text (only the download mark and line); one caption names the focused card, starting at that card's left edge.
 - `Popular new` shelves hold only titles that premiered in the last year. `New and well-rated` movies / series rank that year's releases rated 7.2+ (40+ votes) by rating and age, not popularity. `New seasons` holds older series with an episode in the last six months. A shelf with fewer than four titles is left out.
 - `Continue watching` uses the same posters as every other shelf, with a progress line.
 - Sync and sync errors show as one quiet line over the banner that never moves content. While loading, the spinner.
@@ -17,7 +17,7 @@
 - **Initial focus & framing:** Cold start focuses the Hero primary action with 0px layout shift; Hero artwork, title, and focus border are never clipped at the top or left edges.
 - **Direct `Continue Watching` resume:** Clicking any card in `Continue Watching` resumes playback immediately at the saved timestamp (single click to resume), and exiting playback restores focus cleanly to that card with updated progress. Holding OK on the card opens a menu: `Open`, `Mark as watched`, `Remove from Continue Watching`.
 - **Reminded shelves:** after `Continue Watching`, reminded titles that are available or past their release date (`Reminded movies` / `Reminded series`). Not on Kids profiles; dismissing the only card moves focus to the next shelf.
-- **Card menu:** holding OK on a film or series card (Home, Movies, Series, Library, Search) opens it while OK is still down, and letting go does nothing. `Play`/`Resume`, `Save`/`Saved`, mark watched or not, thumbs; a title not out yet gets `Remind me`/`Reminder set`, `Open`, `Save`/`Saved`; a `Reminded` shelf card offers `Dismiss reminder`. `BACK` closes onto the card. When the choice removes the card, its neighbour takes focus (the next shelf when it was the only one), with no jump to the top and no reload flash.
+- **Card menu:** holding OK on a film or series card (Home, Movies, Series, Library, Search) opens it while OK is still down, and letting go does nothing. `Play`/`Resume`, `Save`/`Saved`, mark watched or not, thumbs, and the download actions that apply (series: `Download next 3 unwatched`); a title not out yet gets `Remind me`/`Reminder set`, `Open`, `Save`/`Saved`; a `Reminded` shelf card offers `Dismiss reminder`. `BACK` closes onto the card. When the choice removes the card, its neighbour takes focus (the next shelf when it was the only one), with no jump to the top and no reload flash.
 - **Per-shelf scroll memory:** Scroll right several cards in a shelf, move vertically down 2+ shelves, and return up — the shelf preserves its horizontal position; switching to another top-level destination and returning to Home resets shelf positions cleanly.
 - **Copy & visual polish:** Hero and card synopses truncate cleanly (no double ellipses) and posters/backdrops match real aspect ratios with zero broken placeholders.
 

@@ -29,6 +29,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.slate.tv.data.download.DownloadChoice
+import com.slate.tv.data.download.nextUnwatched
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.SlateRepositoryContract
@@ -134,6 +136,9 @@ fun CardMenuHost(
     }
     val title = (loaded?.takeIf { it.first === target } ?: return).second
     val key = target.card.itemKey
+    val downloads = LocalDownloads.current
+    // Taken as the menu opens, so no row changes under the viewer's thumb
+    val downloadRows = remember(loaded) { downloads?.rowsFor(key).orEmpty() }
 
     fun close(leaves: Boolean, then: suspend () -> Unit = {}) {
         controller.close()
@@ -174,7 +179,30 @@ fun CardMenuHost(
         // A thumbs up changes nothing on screen, so shelves stay as they are
         vote = { mediaType, vote -> change(reload = vote < 0) { repository.setVote(key, mediaType, vote) } },
     )
-    ActionMenu(title = target.card.title, actions = actions, onDismiss = { close(leaves = false) })
+    val downloadActions = if (downloads == null || title == null || title.isUpcoming) {
+        emptyList()
+    } else if (title.mediaType == MediaType.MOVIE) {
+        downloads.choices(downloadRows.firstOrNull()).map { choice ->
+            MenuAction(choice.label) { close(leaves = false) { downloads.perform(choice, key) } }
+        }
+    } else {
+        // A series tile manages its episodes together, and can take the next few
+        val next = MenuAction("Download next 3 unwatched") {
+            close(leaves = false) {
+                val episodes = nextUnwatched(repository.getSeriesEpisodes(key), title.resumeEpisode?.episodeId.orEmpty())
+                downloads.download(key, episodes)
+            }
+        }.takeIf { downloads.premium || downloads.canOffer }
+        listOfNotNull(next) + downloadRows.flatMap { downloads.choices(it) }.distinct()
+            .filter { it != DownloadChoice.DOWNLOAD }
+            .sortedBy { it.ordinal }
+            .map { choice -> MenuAction(choice.label) { close(leaves = false) { downloads.performOnAll(choice, key) } } }
+    }
+    ActionMenu(
+        title = target.card.title,
+        actions = actions + downloadActions,
+        onDismiss = { close(leaves = false) },
+    )
 }
 
 /** The rows for a card. [state] is null for a title Slate can no longer find. */

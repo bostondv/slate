@@ -28,6 +28,9 @@ import com.slate.tv.ui.screens.tvName
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import com.slate.tv.data.update.UpdateChecker
+import com.slate.tv.data.download.DownloadRepository
+import com.slate.tv.ui.components.DownloadsUi
+import com.slate.tv.ui.components.LocalDownloads
 import com.slate.tv.data.cloud.AccountRepository
 import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.BillingProvider
@@ -94,6 +97,7 @@ fun SlateRootApp(
     billingProvider: BillingProvider = remember { DirectQrBillingProvider() },
     dvr: DvrRepository? = null,
     updateChecker: UpdateChecker? = null,
+    downloads: DownloadRepository? = null,
 ) {
     val colors = SlateTheme.colors
     val uiState by viewModel.uiState.collectAsState()
@@ -158,6 +162,21 @@ fun SlateRootApp(
         billingProvider.canOfferUpgrade(plan, isKids = activeProfile?.isKids == true)
     val canRecordDvr = activeProfile?.isKids != true &&
         (plan == null || plan.allowsFeature(PremiumFeature.DVR_RECORDING))
+
+    val downloadsUi = remember(downloads) { downloads?.let { DownloadsUi(it, appUiScope) } }
+    if (downloadsUi != null) {
+        downloadsUi.premium = plan?.allowsFeature(PremiumFeature.DOWNLOADS) != false
+        downloadsUi.canOffer = activeProfile?.isKids != true
+        downloadsUi.onMessage = viewModel::showBanner
+        downloadsUi.onLocked = {
+            if (canOfferPremium) {
+                viewModel.openPremium(PremiumFeature.DOWNLOADS)
+            } else {
+                viewModel.showBanner("Downloads require Slate Premium.")
+            }
+        }
+        LaunchedEffect(downloadsUi) { downloads!!.downloads.collect { downloadsUi.rows = it } }
+    }
 
     val safePlayLive: (String) -> Unit = { channelKey ->
         val conflict = dvr?.tuningConflict(channelKey)
@@ -289,7 +308,10 @@ fun SlateRootApp(
             },
     ) {
         // Lists keep a row of context around the focused one
-        CalmScroll(before = 44.dp, after = 44.dp) { CompositionLocalProvider(LocalCardMenu provides cardMenu) {
+        CalmScroll(before = 44.dp, after = 44.dp) { CompositionLocalProvider(
+            LocalCardMenu provides cardMenu,
+            LocalDownloads provides downloadsUi,
+        ) {
         if (uiState.isBootstrapping) {
             SlateLoadingState(message = "Starting…")
         } else if (uiState.startLocked) {
@@ -467,6 +489,7 @@ fun SlateRootApp(
                             updateChecker = updateChecker,
                             openAboutInitially = openSettingsAbout,
                             onConsumedOpenAbout = { openSettingsAbout = false },
+                            downloads = downloads,
                             openRecordingInitially = openSettingsRecording,
                             onConsumedOpenRecording = { openSettingsRecording = false },
                         )
@@ -719,8 +742,12 @@ fun SlateRootApp(
                 request = activePlayback,
                 playerManager = playerManager,
                 repository = repository,
-                onExit = { viewModel.exitPlayback() },
+                onExit = {
+                    viewModel.exitPlayback()
+                    appUiScope.launch { downloads?.sweepWatched() }
+                },
                 onSaveProgress = { posMs, durMs ->
+                    downloads?.noteProgress(activePlayback.itemKey, activePlayback.episodeId, posMs, durMs)
                     val dvrId = DvrRepository.recordingIdFromItemKey(activePlayback.itemKey)
                     if (dvrId != null && dvr != null) {
                         appUiScope.launch { dvr.updatePlaybackProgress(dvrId, posMs, durMs) }
@@ -728,7 +755,10 @@ fun SlateRootApp(
                         viewModel.savePlaybackProgress(posMs, durMs)
                     }
                 },
-                onPlayNextEpisode = { nextEpisode -> viewModel.playNextEpisode(nextEpisode) },
+                onPlayNextEpisode = { nextEpisode ->
+                    viewModel.playNextEpisode(nextEpisode)
+                    appUiScope.launch { downloads?.sweepWatched() }
+                },
                 onZapChannel = { delta -> viewModel.zapLiveChannel(delta) },
                 channelList = viewModel.channelList,
                 onChannelList = viewModel::updateCachedLiveChannels,
