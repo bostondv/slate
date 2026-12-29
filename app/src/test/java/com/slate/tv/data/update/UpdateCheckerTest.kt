@@ -51,6 +51,14 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `an install with a date version is offered 1_0_0`() = runBlocking {
+        body = { 200 to json(301_000_000, name = "1.0.0") }
+        val checker = checker(installed = 202612271)
+        checker.checkIfDue()
+        assertEquals(AppUpdate(301_000_000, "1.0.0", "getslate.fyi/apk"), checker.available.value)
+    }
+
+    @Test
     fun `the offer goes away once that version is installed`() = runBlocking {
         checker().checkIfDue()
         assertNull(checker(installed = 202612300).available.value)

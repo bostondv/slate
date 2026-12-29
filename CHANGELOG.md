@@ -2,6 +2,17 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v1.0.0 - 2026-12-29
+
+Slate is now 1.0. Version numbers change from dates to 1.0.0 style; updating from an earlier build works as usual.
+
+**New**
+- Search shows a loading spinner while it looks.
+
+**Fixed**
+- Google voice search works properly from the Search screen on Hisense TVs.
+- Removing or refreshing one source no longer takes away titles that another of your sources also has.
+
 ## v2026.12.27 - 2026-12-27
 
 **New**

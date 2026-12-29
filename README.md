@@ -120,7 +120,7 @@ Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## Release
 
-Add a `## vYYYY.MM.DD - YYYY-MM-DD` heading with its notes at the top of [CHANGELOG.md](CHANGELOG.md) and push it to `main`. The heading is also the app's version. Nothing is released until you run:
+Add a `## vMAJOR.MINOR.PATCH - YYYY-MM-DD` heading ([semantic versioning](https://semver.org): patch for fixes, minor for new features, major for breaking changes) with its notes at the top of [CHANGELOG.md](CHANGELOG.md) and push it to `main`. The heading is also the app's version. Nothing is released until you run:
 
 ```bash
 tools/release/release.sh
