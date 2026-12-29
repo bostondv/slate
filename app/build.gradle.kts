@@ -33,6 +33,9 @@ fun envQuoted(key: String, default: String = ""): String {
 // Store the APK is built for: "direct" (default) or "play" (no prices, purchase links or recording)
 val store = providers.gradleProperty("slate.store").orNull ?: "direct"
 require(store == "direct" || store == "play") { "slate.store must be direct or play, not $store" }
+// Saving streams (recording and downloads): on in direct builds, off in Play builds unless -Pslate.saving=on
+val saving = providers.gradleProperty("slate.saving").orNull ?: if (store == "direct") "on" else "off"
+require(saving == "on" || saving == "off") { "slate.saving must be on or off, not $saving" }
 // Where title details come from: "tvdb" is TheTVDB, "tmdb" is TMDB, "none" ships no catalogue, key or address
 val catalogue = providers.gradleProperty("slate.catalogue").orNull ?: "tvdb"
 require(catalogue in listOf("tvdb", "tmdb", "none")) { "slate.catalogue must be tvdb, tmdb or none, not $catalogue" }
@@ -97,6 +100,7 @@ android {
             if (catalogue == "tvdb") envQuoted("TVDB_EPISODES_URL", "https://catalog.getslate.fyi/v1/tvdb/episodes.json.gz") else "\"\"",
         )
         // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
+        buildConfigField("boolean", "SAVING", "${saving == "on"}")
         buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))
         buildConfigField("String", "DEV_XTREAM_USER", envQuoted("XTREME_USER"))
         buildConfigField("String", "DEV_XTREAM_PASS", envQuoted("XTREME_PASSWORD"))
@@ -212,6 +216,9 @@ androidComponents {
         )
         if (store == "direct") {
             variant.sources.manifests.addStaticManifestFile("src/direct/AndroidManifest.xml")
+        }
+        if (saving == "on") {
+            variant.sources.manifests.addStaticManifestFile("src/saving/AndroidManifest.xml")
         }
     }
 }

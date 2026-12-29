@@ -29,6 +29,7 @@
 - **Kids:** channels and titles reachable from the channel row, guide and episode row follow the profile's limits.
 
 ## What usually lies
+- A download holds a source connection too: playback from that source cuts it off before connecting when no slot is free, and it resumes once playback closes. With a free slot (an account allowing 2+) it keeps going.
 - Controls that appear or vanish as tracks and programme data load can leave focus dead; check the focused node after async changes and after closing an overlay.
 - Single-connection providers stall if the previous player is not fully released before the next opens; check logcat on zaps, engine switches and returns from Home.
 - The emulator has one display mode, so real refresh rate switching and the Match frame rate row can't be seen there; it needs a TV.

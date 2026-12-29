@@ -1,6 +1,10 @@
 package com.slate.tv
 
 import com.slate.tv.data.dvr.RECORDING_SUPPORTED
+import com.slate.tv.data.dvr.SAVING_SUPPORTED
+import com.slate.tv.data.download.DownloadRepository
+import com.slate.tv.data.download.isDownloadUrl
+import com.slate.tv.data.download.playlistOfSource
 import com.slate.tv.data.db.getInstance
 import android.app.Application
 import android.provider.Settings
@@ -21,6 +25,9 @@ import com.slate.tv.data.remote.EmbyClient
 import com.slate.tv.data.remote.JellyfinClient
 import com.slate.tv.data.remote.PlexClient
 import com.slate.tv.domain.DvrFormatting
+import com.slate.tv.domain.DvrRecordingStatus
+import com.slate.tv.data.cloud.PremiumFeature
+import com.slate.tv.data.cloud.allowsFeature
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -65,6 +72,10 @@ class SlateApp : Application(), ImageLoaderFactory {
 
     /** Local Live TV DVR recordings, schedules, and storage (internal, USB/SD, SMB LAN). Never started in Play builds. */
     lateinit var dvrRepository: DvrRepository
+        private set
+
+    /** Offline downloads. Never started when [SAVING_SUPPORTED] is off. */
+    lateinit var downloads: DownloadRepository
         private set
 
     private lateinit var coilImageLoader: ImageLoader
@@ -165,13 +176,29 @@ class SlateApp : Application(), ImageLoaderFactory {
                     repository.markSourceFailed(sourceId, errorCode)
                 }
             },
-            resolveStreamUrl = repository::resolveStreamUrl,
-            resolveSubtitles = repository::sourceSubtitles,
+            resolveStreamUrl = { if (isDownloadUrl(it)) downloads.resolvePlayback(it) else repository.resolveStreamUrl(it) },
+            resolveSubtitles = { if (isDownloadUrl(it)) downloads.subtitles(it) else repository.sourceSubtitles(it) },
+            onConnectionUse = { downloads.playbackOn(it) },
             releaseStreamUrl = { repository.releaseStreamUrl(it) },
         )
 
         accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)
         accountRepository.start()
+        downloads = DownloadRepository(
+            context = this,
+            database = database,
+            repository = repository,
+            client = okHttpClient,
+            smbSettings = { dvrRepository.settings.value },
+            premium = accountRepository.plan.map { it.allowsFeature(PremiumFeature.DOWNLOADS) },
+            // Straight from the table, so a new recording takes its connection before it connects
+            recording = database.dvrDao().observeRecordings().map { rows ->
+                rows.filter { it.status == DvrRecordingStatus.RECORDING.name }
+                    .mapNotNull { playlistOfSource(it.channelKey) }
+            },
+            scope = appScope,
+        )
+        if (SAVING_SUPPORTED) downloads.start()
         appScope.launch { updateChecker?.checkIfDue() }
         appScope.launch {
             playerManager.uiState.map { it.isPlaying }.distinctUntilChanged()

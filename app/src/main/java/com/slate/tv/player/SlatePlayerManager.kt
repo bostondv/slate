@@ -1,5 +1,6 @@
 package com.slate.tv.player
 
+import com.slate.tv.data.download.isDownloadUrl
 import com.slate.tv.data.remote.downloadToCache
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
@@ -148,6 +149,8 @@ class SlatePlayerManager(
     private val onSourceFailed: ((sourceId: String, errorCode: Int) -> Unit)? = null,
     private val onLiveChannelDead: ((channelKey: String) -> Unit)? = null,
     private val resolveStreamUrl: suspend (String) -> String = { it },
+    /** Called before a stream connects with its source id, and with null once none is open. */
+    private val onConnectionUse: (String?) -> Unit = {},
     private val resolveSubtitles: suspend (String) -> List<SourceSubtitle> = { emptyList() },
     private val releaseStreamUrl: suspend (String) -> Unit = {},
 ) {
@@ -836,6 +839,7 @@ class SlatePlayerManager(
             runCatching { it.clearMediaItems() }
         }
         vlcFallbackAttemptedForCurrentSource = true
+        onConnectionUse(source.sourceId)
         forgetExternalSubtitle()
         _uiState.update {
             it.copy(
@@ -1124,6 +1128,7 @@ class SlatePlayerManager(
             vlcEngine.stopAndRelease(keepLayout = true)
             teardownPlayerSync()
             releaseHeld()
+            onConnectionUse(null)
             _uiState.update { it.copy(isPlaying = false, isBuffering = false, statusMessage = null) }
         }
     }
@@ -1172,6 +1177,7 @@ class SlatePlayerManager(
             vlcEngine.stopAndRelease()
             teardownPlayerSync()
             releaseHeld()
+            onConnectionUse(null)
             releaseLoudnessEnhancer()
             currentRequest = null
             speed = 1f
@@ -1222,6 +1228,7 @@ class SlatePlayerManager(
             vlcEngine.stopAndRelease()
             teardownPlayerSync()
             releaseHeld()
+            onConnectionUse(null)
             _uiState.value = sessionState()
         }
     }
@@ -1310,6 +1317,7 @@ class SlatePlayerManager(
         playWhenReady: Boolean = true,
     ) {
         playingSinceMs = 0L
+        onConnectionUse(source.sourceId)
         if (honorPreferredEngine && settings.preferVlcEngine && !vlcFallbackAttemptedForCurrentSource) {
             startVlcForSource(source, startPositionMs, "Playing with VLC engine", playWhenReady)
             return
@@ -1341,7 +1349,8 @@ class SlatePlayerManager(
         val previous = heldUrl
         heldUrl = null
         sideSubtitles = emptyList()
-        if (!rawUrl.startsWith("${StalkerClient.SCHEME}://") && MediaSourceUri.parse(rawUrl) == null) {
+        val held = MediaSourceUri.parse(rawUrl) != null || isDownloadUrl(rawUrl)
+        if (!rawUrl.startsWith("${StalkerClient.SCHEME}://") && !held) {
             release(previous)
             lastResolvedUrl = rawUrl
             onReady(rawUrl)
@@ -1358,7 +1367,7 @@ class SlatePlayerManager(
                         .also { if (!job.isActive || inBackground) release(it) }
                 }
                 if (!isActive || inBackground) return@launch
-                if (MediaSourceUri.parse(rawUrl) != null) {
+                if (held) {
                     heldUrl = resolved
                     sideSubtitles = resolveSubtitles(rawUrl)
                 }

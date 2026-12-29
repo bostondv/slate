@@ -4,12 +4,6 @@
     <!-- Direct (non-Play Store) builds only: allows the built-in self-updater to launch the system installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Live TV recording, which Play builds leave out -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
     <application>
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -20,22 +14,5 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_file_paths" />
         </provider>
-
-        <service
-            android:name="com.slate.tv.data.dvr.DvrRecordingService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <receiver
-            android:name="com.slate.tv.data.dvr.DvrAlarmReceiver"
-            android:exported="false" />
-
-        <receiver
-            android:name="com.slate.tv.data.dvr.DvrBootReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
     </application>
 </manifest>

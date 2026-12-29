@@ -61,6 +61,11 @@ enum class PremiumFeature(
         headlineSecond = "FOR LATER.",
         lede = "Upgrade to Slate Premium for DVR recording along with up to 10 TVs, unlimited sources, and encrypted sync.",
     ),
+    DOWNLOADS(
+        headlineTop = "WATCH IT",
+        headlineSecond = "OFFLINE.",
+        lede = "Upgrade to Slate Premium to download films and episodes, along with up to 10 TVs, unlimited sources, and encrypted sync.",
+    ),
     ;
 
     val headline: String get() = "$headlineTop\n$headlineSecond"

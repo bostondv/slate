@@ -523,6 +523,36 @@ class XtreamClient(
         return timezone?.takeIf { it.isNotBlank() }
     }
 
+    /** Streams the account may have open at once (`user_info.max_connections`); null when it doesn't say. */
+    suspend fun getMaxConnections(host: String, username: String, password: String): Int? {
+        val url = (normalizeHost(host) + "/player_api.php").toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("username", username)
+            ?.addQueryParameter("password", password)
+            ?.build()
+            ?.toString() ?: return null
+        var max = 0
+        executeStream(url) { input ->
+            JsonReader(input).use { reader ->
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) return@use
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    if (reader.nextName() == "user_info" && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            if (reader.nextName() == "max_connections") max = reader.nextIntOrZero() else reader.skipValue()
+                        }
+                        reader.endObject()
+                    } else {
+                        reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+        }
+        return max.takeIf { it > 0 }
+    }
+
     private suspend fun fetchCategories(
         host: String,
         username: String,

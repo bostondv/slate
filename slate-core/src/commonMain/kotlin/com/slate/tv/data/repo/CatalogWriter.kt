@@ -122,7 +122,10 @@ class CatalogWriter(private val database: SlateDatabase) {
     suspend fun moveUserData(items: Map<String, String>, channels: Map<String, String>) {
         if (items.isEmpty() && channels.isEmpty()) return
         database.writeTransaction {
-            items.forEach { (old, new) -> titles.move(old, new) }
+            items.forEach { (old, new) ->
+                titles.move(old, new)
+                database.downloadDao().moveItem(old, new)
+            }
             channels.forEach { (old, new) ->
                 syncDao.moveChannelPrefs(old, new)
                 syncDao.dropChannelPrefs(old)

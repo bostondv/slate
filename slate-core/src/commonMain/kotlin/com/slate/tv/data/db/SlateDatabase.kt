@@ -42,8 +42,9 @@ import com.slate.tv.platform.currentTimeMillis
         CustomGroupChannelEntity::class,
         DvrRecordingEntity::class,
         DvrScheduleEntity::class,
+        DownloadEntity::class,
     ],
-    version = 13,
+    version = 14,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
@@ -58,6 +59,7 @@ import com.slate.tv.platform.currentTimeMillis
         AutoMigration(from = 10, to = 11),
         AutoMigration(from = 11, to = 12, spec = SlateDatabase.Migration11To12::class),
         AutoMigration(from = 12, to = 13),
+        AutoMigration(from = 13, to = 14),
     ],
 )
 @ConstructedBy(SlateDatabaseConstructor::class)
@@ -80,6 +82,7 @@ abstract class SlateDatabase : RoomDatabase() {
     abstract fun titleVoteDao(): TitleVoteDao
     abstract fun customGroupDao(): CustomGroupDao
     abstract fun dvrDao(): DvrDao
+    abstract fun downloadDao(): DownloadDao
     abstract fun reminderDao(): ReminderDao
 
     /**

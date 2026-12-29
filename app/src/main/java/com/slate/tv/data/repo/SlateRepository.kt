@@ -2311,6 +2311,7 @@ class SlateRepository(
             seasonNumber, episodeNumber, episodeId, episodeTitle,
             nextEpisode = episodeAfter(itemKey, episodeId),
         )
+        database.downloadDao().setPosition(itemKey, episodeId, positionMs, durationMs)
         reportSourceProgress(itemKey, episodeId, positionMs, durationMs)
     }
 
