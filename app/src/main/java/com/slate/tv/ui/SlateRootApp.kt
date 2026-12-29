@@ -70,7 +70,6 @@ import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.ui.screens.PremiumScreen
 import com.slate.tv.ui.screens.ProfilesScreen
 import com.slate.tv.ui.screens.RecordingConflictPanel
-import com.slate.tv.ui.screens.RecordingsScreen
 import com.slate.tv.ui.screens.SearchScreen
 import com.slate.tv.ui.screens.SettingsScreen
 import com.slate.tv.ui.theme.SlateShapes
@@ -425,6 +424,21 @@ fun SlateRootApp(
                             onOpenDetail = viewModel::openDetail,
                             onPlayVod = onPlayVod,
                             onPlayLive = viewModel::playFavorite,
+                            dvr = dvr,
+                            downloads = downloads,
+                            canRecord = canRecordDvr,
+                            canOfferUpgrade = canOfferPremium,
+                            onUpgrade = { viewModel.openPremium(PremiumFeature.DVR_RECORDING) },
+                            onOpenGuide = {
+                                shellFocus.clear()
+                                viewModel.selectDestination(NavDestination.LIVE_TV)
+                            },
+                            onOpenRecordingSettings = {
+                                openSettingsRecording = true
+                                shellFocus.clear()
+                                viewModel.selectDestination(NavDestination.SETTINGS)
+                            },
+                            onPlayRequest = viewModel::playRequest,
                             lastPlayedKey = uiState.lastPlayedKey,
                             isReturnTarget = activePlayback == null &&
                                 activeDetailKey == null &&
@@ -435,25 +449,6 @@ fun SlateRootApp(
                                 uiState.pinPrompt == null,
                             onConsumeLastPlayedKey = viewModel::clearLastPlayedKey,
                         )
-
-                        NavDestination.RECORDINGS -> if (dvr != null) {
-                            RecordingsScreen(
-                                dvr = dvr,
-                                canRecord = canRecordDvr,
-                                canOfferUpgrade = canOfferPremium,
-                                onUpgrade = { viewModel.openPremium(PremiumFeature.DVR_RECORDING) },
-                                onOpenGuide = {
-                                    shellFocus.clear()
-                                    viewModel.selectDestination(NavDestination.LIVE_TV)
-                                },
-                                onOpenRecordingSettings = {
-                                    openSettingsRecording = true
-                                    shellFocus.clear()
-                                    viewModel.selectDestination(NavDestination.SETTINGS)
-                                },
-                                onPlayRecording = viewModel::playRequest,
-                            )
-                        }
 
                         NavDestination.SETTINGS -> SettingsScreen(
                             repository = repository,
@@ -519,7 +514,6 @@ fun SlateRootApp(
                 showGetPremium = canOfferPremium,
                 onOpenPremium = { viewModel.openPremium(PremiumFeature.GENERAL) },
                 isRecordingActive = hasActiveDvrRecording,
-                showRecordings = dvr != null,
                 railFocusRequester = railFocusRequester,
                 activeProfile = activeProfile,
                 isProfilesActive = uiState.showProfiles,

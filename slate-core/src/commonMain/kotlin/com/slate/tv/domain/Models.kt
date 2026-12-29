@@ -13,7 +13,6 @@ enum class NavDestination(val label: String) {
     MOVIES("Movies"),
     SERIES("Series"),
     LIBRARY("Library"),
-    RECORDINGS("Recordings"),
     SETTINGS("Settings"),
 }
 

@@ -1,7 +1,9 @@
 # Library
 
 ## What exists
-- One page (no tabs) of shelves with counts: continue watching, coming up, reminded, saved, favorite channels and history, all scoped to the active profile. Empty library shows one left-aligned message.
+- **`Saved` tab:** shelves with counts — continue watching, coming up, reminded, saved, favorite channels and history, all scoped to the active profile. Empty shows one left-aligned message. Saved items do not look like downloads.
+- **`Offline` tab:** active recordings and download queue (`Downloading` with progress bars and status), then finished downloads and recordings (`Ready to watch` with count, space used and free). Clicking a download or recording opens its actions (Play/Resume/Watch from start, Pause/Resume/Retry/Cancel/Stop, Delete with confirmation). In Play builds without saving support, Library shows only the `Saved` shelves with no tabs.
+- **`Scheduled` tab:** upcoming and recurring recordings with cancel confirmation. Free users with no saved recordings or downloads see the calm preview; lapsed Premium users keep playing existing files with a `Get Premium` bar.
 - **`Coming up`:** series saved, or watched in the last six months, whose next episode airs within 45 days, or whose new season starts within a year, soonest first (`S23 E7` or `Season 4` over `January 7`). OK opens the show. Hidden when empty.
 - **`Reminded movies` / `Reminded series`:** titles with a reminder, ahead of `Saved`: `Now available`, `Season N is out`, `S2 E5 is out`, `Not added yet` or the date, each with a `Reminded` badge. They stay past the release date until watched or started, dismissed (hold OK, `Dismiss reminder`) or toggled off. Separate from `Saved`. Never shown to Kids.
 

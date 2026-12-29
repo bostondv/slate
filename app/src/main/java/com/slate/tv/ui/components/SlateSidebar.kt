@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
@@ -74,7 +73,6 @@ private val PrimaryDestinations = listOf(
     NavDestination.MOVIES,
     NavDestination.SERIES,
     NavDestination.LIBRARY,
-    NavDestination.RECORDINGS,
 )
 
 /**
@@ -97,7 +95,6 @@ fun SlateSidebarOverlay(
     showGetPremium: Boolean = false,
     onOpenPremium: () -> Unit = {},
     isRecordingActive: Boolean = false,
-    showRecordings: Boolean = true,
 ) {
     val colors = SlateTheme.colors
     val reducedMotion = SlateTheme.isReducedMotion
@@ -151,7 +148,7 @@ fun SlateSidebarOverlay(
             SlateBrandMark(expanded = open)
             Spacer(modifier = Modifier.height(SlateSpace.s10))
 
-            PrimaryDestinations.filter { showRecordings || it != NavDestination.RECORDINGS }.forEach { destination ->
+            PrimaryDestinations.forEach { destination ->
                 val active = !isProfilesActive && destination == activeDestination
                 RailItem(
                     label = destination.label,
@@ -161,7 +158,7 @@ fun SlateSidebarOverlay(
                     onClick = { onSelectDestination(destination) },
                     modifier = if (active) Modifier.focusRequester(railFocusRequester) else Modifier,
                 ) { ink ->
-                    val iconTint = if (destination == NavDestination.RECORDINGS && isRecordingActive && ink != colors.ctaPrimaryInk) {
+                    val iconTint = if (destination == NavDestination.LIBRARY && isRecordingActive && ink != colors.ctaPrimaryInk) {
                         colors.stateLive
                     } else {
                         ink
@@ -340,6 +337,5 @@ private fun NavDestination.iconVector(): ImageVector = when (this) {
     NavDestination.MOVIES -> Icons.Outlined.Movie
     NavDestination.SERIES -> Icons.Outlined.Tv
     NavDestination.LIBRARY -> Icons.Outlined.Bookmarks
-    NavDestination.RECORDINGS -> Icons.Outlined.FiberManualRecord
     NavDestination.SETTINGS -> Icons.Outlined.Settings
 }
