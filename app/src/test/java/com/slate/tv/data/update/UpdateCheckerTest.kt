@@ -107,6 +107,53 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `beta releases are off until chosen, and a beta name is refused on the stable channel`() = runBlocking {
+        body = { 200 to json(410_100_001, name = "1.1.0-beta.1") }
+        val c = checker(installed = 301_000_000)
+        c.checkIfDue()
+        assertFalse(c.uiState.value.betaReleases)
+        assertNull(c.available.value)
+        assertEquals("/app/latest.json", requests.single().url.encodedPath)
+    }
+
+    @Test
+    fun `choosing betas looks at once and is remembered`() = runBlocking {
+        checker(installed = 301_000_000).checkIfDue()
+        body = { 200 to json(410_100_001, name = "1.1.0-beta.1") }
+        val c = checker(installed = 301_000_000)
+        c.setBetaReleases(true)
+        assertEquals("https://www.getslate.fyi/app/beta.json", requests.last().url.toString())
+        assertEquals("1.1.0-beta.1", c.available.value?.versionName)
+        assertFalse(c.uiState.value.isChecking)
+        val restarted = checker(installed = 301_000_000)
+        assertTrue(restarted.uiState.value.betaReleases)
+        assertEquals("1.1.0-beta.1", restarted.available.value?.versionName)
+    }
+
+    @Test
+    fun `a beta install is offered the finished release`() = runBlocking {
+        body = { 200 to json(410_100_099, name = "1.1.0") }
+        val c = checker(installed = 410_100_001)
+        c.setBetaReleases(true)
+        assertEquals("1.1.0", c.available.value?.versionName)
+    }
+
+    @Test
+    fun `turning betas off drops the beta offer, even offline, and tries again at the next start`() = runBlocking {
+        body = { 200 to json(410_100_001, name = "1.1.0-beta.1") }
+        val c = checker(installed = 301_000_000)
+        c.setBetaReleases(true)
+        body = { throw IOException("offline") }
+        c.setBetaReleases(false)
+        assertNull(c.available.value)
+        assertNull(checker(installed = 301_000_000).available.value)
+        body = { 200 to json(410_000_199, name = "1.0.1") }
+        c.checkIfDue()
+        assertEquals("/app/latest.json", requests.last().url.encodedPath)
+        assertEquals("1.0.1", c.available.value?.versionName)
+    }
+
+    @Test
     fun `manual check is rate limited by cooldown`() = runBlocking {
         val c = checker()
         assertTrue(c.checkNow())
@@ -128,9 +175,11 @@ class UpdateCheckerTest {
         val goodSha = MessageDigest.getInstance("SHA-256").digest(fakeApk)
             .joinToString("") { "%02x".format(it) }
         var sumsBody = "$goodSha  slate.apk\n"
+        val asked = mutableListOf<String>()
 
         val dlClient = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             val u = chain.request().url.toString()
+            asked += u
             val payload = if (u.endsWith("SHA256SUMS")) sumsBody.toByteArray() else fakeApk
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
                 .body(payload.toResponseBody("application/octet-stream".toMediaType())).build()
@@ -138,7 +187,11 @@ class UpdateCheckerTest {
 
         val cacheDir = File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "upd-test-${System.nanoTime()}")
         val c = UpdateChecker(dlClient, prefs, 202612230, now = { clock })
-        val verified = c.downloadAndVerifyApk(cacheDir, 202612300)
+        val verified = c.downloadAndVerifyApk(cacheDir, AppUpdate(410_100_001, "1.1.0-beta.1", "getslate.fyi/download"))
+        assertEquals(
+            listOf("https://github.com/bostondv/slate/releases/download/v1.1.0-beta.1/SHA256SUMS", "https://www.getslate.fyi/apk/v1.1.0-beta.1"),
+            asked,
+        )
         assertTrue(verified.isFile)
         assertEquals(fakeApk.size.toLong(), verified.length())
 
@@ -146,12 +199,12 @@ class UpdateCheckerTest {
         sumsBody = "${"0".repeat(64)}  slate.apk\n"
         var threw = false
         try {
-            c.downloadAndVerifyApk(cacheDir, 202612301)
+            c.downloadAndVerifyApk(cacheDir, AppUpdate(410_100_099, "1.1.0", "getslate.fyi/download"))
         } catch (e: IOException) {
             threw = e.message.orEmpty().contains("checksum mismatch", ignoreCase = true)
         }
         assertTrue("Expected checksum mismatch IOException", threw)
-        assertFalse(File(cacheDir, "updates/slate-202612301.apk").exists())
+        assertFalse(File(cacheDir, "updates/slate-410100099.apk").exists())
         cacheDir.deleteRecursively()
     }
 }

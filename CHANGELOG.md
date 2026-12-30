@@ -2,7 +2,7 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
-## v1.1.0 - 2026-12-29
+## v1.1.0-beta.1 - 2026-12-30
 
 Slate now runs on Android phones and tablets, with its own touch layout, alongside your TV.
 
@@ -15,6 +15,7 @@ Slate now runs on Android phones and tablets, with its own touch layout, alongsi
 - Download films and episodes to watch without a connection, with Slate Premium.
 - Library now has Saved, Offline and Scheduled tabs, so downloads and recordings are in one place.
 - Slate opens without a connection and takes you to what you can watch offline.
+- Turn on Beta releases in Settings, About to get new versions early. It is off unless you choose it.
 
 **Changed**
 - Your plan counts devices of any kind. Free covers one device; Premium covers up to 10 and keeps them in sync.

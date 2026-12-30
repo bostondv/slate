@@ -14,7 +14,8 @@ if grep -qxF "v$VERSION" <<<"$RELEASED"; then echo "v$VERSION is already release
 
 printf 'Slate %s\n\n%s\n\n' "$VERSION" "$(tools/release/notes.sh --body)"
 [ "${1:-}" = --check ] && { echo "Ready. Run it without --check to release."; exit 0; }
-read -r -p "Publish this to everyone? [y/N] " answer
+WHO=everyone; case $VERSION in *-beta.*) WHO="people on beta releases" ;; esac
+read -r -p "Publish this to $WHO? [y/N] " answer
 [ "$answer" = y ] || { echo "Nothing released"; exit 1; }
 
 latest() { gh run list --repo "$REPO" --workflow release.yml --event workflow_dispatch --commit "$COMMIT" -L 1 --json databaseId --jq '.[0].databaseId // 0'; }

@@ -128,6 +128,8 @@ tools/release/release.sh
 
 It shows the notes and asks first. Then the [Release workflow](.github/workflows/release.yml) runs the checks, builds and signs the app, and publishes a GitHub release with those notes, the APK and its checksum. Add `--check` to only see whether it's ready.
 
+For a beta, use a heading like `## v1.2.0-beta.1 - YYYY-MM-DD` and run the same command. It becomes a GitHub prerelease, offered only to people who turned on Settings, About, Beta releases or used the beta link on the download page. For the next beta, change that heading to `-beta.2`; to finish, change it to `v1.2.0`, which everyone gets, beta users included. A beta is optional.
+
 To build and publish from your own machine instead, run `tools/release/build.sh`, then `tools/release/publish.sh`. The signing key is never in the repo. Without it you can still build the app, signed with your local debug key.
 
 ## Find your way around

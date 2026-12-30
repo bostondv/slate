@@ -42,11 +42,12 @@ require(catalogue in listOf("tvdb", "tmdb", "none")) { "slate.catalogue must be 
 val seedNames = mapOf("tmdb" to listOf("catalog_seed.json"), "tvdb" to listOf("catalog_seed_tvdb.json", "ratings_seed.json", "extras_seed.json", "episodes_seed.json"))
 val ownSeedNames = seedNames[catalogue].orEmpty()
 
-// The newest "## vMAJOR.MINOR.PATCH" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
-val releaseVersion: List<Int> = providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.get()
-    .let { Regex("""^## v(\d+\.\d+\.\d+)(?![\d.])""", RegexOption.MULTILINE).find(it) ?: error("CHANGELOG.md has no version heading") }
-    .groupValues[1].split(".").map(String::toInt)
-require(releaseVersion[0] in 1..999 && releaseVersion[1] < 1000 && releaseVersion[2] < 1000) { "Version ${releaseVersion.joinToString(".")} is out of range" }
+// The newest "## vMAJOR.MINOR.PATCH" or "-beta.N" heading in CHANGELOG.md is the app's version, so tags, notes and builds agree.
+val releaseMatch: MatchResult = providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.get()
+    .let { Regex("""^## v((\d+\.\d+\.\d+)(?:-beta\.(\d+))?)(?=\s|$)""", RegexOption.MULTILINE).find(it) ?: error("CHANGELOG.md has no version heading") }
+val releaseVersion: List<Int> = releaseMatch.groupValues[2].split(".").map(String::toInt)
+val releaseBeta: Int? = releaseMatch.groupValues[3].toIntOrNull()
+require(releaseVersion[0] in 1..99 && releaseVersion[1] < 100 && releaseVersion[2] < 1000 && (releaseBeta ?: 1) in 1..98) { "Version ${releaseMatch.groupValues[1]} is out of range" }
 
 // Release signing lives outside git: SLATE_SIGNING_DIR, or .slate-signing beside the repo.
 val signingDir = file(System.getenv("SLATE_SIGNING_DIR") ?: rootProject.file("../.slate-signing"))
@@ -66,9 +67,10 @@ android {
         applicationId = "com.slate.tv"
         minSdk = 26
         targetSdk = 36
-        // 1.2.3 becomes 301002003. The 300000000 keeps every version above the old date codes (up to 202612271)
-        versionCode = releaseVersion.let { (major, minor, patch) -> 300_000_000 + major * 1_000_000 + minor * 1_000 + patch }
-        versionName = releaseVersion.joinToString(".")
+        // 1.2.3 becomes 410200399 and 1.2.3-beta.4 becomes 410200304, so a release is above its betas.
+        // The 400000000 keeps every version above the older codes (up to 301001000)
+        versionCode = releaseVersion.let { (major, minor, patch) -> 400_000_000 + major * 10_000_000 + minor * 100_000 + patch * 100 + (releaseBeta ?: 99) }
+        versionName = releaseMatch.groupValues[1]
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "TMDB_API_KEY", if (catalogue == "tmdb") envQuoted("TMDB_API_KEY") else "\"\"")

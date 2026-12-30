@@ -734,6 +734,13 @@ fun SettingsScreen(
                         scope.launch { updateChecker.checkNow() }
                     }
                 }
+                add(
+                    choice(
+                        "beta_releases", "Beta releases",
+                        "New versions early. They can have bugs. You still get each finished release.",
+                        listOf(false to "Off", true to "On"), updateState?.betaReleases == true,
+                    ) { if (updateState?.isDownloading != true) scope.launch { updateChecker.setBetaReleases(it) } },
+                )
             }
             rows += SettingRow(
                 key = "details",

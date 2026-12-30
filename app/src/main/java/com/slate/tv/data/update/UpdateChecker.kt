@@ -31,6 +31,7 @@ data class AppUpdate(val versionCode: Int, val versionName: String, val address:
 
 data class UpdateUiState(
     val available: AppUpdate? = null,
+    val betaReleases: Boolean = false,
     val isChecking: Boolean = false,
     val isDownloading: Boolean = false,
     val downloadProgress: Float? = null,
@@ -40,17 +41,16 @@ data class UpdateUiState(
 /**
  * Direct-build (non-Play Store) updater:
  * - Auto-checks `getslate.fyi/app/latest.json` at most once per 24h (`checkIfDue`).
+ * - With beta releases on (`setBetaReleases`, off by default), asks `beta.json` instead: the newest version of
+ *   either kind, so a stable release replaces the betas before it.
  * - Supports a rate-limited manual check (`checkNow`, 60s cooldown).
- * - Downloads `slate.apk`, verifies its SHA-256 against `SHA256SUMS`, and hands the verified
+ * - Downloads that version's `slate.apk`, verifies its SHA-256 against its `SHA256SUMS`, and hands the verified
  *   APK to Android's system package installer via `FileProvider`.
  */
 class UpdateChecker(
     client: OkHttpClient,
     private val prefs: SharedPreferences,
     private val installedVersionCode: Int,
-    private val endpoint: HttpUrl = ENDPOINT,
-    private val apkUrl: HttpUrl = APK_URL,
-    private val checksumUrl: HttpUrl = CHECKSUM_URL,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val http = client.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
@@ -68,8 +68,24 @@ class UpdateChecker(
     private val _available = MutableStateFlow(remembered())
     val available: StateFlow<AppUpdate?> = _available.asStateFlow()
 
-    private val _uiState = MutableStateFlow(UpdateUiState(available = _available.value))
+    private val _uiState = MutableStateFlow(UpdateUiState(available = _available.value, betaReleases = wantsBeta()))
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
+
+    /** Turns beta releases on or off and looks again at once, as the last answer was for the other choice. */
+    suspend fun setBetaReleases(on: Boolean) {
+        if (on == wantsBeta()) return
+        prefs.edit().putBoolean(KEY_BETA, on).apply()
+        _uiState.update { it.copy(betaReleases = on, isChecking = true, statusMessage = null) }
+        checkMutex.withLock {
+            prefs.edit().remove(KEY_CODE).remove(KEY_NAME).remove(KEY_ADDRESS).remove(KEY_CHECKED_AT).apply()
+            showRemembered()
+            withContext(Dispatchers.IO) { fetch() }?.let {
+                prefs.edit().putLong(KEY_CHECKED_AT, now()).apply()
+                saveAnswer(it)
+            }
+            _uiState.update { it.copy(isChecking = false) }
+        }
+    }
 
     /** Safe to call on every start. Any failure keeps the last answer and is tried again the next day. */
     suspend fun checkIfDue() = checkMutex.withLock {
@@ -144,7 +160,7 @@ class UpdateChecker(
         }
         val apkFile = try {
             withContext(Dispatchers.IO) {
-                downloadAndVerifyApk(context.cacheDir, update.versionCode)
+                downloadAndVerifyApk(context.cacheDir, update)
             }
         } catch (e: CancellationException) {
             throw e
@@ -172,8 +188,9 @@ class UpdateChecker(
         }
     }
 
-    internal fun downloadAndVerifyApk(cacheDir: File, targetVersionCode: Int): File {
-        val expectedSha = fetchExpectedSha256()
+    internal fun downloadAndVerifyApk(cacheDir: File, update: AppUpdate): File {
+        val targetVersionCode = update.versionCode
+        val expectedSha = fetchExpectedSha256(update)
             ?: throw IOException("Couldn't verify the update checksum. Try again later.")
 
         val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
@@ -189,7 +206,7 @@ class UpdateChecker(
         partial.delete()
 
         val req = Request.Builder()
-            .url(apkUrl)
+            .url("https://www.getslate.fyi/apk/v${update.versionName}")
             .header("User-Agent", "Slate")
             .get()
             .build()
@@ -243,8 +260,9 @@ class UpdateChecker(
         return targetFile
     }
 
-    private fun fetchExpectedSha256(): String? = try {
-        http.newCall(Request.Builder().url(checksumUrl).header("User-Agent", "Slate").build()).execute().use { resp ->
+    private fun fetchExpectedSha256(update: AppUpdate): String? = try {
+        val url = "https://github.com/bostondv/slate/releases/download/v${update.versionName}/SHA256SUMS"
+        http.newCall(Request.Builder().url(url).header("User-Agent", "Slate").build()).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val text = resp.body?.source()?.takeIf { !it.request(MAX_BYTES + 1) }?.readUtf8() ?: return null
             parseSha256Sums(text)
@@ -290,10 +308,16 @@ class UpdateChecker(
             .putString(KEY_NAME, answer.versionName)
             .putString(KEY_ADDRESS, answer.address)
             .apply()
+        showRemembered()
+    }
+
+    private fun showRemembered() {
         val next = remembered()
         _available.value = next
         _uiState.update { it.copy(available = next) }
     }
+
+    private fun wantsBeta() = prefs.getBoolean(KEY_BETA, false)
 
     private fun remembered(): AppUpdate? {
         val code = prefs.getInt(KEY_CODE, 0)
@@ -301,10 +325,10 @@ class UpdateChecker(
         return AppUpdate(code, prefs.getString(KEY_NAME, null) ?: return null, prefs.getString(KEY_ADDRESS, null) ?: return null)
     }
 
-    private fun fetch(): AppUpdate? = try {
-        http.newCall(Request.Builder().url(endpoint).header("User-Agent", "Slate").build()).execute().use { response ->
+    private fun fetch(beta: Boolean = wantsBeta()): AppUpdate? = try {
+        http.newCall(Request.Builder().url(if (beta) BETA_ENDPOINT else ENDPOINT).header("User-Agent", "Slate").build()).execute().use { response ->
             if (!response.isSuccessful) return null
-            parse(response.body?.source()?.takeIf { !it.request(MAX_BYTES + 1) }?.readUtf8() ?: return null)
+            parse(response.body?.source()?.takeIf { !it.request(MAX_BYTES + 1) }?.readUtf8() ?: return null, beta)
         }
     } catch (e: CancellationException) {
         throw e
@@ -327,27 +351,28 @@ class UpdateChecker(
 
     companion object {
         private val ENDPOINT = "https://www.getslate.fyi/app/latest.json".toHttpUrl()
-        private val APK_URL = "https://www.getslate.fyi/apk".toHttpUrl()
-        private val CHECKSUM_URL = "https://github.com/bostondv/slate/releases/latest/download/SHA256SUMS".toHttpUrl()
+        private val BETA_ENDPOINT = "https://www.getslate.fyi/app/beta.json".toHttpUrl()
         private const val INTERVAL_MS = 24 * 60 * 60 * 1000L
         internal const val MANUAL_COOLDOWN_MS = 60 * 1000L
         private const val MAX_BYTES = 8_192L
         private const val KEY_CHECKED_AT = "update_checked_at"
         private const val KEY_MANUAL_CHECKED_AT = "update_manual_checked_at"
+        private const val KEY_BETA = "update_beta"
         private const val KEY_CODE = "update_version_code"
         private const val KEY_NAME = "update_version_name"
         private const val KEY_ADDRESS = "update_address"
         private val VERSION_NAME = Regex("""\d{1,4}(\.\d{1,4}){1,3}""")
+        private val BETA_NAME = Regex("""\d{1,3}\.\d{1,3}\.\d{1,3}-beta\.\d{1,2}""")
         private val ADDRESS = Regex("""getslate\.fyi(/[a-z0-9-]{1,24})?""")
         private val SHA256_LINE = Regex("""^([0-9a-fA-F]{64})\s+\*?slate\.apk$""")
 
         /** Shown on the TV as is, so anything that isn't a plain version and a getslate.fyi address is dropped. */
-        internal fun parse(json: String): AppUpdate? {
+        internal fun parse(json: String, beta: Boolean = false): AppUpdate? {
             val body = JSONObject(json)
             val code = body.optInt("version_code", 0)
             val name = body.optString("version_name")
             val address = body.optString("address")
-            return AppUpdate(code, name, address).takeIf { code > 0 && VERSION_NAME.matches(name) && ADDRESS.matches(address) }
+            return AppUpdate(code, name, address).takeIf { code > 0 && (VERSION_NAME.matches(name) || beta && BETA_NAME.matches(name)) && ADDRESS.matches(address) }
         }
 
         internal fun parseSha256Sums(text: String): String? = text.lineSequence()

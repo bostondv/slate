@@ -579,6 +579,11 @@ internal fun AboutSection(env: TouchEnv) {
                 if (updates?.isChecking != true && updates?.isDownloading != true) scope.launch { checker.checkNow() }
             },
         )
+        SettingsSwitch(
+            "Beta releases", updates?.betaReleases == true,
+            { if (updates?.isDownloading != true) scope.launch { checker.setBetaReleases(it) } },
+            "New versions early. They can have bugs. You still get each finished release.",
+        )
     }
     SettingsRow(
         label = "Movie and show details",
