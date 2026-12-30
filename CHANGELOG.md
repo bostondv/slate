@@ -2,7 +2,7 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
-## v1.1.0-beta.1 - 2026-12-30
+## v1.1.0-beta.2 - 2026-12-30
 
 Slate now runs on Android phones and tablets, with its own touch layout, alongside your TV.
 
@@ -20,6 +20,8 @@ Slate now runs on Android phones and tablets, with its own touch layout, alongsi
 **Changed**
 - Your plan counts devices of any kind. Free covers one device; Premium covers up to 10 and keeps them in sync.
 - A Kids profile only sees its own downloads and recordings.
+- Anything that needs Slate Premium now shows a small lock, on TV, phone and tablet. Choose it to see what Premium adds.
+- On the free plan, TV now shows where downloads are, with that lock, instead of hiding them.
 
 **Fixed**
 - Down from the Movies and Series tabs reaches Discover again.
