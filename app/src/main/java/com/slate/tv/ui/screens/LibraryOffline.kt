@@ -26,10 +26,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +75,7 @@ import com.slate.tv.ui.components.SlateActionRow
 import com.slate.tv.ui.components.SlateBottomPanel
 import com.slate.tv.ui.components.SlateConfirmPanel
 import com.slate.tv.ui.components.SlateEmptyState
+import com.slate.tv.ui.components.LocalFocusMemory
 import com.slate.tv.ui.components.SlateFocusableCard
 import com.slate.tv.ui.components.SlateRgbBar
 import com.slate.tv.ui.components.SlateRow
@@ -122,17 +126,24 @@ internal fun buildOfflineStorageSummary(
     ).joinToString(" · ")
 }
 
-private fun buildReadySummary(
-    count: Int,
+/** What the "Ready to watch" shelf holds. */
+private fun List<DvrRecordingModel>.finished() = filter { !it.isRecording }
+
+@JvmName("finishedDownloads")
+private fun List<DownloadEntity>.finished() = filter { it.downloadState == DownloadState.DOWNLOADED }
+
+internal fun buildReadySummary(
     recordings: List<DvrRecordingModel>,
     downloads: List<DownloadEntity>,
     activeVolume: DvrStorageVolume?,
 ): String {
-    val usedBytes = recordings.sumOf { it.bytesWritten } + downloads.sumOf { it.bytesDownloaded }
+    val finishedRecordings = recordings.finished()
+    val finishedDownloads = downloads.finished()
+    val usedBytes = finishedRecordings.sumOf { it.bytesWritten } + finishedDownloads.sumOf { it.bytesDownloaded }
     val freeText = activeVolume?.let { "${DvrFormatting.formatBytes(it.freeBytes)} free" }.orEmpty()
     val kindLabel = activeVolume?.kind?.takeIf { it != DvrStorageKind.INTERNAL }?.label.orEmpty()
     return listOfNotNull(
-        formatCount(count),
+        formatCount(finishedRecordings.size + finishedDownloads.size),
         DvrFormatting.formatBytes(usedBytes).takeIf { usedBytes > 0L },
         freeText.takeIf { it.isNotBlank() },
         kindLabel.takeIf { it.isNotBlank() },
@@ -169,6 +180,25 @@ internal fun LibraryOfflineTab(
     var actionForRecording by remember { mutableStateOf<DvrRecordingModel?>(null) }
     var actionForDownload by remember { mutableStateOf<DownloadEntity?>(null) }
     var confirmDeleteRecording by remember { mutableStateOf<DvrRecordingModel?>(null) }
+    // Taken as a menu opens: when it closes, Compose would otherwise park focus on the Library's tabs
+    val focusMemory = LocalFocusMemory.current
+    var returnFocus by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val menuOpen = actionForRecording != null || actionForDownload != null || confirmDeleteRecording != null
+    LaunchedEffect(menuOpen) {
+        val back = returnFocus
+        if (menuOpen || back == null) return@LaunchedEffect
+        withFrameNanos { }
+        back()
+        returnFocus = null
+    }
+    val openRecordingMenu = { rec: DvrRecordingModel ->
+        returnFocus = focusMemory?.bookmark()
+        actionForRecording = rec
+    }
+    val openDownloadMenu = { row: DownloadEntity ->
+        returnFocus = focusMemory?.bookmark()
+        actionForDownload = row
+    }
 
     val queueItems = remember(recordings, downloads) {
         val activeRecs = recordings.filter { it.isRecording }.map { OfflineQueueItem.Recording(it) }
@@ -180,12 +210,8 @@ internal fun LibraryOfflineTab(
     }
 
     val readyItems = remember(recordings, downloads) {
-        val finishedDownloads = downloads
-            .filter { it.downloadState == DownloadState.DOWNLOADED }
-            .map { OfflineReadyItem.Download(it) }
-        val finishedRecs = recordings
-            .filter { !it.isRecording }
-            .map { OfflineReadyItem.Recording(it) }
+        val finishedDownloads = downloads.finished().map { OfflineReadyItem.Download(it) }
+        val finishedRecs = recordings.finished().map { OfflineReadyItem.Recording(it) }
         finishedDownloads + finishedRecs
     }
 
@@ -202,8 +228,8 @@ internal fun LibraryOfflineTab(
         return
     }
 
-    val readySummary = remember(readyItems.size, recordings, downloads, activeVolume) {
-        buildReadySummary(readyItems.size, recordings, downloads, activeVolume)
+    val readySummary = remember(recordings, downloads, activeVolume) {
+        buildReadySummary(recordings, downloads, activeVolume)
     }
     val rowState = rememberLazyListState()
     val focusedReady = remember { mutableStateOf<OfflineReadyItem?>(null) }
@@ -243,7 +269,7 @@ internal fun LibraryOfflineTab(
                             thumbnailUrl = item.model.channelLogoUrl,
                             isLiveRecording = true,
                             progressFraction = null,
-                            onClick = { actionForRecording = item.model },
+                            onClick = { openRecordingMenu(item.model) },
                             modifier = Modifier.padding(
                                 start = SlateSize.edgeStart - SlateSpace.s14,
                                 end = SlateSize.edgeEnd,
@@ -262,7 +288,7 @@ internal fun LibraryOfflineTab(
                                 progressFraction = row.fraction?.takeIf {
                                     row.downloadState == DownloadState.DOWNLOADING || row.downloadState == DownloadState.PAUSED
                                 },
-                                onClick = { actionForDownload = row },
+                                onClick = { openDownloadMenu(row) },
                                 modifier = Modifier.padding(
                                     start = SlateSize.edgeStart - SlateSpace.s14,
                                     end = SlateSize.edgeEnd,
@@ -301,14 +327,14 @@ internal fun LibraryOfflineTab(
                                     when (item) {
                                         is OfflineReadyItem.Download -> OfflineDownloadPosterCard(
                                             row = item.entity,
-                                            onClick = { actionForDownload = item.entity },
+                                            onClick = { openDownloadMenu(item.entity) },
                                             onFocusChanged = { focused ->
                                                 if (focused) focusedReady.value = item
                                             },
                                         )
                                         is OfflineReadyItem.Recording -> OfflineRecordingPosterCard(
                                             rec = item.model,
-                                            onClick = { actionForRecording = item.model },
+                                            onClick = { openRecordingMenu(item.model) },
                                             onFocusChanged = { focused ->
                                                 if (focused) focusedReady.value = item
                                             },
@@ -363,57 +389,60 @@ internal fun LibraryOfflineTab(
             }
         }
 
-        actionForRecording?.let { rec ->
-            RecordingActionPanel(
-                recording = rec,
-                onPlay = {
-                    actionForRecording = null
-                    onPlayRecording(rec)
-                },
-                onStop = {
-                    actionForRecording = null
-                    onStopRecording(rec)
-                },
-                onDelete = {
-                    actionForRecording = null
-                    confirmDeleteRecording = rec
-                },
-                onDismiss = { actionForRecording = null },
-            )
-        }
+        // A menu's buttons must not become the place focus returns to
+        CompositionLocalProvider(LocalFocusMemory provides null) {
+            actionForRecording?.let { rec ->
+                RecordingActionPanel(
+                    recording = rec,
+                    onPlay = {
+                        actionForRecording = null
+                        onPlayRecording(rec)
+                    },
+                    onStop = {
+                        actionForRecording = null
+                        onStopRecording(rec)
+                    },
+                    onDelete = {
+                        actionForRecording = null
+                        confirmDeleteRecording = rec
+                    },
+                    onDismiss = { actionForRecording = null },
+                )
+            }
 
-        actionForDownload?.let { row ->
-            DownloadActionPanel(
-                row = row,
-                canOfferResume = canRecord || canOfferUpgrade,
-                onPlay = {
-                    actionForDownload = null
-                    onPlayDownload(row)
-                },
-                onOpenDetail = {
-                    actionForDownload = null
-                    onOpenDetail(row.itemKey)
-                },
-                onChoice = { choice ->
-                    actionForDownload = null
-                    onDownloadChoice(row, choice)
-                },
-                onDismiss = { actionForDownload = null },
-            )
-        }
+            actionForDownload?.let { row ->
+                DownloadActionPanel(
+                    row = row,
+                    canOfferResume = canRecord || canOfferUpgrade,
+                    onPlay = {
+                        actionForDownload = null
+                        onPlayDownload(row)
+                    },
+                    onOpenDetail = {
+                        actionForDownload = null
+                        onOpenDetail(row.itemKey)
+                    },
+                    onChoice = { choice ->
+                        actionForDownload = null
+                        onDownloadChoice(row, choice)
+                    },
+                    onDismiss = { actionForDownload = null },
+                )
+            }
 
-        confirmDeleteRecording?.let { rec ->
-            SlateConfirmPanel(
-                title = "Delete ${rec.title}?",
-                message = "The recorded video file (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be removed from ${rec.storageKind.label}.",
-                confirmLabel = "Delete",
-                cancelLabel = "Keep",
-                onConfirm = {
-                    onDeleteRecording(rec)
-                    confirmDeleteRecording = null
-                },
-                onDismiss = { confirmDeleteRecording = null },
-            )
+            confirmDeleteRecording?.let { rec ->
+                SlateConfirmPanel(
+                    title = "Delete ${rec.title}?",
+                    message = "The recorded video file (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be removed from ${rec.storageKind.label}.",
+                    confirmLabel = "Delete",
+                    cancelLabel = "Keep",
+                    onConfirm = {
+                        onDeleteRecording(rec)
+                        confirmDeleteRecording = null
+                    },
+                    onDismiss = { confirmDeleteRecording = null },
+                )
+            }
         }
     }
 }
