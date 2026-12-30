@@ -302,7 +302,6 @@ fun ShelfRowSection(
     }
 }
 
-
 internal fun updateProblem(error: String?): String =
     error.orEmpty().let { if (it.startsWith("Couldn't")) it else "Couldn't update: $it" }
 
