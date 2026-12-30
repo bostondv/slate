@@ -27,13 +27,14 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,16 +97,17 @@ internal fun TouchGuideGrid(
     val scope = rememberCoroutineScope()
     val reducedMotion = SlateTheme.isReducedMotion
     fun px(ms: Long) = with(density) { offsetOf(ms, span).roundToPx() }
-    // Opens on the current half hour. Kept as time from it: pixels mean another time once the density changes, as on unfolding
+    // Opens on the current half hour. Kept as hours from it: pixels mean another time once the density changes, as on unfolding
     val anchorPx = px(span.anchorMs)
     val hourPx = with(density) { PER_HOUR.toPx() }
-    val saver = remember(anchorPx, hourPx) {
-        Saver<ScrollState, Float>(
-            save = { (it.value - anchorPx) / hourPx },
-            restore = { hours -> ScrollState((anchorPx + hours * hourPx).roundToInt().coerceAtLeast(0)) },
-        )
+    var hoursFromAnchor by rememberSaveable(span) { mutableFloatStateOf(0f) }
+    val hScroll = remember(span, density) {
+        val hours = Snapshot.withoutReadObservation { hoursFromAnchor }
+        ScrollState((anchorPx + hours * hourPx).roundToInt().coerceAtLeast(0))
     }
-    val hScroll = rememberSaveable(span, saver = saver) { ScrollState(anchorPx) }
+    LaunchedEffect(hScroll) {
+        snapshotFlow { hScroll.value }.collect { hoursFromAnchor = (it - anchorPx) / hourPx }
+    }
     var viewportPx by remember { mutableIntStateOf(0) }
     val visible = remember(hScroll, span, density) {
         derivedStateOf {
