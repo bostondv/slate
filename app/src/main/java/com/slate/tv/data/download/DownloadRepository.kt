@@ -13,12 +13,15 @@ import com.slate.tv.data.dvr.SmbPlaybackProxy
 import com.slate.tv.data.remote.SmbjShares
 import com.slate.tv.data.remote.XtreamClient
 import com.slate.tv.data.repo.SlateRepository
+import com.slate.tv.data.sees
 import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.data.source.SourceSubtitle
+import com.slate.tv.data.visibleTo
 import com.slate.tv.domain.DvrSettings
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SourceOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +31,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -110,7 +115,7 @@ class DownloadRepository(
     private var playingPlaylist: Long? = null
 
     /** Downloaded episodes finished in the player, removed once it has let go of them. */
-    private val finished = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+    private val finished = ConcurrentHashMap.newKeySet<Triple<String, String, Long>>()
 
     private val engine = DownloadEngine(
         dao = dao,
@@ -129,11 +134,19 @@ class DownloadRepository(
         )
     }
 
-    val downloads: Flow<List<DownloadEntity>> = dao.observeAll()
-    val bytesUsed: Flow<Long> = dao.observeBytesUsed()
+    private val everyDownload = dao.observeAll()
+
+    /** The downloads the active profile sees. */
+    val downloads: Flow<List<DownloadEntity>> =
+        everyDownload.visibleTo(repository.activeProfile) { it.ownerProfileId }
+
+    /** For the notification, which follows the whole queue and names only what the profile sees. */
+    val notices: Flow<DownloadNotice> = combine(everyDownload, repository.activeProfile) { rows, profile ->
+        downloadNotice(rows) { profile?.sees(it) == true }
+    }
 
     /** Whether anything still has to transfer, now or once a connection or network is free. */
-    val hasWork: Flow<Boolean> = downloads.map { rows -> rows.any { it.wantsToRun && it.downloadPause != DownloadPause.PREMIUM } }
+    val hasWork: Flow<Boolean> = everyDownload.map { rows -> rows.any { it.wantsToRun && it.downloadPause != DownloadPause.PREMIUM } }
         .distinctUntilChanged()
 
     fun start() {
@@ -217,25 +230,36 @@ class DownloadRepository(
         probe.await().takeIf { it > 0 }?.also { sizes[option.streamUrl] = it }
     }
 
+    private suspend fun activeProfile(): ProfileModel = repository.activeProfile.filterNotNull().first()
+
+    private suspend fun visibleRows(): List<DownloadEntity> {
+        val profile = activeProfile()
+        return dao.getAll().filter { profile.sees(it.ownerProfileId) }
+    }
+
     /** Playback saved its place; past the end of a downloaded episode it may be removed afterwards. */
     fun noteProgress(itemKey: String, episodeId: String, positionMs: Long, durationMs: Long) {
         if (episodeId.isEmpty() || durationMs <= 0) return
-        if (positionMs.toDouble() / durationMs >= WATCHED_FRACTION) finished += itemKey to episodeId
+        if (positionMs.toDouble() / durationMs >= WATCHED_FRACTION) {
+            finished += Triple(itemKey, episodeId, repository.activeProfile.value?.id ?: ProfileEntity.DEFAULT_ID)
+        }
     }
 
     /** Removes what was finished, only with "Delete watched episodes" on. */
     suspend fun sweepWatched() {
         val done = finished.toList().also { finished.removeAll(it.toSet()) }
         if (!_settings.value.deleteWatched) return
-        done.forEach { (itemKey, episodeId) ->
-            dao.find(itemKey, episodeId)?.takeIf { it.downloadState == DownloadState.DOWNLOADED }?.let { delete(it.id) }
+        done.forEach { (itemKey, episodeId, watcher) ->
+            dao.watchedCopies(itemKey, episodeId, watcher)
+                .filter { it.downloadState == DownloadState.DOWNLOADED }
+                .forEach { delete(it.id) }
         }
     }
 
     /** Every transfer still wanting to run stops until it is resumed. */
-    suspend fun pauseAll() = dao.getAll().filter { it.wantsToRun }.forEach { pause(it.id) }
+    suspend fun pauseAll() = visibleRows().filter { it.wantsToRun }.forEach { pause(it.id) }
 
-    suspend fun deleteAll() = dao.getAll().forEach { delete(it.id) }
+    suspend fun deleteAll() = visibleRows().forEach { delete(it.id) }
 
     /** For a source being removed while its files stay: nothing more is fetched from it. */
     suspend fun pauseForPlaylist(playlistId: Long) =
@@ -257,6 +281,7 @@ class DownloadRepository(
             val source = request.sources.getOrNull(request.initialSourceIndex)?.takeIf { it.streamUrl.isNotBlank() }
                 ?: return@withContext EnqueueResult.UNAVAILABLE
             val playlistId = playlistOfSource(source.sourceId) ?: return@withContext EnqueueResult.UNAVAILABLE
+            val profile = activeProfile()
             val extension = source.streamUrl.substringBefore('?').substringAfterLast('/')
                 .substringAfterLast('.', "").lowercase()
                 .takeIf { it.length in 2..4 && it.all(Char::isLetterOrDigit) } ?: "mkv"
@@ -280,7 +305,9 @@ class DownloadRepository(
                     positionMs = request.startPositionMs,
                     state = DownloadState.QUEUED.name,
                     createdAtMs = 0,
+                    ownerProfileId = profile.id,
                 ),
+                ownOnly = profile.isKids,
             ) ?: return@withContext EnqueueResult.NOT_PREMIUM
             DownloadBackground.start(context, _settings.value.wifiOnly)
             EnqueueResult.QUEUED
@@ -292,7 +319,11 @@ class DownloadRepository(
 
     suspend fun delete(id: Long) = engine.delete(id)
 
-    suspend fun deleteForPlaylist(playlistId: Long) = engine.deleteForPlaylist(playlistId)
+    /** For a source being removed with its files. What the profile may not delete stays, and stops fetching. */
+    suspend fun deleteForPlaylist(playlistId: Long) {
+        visibleRows().filter { it.playlistId == playlistId }.forEach { delete(it.id) }
+        pauseForPlaylist(playlistId)
+    }
 
     fun updateSettings(next: DownloadSettings) {
         prefs.edit().putBoolean(KEY_WIFI_ONLY, next.wifiOnly).putBoolean(KEY_DELETE_WATCHED, next.deleteWatched).apply()
@@ -307,9 +338,11 @@ class DownloadRepository(
 
     /** Plays the saved file. Needs no Premium and no network (an SMB copy needs its share). */
     suspend fun playbackRequest(id: Long): PlaybackRequest? = withContext(Dispatchers.IO) {
-        val row = dao.get(id)?.takeIf { it.downloadState == DownloadState.DOWNLOADED } ?: return@withContext null
-        val profile = repository.activeProfile.value?.id ?: ProfileEntity.DEFAULT_ID
-        val history = database.watchHistoryDao().getForItem(profile, row.itemKey)
+        val profile = activeProfile()
+        val row = dao.get(id)
+            ?.takeIf { it.downloadState == DownloadState.DOWNLOADED && profile.sees(it.ownerProfileId) }
+            ?: return@withContext null
+        val history = database.watchHistoryDao().getForItem(profile.id, row.itemKey)
         val position = when {
             history == null -> row.positionMs
             row.episodeId.isNotEmpty() && history.episodeId != row.episodeId -> row.positionMs

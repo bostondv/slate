@@ -18,6 +18,7 @@ import com.slate.tv.R
 import com.slate.tv.SlateApp
 import com.slate.tv.data.db.DvrRecordingEntity
 import com.slate.tv.data.download.openAppIntent
+import com.slate.tv.data.sees
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.DvrRecordingStatus
 import com.slate.tv.domain.DvrSettings
@@ -299,13 +300,17 @@ class DvrRecordingService : Service() {
     /** What is recording, how far through its time it is, and a way to stop it. */
     private fun buildNotification(): Notification {
         val running = titles.values.sortedBy { it.actualStartMs }
-        val one = running.singleOrNull()
+        // The active profile may not be allowed to know what some of these are, or to stop them
+        val profile = (applicationContext as? SlateApp)?.repository?.activeProfile?.value
+        val named = running.all { profile?.sees(it.ownerProfileId) == true }
+        val one = running.singleOrNull().takeIf { named }
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_slate)
             .setContentTitle(
                 when {
                     one != null -> "Recording ${one.title}"
                     running.isEmpty() -> "Preparing recording"
+                    !named -> "Recording"
                     else -> "Recording ${running.size} shows"
                 },
             )
@@ -317,7 +322,7 @@ class DvrRecordingService : Service() {
                         "ends ${SimpleDateFormat("h:mm a", Locale.US).format(Date(one.endMs))}",
                     ).joinToString(" · ")
                 } else {
-                    running.joinToString(", ") { it.title }
+                    if (named) running.joinToString(", ") { it.title } else ""
                 },
             )
             .setContentIntent(openAppIntent(this))
@@ -329,7 +334,7 @@ class DvrRecordingService : Service() {
             val done = (System.currentTimeMillis() - one.actualStartMs).coerceIn(0L, total)
             builder.setProgress(100, (done * 100 / total).toInt(), false)
         }
-        if (running.isNotEmpty()) {
+        if (running.isNotEmpty() && named) {
             val stop = PendingIntent.getService(
                 this,
                 0,
@@ -408,7 +413,7 @@ class DvrRecordingService : Service() {
         }
 
         /** A scheduled recording could not start. Silent where notifications are off. */
-        fun notifyMissed(context: Context, title: String, scheduleId: Long) {
+        fun notifyMissed(context: Context, title: String?, scheduleId: Long) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
             manager.createNotificationChannel(
                 NotificationChannel(ALERTS_CHANNEL_ID, "Missed recordings", NotificationManager.IMPORTANCE_DEFAULT),
@@ -418,7 +423,7 @@ class DvrRecordingService : Service() {
                 MISSED_ID_BASE + scheduleId.toInt(),
                 NotificationCompat.Builder(context, ALERTS_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_slate)
-                    .setContentTitle("$title isn't recording")
+                    .setContentTitle(title?.let { "$it isn't recording" } ?: "A scheduled recording didn't start")
                     .setContentText(text)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                     .setContentIntent(openAppIntent(context))

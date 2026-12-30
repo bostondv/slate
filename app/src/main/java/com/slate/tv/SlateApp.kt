@@ -148,6 +148,7 @@ class SlateApp : Application(), ImageLoaderFactory {
             database = database,
             secrets = secrets,
             scope = appScope,
+            profile = repository.activeProfile,
         )
         if (RECORDING_SUPPORTED) dvrRepository.start()
 

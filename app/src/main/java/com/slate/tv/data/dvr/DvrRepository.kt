@@ -8,6 +8,8 @@ import com.slate.tv.data.db.DvrDao
 import com.slate.tv.data.db.DvrRecordingEntity
 import com.slate.tv.data.db.DvrScheduleEntity
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.sees
+import com.slate.tv.data.visibleTo
 import com.slate.tv.domain.DvrRecordingModel
 import com.slate.tv.domain.DvrRecordingStatus
 import com.slate.tv.domain.DvrRecurrence
@@ -21,6 +23,7 @@ import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PlaybackRequest
+import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.enumOr
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +60,8 @@ class DvrRepository(
     private val database: SlateDatabase,
     private val secrets: SecretStore,
     private val scope: CoroutineScope,
+    /** Who is watching, which decides the recordings and schedules screens get. */
+    private val profile: StateFlow<ProfileModel?>,
     val storage: RecordingStorageProvider = LocalAndSmbRecordingStorage(context),
     private val scheduler: DvrScheduler = DvrScheduler(context),
     private val clock: () -> Long = System::currentTimeMillis,
@@ -70,11 +75,19 @@ class DvrRepository(
     private val _storageVolumes = MutableStateFlow<List<DvrStorageVolume>>(emptyList())
     val storageVolumes: StateFlow<List<DvrStorageVolume>> = _storageVolumes.asStateFlow()
 
+    /** The recordings the active profile sees. */
     val recordings: StateFlow<List<DvrRecordingModel>> = dao.observeRecordings()
+        .visibleTo(profile) { it.ownerProfileId }
+        .map { rows -> rows.map { it.toModel() } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Every profile's: each holds a connection, whoever may see it. */
+    private val everyRecording: StateFlow<List<DvrRecordingModel>> = dao.observeRecordings()
         .map { rows -> rows.map { it.toModel() } }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     val schedules: StateFlow<List<DvrScheduleModel>> = dao.observeSchedules()
+        .visibleTo(profile) { it.ownerProfileId }
         .map { rows -> rows.map { it.toModel() } }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
@@ -151,7 +164,8 @@ class DvrRepository(
     /** Android would not let a scheduled recording start: say so, so it can still be started by opening Slate. */
     suspend fun reportMissedStart(scheduleId: Long) {
         val sched = dao.getSchedule(scheduleId)?.takeIf { it.enabled } ?: return
-        DvrRecordingService.notifyMissed(context, sched.title, scheduleId)
+        val title = sched.title.takeIf { profile.value?.sees(sched.ownerProfileId) == true }
+        DvrRecordingService.notifyMissed(context, title, scheduleId)
     }
 
     /** The service never got going for this recording; don't leave it looking as if it runs. */
@@ -180,7 +194,7 @@ class DvrRepository(
             ?: list.firstOrNull()
     }
 
-    fun activeRecordingsNow(): List<DvrRecordingModel> = recordings.value.filter { it.isRecording }
+    fun activeRecordingsNow(): List<DvrRecordingModel> = everyRecording.value.filter { it.isRecording }
 
     fun activeRecordingForChannel(channelKey: String): DvrRecordingModel? =
         recordings.value.firstOrNull { it.isRecording && it.channelKey == channelKey }
@@ -224,6 +238,7 @@ class DvrRepository(
                 storageId = storageId,
                 storageKind = storageKind.name,
                 status = DvrRecordingStatus.RECORDING.name,
+                ownerProfileId = profile.value?.id,
             ),
         )
         if (!DvrRecordingService.startInstant(context, id, channel.streamUrl, paddedEnd)) failStart(id)
@@ -261,6 +276,7 @@ class DvrRepository(
             repeatRule = repeatRule.name,
             enabled = true,
             createdAtMs = now,
+            ownerProfileId = profile.value?.id,
         )
         val id = dao.insertSchedule(entity)
         val saved = entity.copy(id = id)
@@ -336,6 +352,7 @@ class DvrRepository(
                 storageId = storageId,
                 storageKind = storageKind.name,
                 status = DvrRecordingStatus.RECORDING.name,
+                ownerProfileId = sched.ownerProfileId,
             ),
         )
         return PreparedScheduledRun(recId, sched.streamUrl, endAt)

@@ -32,7 +32,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -114,7 +113,7 @@ object DownloadBackground {
         val manager = context.getSystemService(NotificationManager::class.java)
         coroutineScope {
             val updates = launch {
-                downloads.downloads.map(::downloadNotice).distinctUntilChanged()
+                downloads.notices.distinctUntilChanged()
                     .collect { manager.notify(ID, notification(context, it)) }
             }
             downloads.hasWork.first { !it }

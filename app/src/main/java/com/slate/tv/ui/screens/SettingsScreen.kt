@@ -983,7 +983,11 @@ fun SettingsScreen(
                 confirmLabel = "Remove",
                 cancelLabel = "Keep",
                 onConfirm = {
-                    scope.launch { repository.deletePlaylist(playlist.id) }
+                    scope.launch {
+                        // A Kids profile may see none of the files here while others have some queued
+                        downloads?.pauseForPlaylist(playlist.id)
+                        repository.deletePlaylist(playlist.id)
+                    }
                     removing = null
                 },
                 onDismiss = { removing = null },

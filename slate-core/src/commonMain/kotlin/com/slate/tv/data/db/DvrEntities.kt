@@ -34,6 +34,8 @@ data class DvrRecordingEntity(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val watched: Boolean = false,
+    /** The profile that started it, or set the schedule it came from; null before that was recorded. */
+    val ownerProfileId: Long? = null,
 )
 
 @Entity(
@@ -61,4 +63,5 @@ data class DvrScheduleEntity(
     val enabled: Boolean = true,
     val lastTriggeredMs: Long = 0L,
     val createdAtMs: Long = 0L,
+    val ownerProfileId: Long? = null,
 )

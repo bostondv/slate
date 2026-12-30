@@ -29,6 +29,15 @@ class DownloadNoticeTest {
     }
 
     @Test
+    fun `names nothing and offers no cancel for a download the profile may not see`() {
+        val notice = downloadNotice(listOf(row(2, DownloadState.DOWNLOADING))) { false }
+        assertNull(notice.id)
+        assertEquals("Downloading", notice.title)
+        assertEquals("", notice.text)
+        assertEquals(62, notice.percent)
+    }
+
+    @Test
     fun `downloads wait for wi-fi unless the viewer says otherwise`() {
         assertEquals(true, DownloadSettings().wifiOnly)
     }
