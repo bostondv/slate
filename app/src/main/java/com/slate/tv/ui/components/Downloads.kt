@@ -73,6 +73,10 @@ class DownloadsUi(
     fun choices(row: DownloadEntity?): List<DownloadChoice> =
         downloadChoices(row).filter { premium || canOffer || it in LAPSED }
 
+    /** Downloading says it needs Premium, as recording does in the Live TV menu. */
+    fun label(choice: DownloadChoice): String =
+        if (choice == DownloadChoice.DOWNLOAD && !premium) "${choice.label} · Premium" else choice.label
+
     suspend fun sizeOf(itemKey: String, sourceIndex: Int): Long? = repository.sizeOf(itemKey, sourceIndex)
 
     fun perform(choice: DownloadChoice, itemKey: String, episode: EpisodeModel? = null, sourceIndex: Int = 0) {

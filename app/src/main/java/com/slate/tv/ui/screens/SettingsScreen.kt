@@ -397,7 +397,7 @@ fun SettingsScreen(
                         else -> "Premium"
                     },
                     help = if (!plan.premium && canOfferPremium) {
-                        "Upgrade to Slate Premium for up to 10 devices, unlimited sources, and sync."
+                        "Upgrade to Slate Premium for downloads, recording, up to 10 devices, unlimited sources, and sync."
                     } else {
                         plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }
                             ?: "Manage a Google Play subscription at play.google.com/store/account/subscriptions."

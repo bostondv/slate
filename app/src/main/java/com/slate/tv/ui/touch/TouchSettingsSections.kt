@@ -231,7 +231,7 @@ internal fun AccountSection(env: TouchEnv, onAddDevice: () -> Unit) {
         },
         valueTint = if (upgrade) blue else null,
         help = if (upgrade) {
-            "The free plan covers one device. Premium covers up to 10, with unlimited sources and sync."
+            "The free plan covers one device. Premium covers up to 10, with downloads, recording, unlimited sources and sync."
         } else {
             accountLink?.let { "Manage your plan at $it." }
                 ?: "Manage a Google Play subscription at play.google.com/store/account/subscriptions."

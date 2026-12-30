@@ -297,8 +297,8 @@ internal fun PremiumPlansContent(
                 if (RECORDING_SUPPORTED) {
                     PremiumPerkItem(
                         blockColor = colors.rgbRed,
-                        title = "Record Live TV (local DVR)",
-                        detail = "Instant, scheduled & recurring recordings to TV, USB, or LAN folder.",
+                        title = "Downloads & Live TV recording (local DVR)",
+                        detail = "Watch films and episodes offline. Record to TV, USB, or LAN folder.",
                     )
                     Spacer(Modifier.height(SlateSpace.s10))
                 }
@@ -806,7 +806,7 @@ internal fun PremiumUnlockedContent(
             Spacer(Modifier.height(SlateSpace.s12))
             Text(
                 text = if (RECORDING_SUPPORTED) {
-                    "Live TV DVR recording, up to 10 devices, unlimited sources, and encrypted sync are now unlocked on this TV."
+                    "Downloads, Live TV DVR recording, up to 10 devices, unlimited sources, and encrypted sync are now unlocked on this TV."
                 } else {
                     "Up to 10 devices, unlimited sources, and encrypted sync are now unlocked on this TV."
                 },

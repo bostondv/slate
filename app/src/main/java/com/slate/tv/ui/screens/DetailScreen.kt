@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -307,6 +308,7 @@ fun DetailScreen(
                                         DownloadButton(
                                             row = filmRow,
                                             size = fileSize,
+                                            locked = !filmDownload.premium,
                                             modifier = Modifier.focusRequester(downloadRequester),
                                             onClick = {
                                                 when (filmRow?.downloadState) {
@@ -476,7 +478,7 @@ fun DetailScreen(
                         onDismiss = ::closeMenu,
                         downloadActions = downloads?.let { ui ->
                             ui.choices(ui.row(card.itemKey, episode.episodeId)).map { choice ->
-                                MenuAction(choice.label) {
+                                MenuAction(ui.label(choice)) {
                                     closeMenu()
                                     ui.perform(choice, card.itemKey, episode, sourceIndex)
                                 }
@@ -838,6 +840,7 @@ private fun EpisodeBrowser(
                 }
             } }
             if (downloads != null && (downloads.premium || downloads.canOffer)) {
+                val icon = if (downloads.premium) Icons.Rounded.ArrowDownward else Icons.Outlined.Lock
                 Row(modifier = Modifier.padding(end = SlateSize.edgeEnd)) {
                     SlateActionButton(
                         onClick = {
@@ -847,12 +850,12 @@ private fun EpisodeBrowser(
                                 sourceIndex,
                             )
                         },
-                    ) { ink -> ActionLabel("Download season", ink, Icons.Rounded.ArrowDownward) }
+                    ) { ink -> ActionLabel("Download season", ink, icon) }
                     SlateActionButton(
                         onClick = {
                             downloads.download(key, nextUnwatched(model.seasons, model.resumeEpisodeId), sourceIndex)
                         },
-                    ) { ink -> ActionLabel("Next 3 unwatched", ink, Icons.Rounded.ArrowDownward) }
+                    ) { ink -> ActionLabel("Next 3 unwatched", ink, icon) }
                 }
             }
         }
@@ -991,6 +994,8 @@ private fun DownloadButton(
     row: DownloadEntity?,
     /** The file's size before it is downloaded, when the source could say. */
     size: Long?,
+    /** Without Premium: it still shows, marked, and opens the offer. */
+    locked: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -998,7 +1003,7 @@ private fun DownloadButton(
     SlateActionButton(onClick = onClick, modifier = modifier) { ink ->
         val failed = row?.downloadState == DownloadState.FAILED
         val icon = when {
-            row == null -> Icons.Rounded.ArrowDownward
+            row == null -> if (locked) Icons.Outlined.Lock else Icons.Rounded.ArrowDownward
             row.downloadState == DownloadState.DOWNLOADED -> Icons.Rounded.Check
             else -> null
         }
@@ -1006,6 +1011,7 @@ private fun DownloadButton(
         val tint = if (failed && ink == colors.inkPrimary) colors.stateLive else ink
         ActionLabel(
             when {
+                row == null && locked -> "Download · Premium"
                 row == null -> listOfNotNull("Download", size?.let(DvrFormatting::formatBytes)).joinToString(" · ")
                 failed -> "Failed · Retry"
                 else -> downloadStatus(row)
