@@ -97,7 +97,8 @@ internal fun SubtitlePreview(size: SubtitleSize, style: SubtitleStyle, modifier:
         },
         update = { view ->
             view.applyLook(size, style)
-            val screen = view.resources.displayMetrics.heightPixels
+            // Full screen is sideways, however the device is held now
+            val screen = view.resources.displayMetrics.run { minOf(widthPixels, heightPixels) }
             view.setFixedTextSize(
                 TypedValue.COMPLEX_UNIT_PX,
                 screen * SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * view.context.captionFontScale() * size.scale,
