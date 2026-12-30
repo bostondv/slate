@@ -101,7 +101,7 @@ fun TouchCatalogScreen(env: TouchEnv, mediaType: MediaType, modifier: Modifier =
         Box(Modifier.weight(1f).fillMaxWidth()) {
             places.SaveableStateProvider(tab.name) {
                 if (tab == CatalogSubTab.DISCOVER) {
-                    Discover(env, mediaType, reload, uiState.refreshNonce)
+                    Discover(env, mediaType, total > 0, reload, uiState.refreshNonce)
                 } else {
                     Browse(env, mediaType, tab, reload, uiState.refreshNonce)
                 }
@@ -111,7 +111,7 @@ fun TouchCatalogScreen(env: TouchEnv, mediaType: MediaType, modifier: Modifier =
 }
 
 @Composable
-private fun Discover(env: TouchEnv, mediaType: MediaType, reload: String, nonce: Int) {
+private fun Discover(env: TouchEnv, mediaType: MediaType, hasTitles: Boolean, reload: String, nonce: Int) {
     val cached = remember(mediaType) { env.repository.cachedDiscoverFeed(mediaType) }
     val steady = remember(mediaType) { SteadyRows(cached?.second) }
     var hero by remember(mediaType) { mutableStateOf(cached?.first) }
@@ -129,6 +129,8 @@ private fun Discover(env: TouchEnv, mediaType: MediaType, reload: String, nonce:
     when {
         rows == null -> TouchLoading(Modifier.fillMaxSize())
         rows.isEmpty() && !online -> TouchOfflineState(onRetry = { retry?.invoke() }, onOpenDownloads = env.openDownloads)
+        // Discover needs titles found in the catalogue; the rest are still listed
+        rows.isEmpty() && hasTitles -> TouchEmptyState("Nothing to discover yet", "Your $noun are all under All.")
         rows.isEmpty() -> TouchEmptyState("No $noun yet", "Titles from your playlist appear here after it syncs.")
         else -> LazyColumn(
             state = listState,
