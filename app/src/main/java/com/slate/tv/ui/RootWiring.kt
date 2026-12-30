@@ -163,8 +163,9 @@ internal fun playerActions(
                     dvr.stopRecording(existing.id)
                     viewModel.showBanner("Stopped recording ${ch.channelName}")
                 } else if (!canRecordDvr) {
-                    viewModel.exitPlayback()
+                    // Without a way to buy here there is only a message, so keep playing
                     if (canOfferPremium) {
+                        viewModel.exitPlayback()
                         viewModel.openPremium(PremiumFeature.DVR_RECORDING)
                     } else {
                         viewModel.showBanner("Recording requires Slate Premium.")
