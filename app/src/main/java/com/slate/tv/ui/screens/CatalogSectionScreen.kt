@@ -160,19 +160,24 @@ fun CatalogSectionScreen(
     val subNavHeight = with(density) { subNavHeightPx.toDp() }
     var headerSolid by remember(selectedSubTab) { mutableStateOf(false) }
 
+    val discover = remember { FocusRequester() }
+
     Box(modifier = modifier.fillMaxSize()) {
         if (selectedSubTab == CatalogSubTab.DISCOVER) {
-            DiscoverPane(
-                mediaType = mediaType,
-                repository = repository,
-                syncProgress = syncProgress,
-                refreshNonce = refreshNonce,
-                topClearance = subNavHeight,
-                onScrolledPastHero = { headerSolid = it },
-                onOpenDetail = onOpenDetail,
-                onPlayVod = onPlayVod,
-                onPlayLive = onPlayLive,
-            )
+            // Always composed, so the tabs' Down has somewhere to point before the shelves load
+            Box(Modifier.focusRequester(discover).focusGroup()) {
+                DiscoverPane(
+                    mediaType = mediaType,
+                    repository = repository,
+                    syncProgress = syncProgress,
+                    refreshNonce = refreshNonce,
+                    topClearance = subNavHeight,
+                    onScrolledPastHero = { headerSolid = it },
+                    onOpenDetail = onOpenDetail,
+                    onPlayVod = onPlayVod,
+                    onPlayLive = onPlayLive,
+                )
+            }
         } else {
             key(selectedSubTab) {
                 Box(Modifier.fillMaxSize().padding(top = subNavHeight)) {
@@ -194,6 +199,7 @@ fun CatalogSectionScreen(
             statusCue = if (total > 0) formatCount(total) else "",
             overHero = selectedSubTab == CatalogSubTab.DISCOVER,
             solidBackdrop = headerSolid,
+            contentBelow = discover.takeIf { selectedSubTab == CatalogSubTab.DISCOVER },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .onSizeChanged { subNavHeightPx = it.height },

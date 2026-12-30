@@ -16,6 +16,7 @@
 - **Streaming focus:** `DPAD_RIGHT` from a service lands on Featured's Play (or the first shelf); `DPAD_LEFT` from the start of any shelf, from Play or from `Browse all` returns to that same service. Opening `Browse all` focuses the first poster; Back focuses `Browse all` again.
 - **Vertical grid navigation:** In `Genres` and `All`, scroll rapidly down multiple rows — focus stays fully visible, the first row's poster tops are never cut, and moving along a row never moves the grid; switching the list row resets grid scroll to row 0.
 - **Row wrapping:** `DPAD_RIGHT` on a row's last poster goes to the first of the next row; `DPAD_LEFT` on a row's first poster goes to the last of the row above, scrolling it back if needed. `DPAD_LEFT` on the very first poster leaves the grid for the list, and again for the sidebar rail; `DPAD_RIGHT` on the very last poster stays put.
+- **Tabs and `Discover`:** `DPAD_DOWN` from a tab lands on Featured's Play (or the first shelf) although the banner runs under the header; `DPAD_UP` returns to the selected tab.
 - **Sub-nav active-tab entry:** From row 0 of `Genres` or `All`, `DPAD_UP` focuses the active tab (confirm with `DPAD_CENTER`).
 - **Coming soon:** the caption gives the date instead of the year. Posters and dates stay level (no jump on focus), and Back from a title returns to the same poster.
 - **Kids filtering:** Under a Kids profile, `All` omits mature, restricted, or zero-item folders completely, and `Genres` displays only age-appropriate allowlisted titles.

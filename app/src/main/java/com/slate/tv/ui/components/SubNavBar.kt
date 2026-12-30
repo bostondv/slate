@@ -71,6 +71,8 @@ fun <T> SubNavBar(
     overHero: Boolean = false,
     solidBackdrop: Boolean = false,
     modifier: Modifier = Modifier,
+    /** Where Down goes from a tab, for content that runs under the header: the search for it finds nothing. */
+    contentBelow: FocusRequester? = null,
 ) {
     val colors = SlateTheme.colors
     val activeTabFocusRequester = remember { FocusRequester() }
@@ -123,7 +125,10 @@ fun <T> SubNavBar(
                         accentHex = tab.accentHex,
                         brandLine = true,
                         onClick = { onSelectTab(tab.id) },
-                        modifier = if (selected) Modifier.focusRequester(activeTabFocusRequester) else Modifier,
+                        modifier = (if (selected) Modifier.focusRequester(activeTabFocusRequester) else Modifier)
+                            .then(
+                                if (contentBelow != null) Modifier.focusProperties { down = contentBelow } else Modifier,
+                            ),
                     )
                 }
             } }
