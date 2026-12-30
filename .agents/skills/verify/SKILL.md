@@ -24,6 +24,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 ## 3. Target & safety rules
 
 - **Default device:** `ANDROID_SERIAL=emulator-5554` (`slate_google_tv` AVD).
+- **Phone and tablet:** a phone AVD on its own serial, never the TV one. For a tablet, `adb shell wm size 2560x1600` and `wm density 320` on the same AVD (`wm size reset`, `wm density reset` after). Check portrait, landscape and each form factor the change touches.
 - **Physical TVs:** NEVER install on, wake, or send input to a physical TV (any adb serial that isn't `emulator-…`) unless the user explicitly asks.
 - **Boot emulator if offline:**
   ```bash

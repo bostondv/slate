@@ -14,6 +14,8 @@ delegated: Native Kotlin + Jetpack Compose for TV + Jetpack Media3 (with FFmpeg 
 
 Household TV viewers (starting with internal dogfooding on Google TV, with potential future friends/family and commercial release) sitting 8–12 feet from a 16:9 television in an evening living room, using a 5-button Google TV D-pad remote to find something great to watch—Live TV, Movies, or Series—within 15 seconds.
 
+The same app also runs on Android phones and tablets, for watching away from the TV and for finding and managing things by touch.
+
 ## Product Purpose
 
 A discovery-first Bring-Your-Own-Playlist (BYOP) Android TV / Google TV media player for Xtream Codes playlists (a modern alternative to TiviMate and Chillio). It transforms messy IPTV feeds into a fast, reliable, Netflix-style blended Home screen that surfaces genuinely popular new releases, newest titles per major streaming provider (Netflix, Apple TV+, HBO/Max, Disney+, Prime Video, Hulu, Paramount+, Peacock), and favorite Live TV channels—filtering out low-budget filler, CAM rips, and duplicate copies.
@@ -27,6 +29,7 @@ A discovery-first Bring-Your-Own-Playlist (BYOP) Android TV / Google TV media pl
 ## Operating Context
 
 - 16:9 television screens viewed at 10-foot distance in dim/warm living rooms, operated exclusively via D-pad (Up/Down/Left/Right/Select/Back).
+- Phones and tablets held in the hand, in portrait, landscape or split screen, operated by touch.
 - 2 GB RAM Google TV sticks (Chromecast with Google TV, Onn 4K, Google TV Streamer) requiring <400 ms cached cold start and low memory overhead.
 - Local Wi-Fi QR phone-browser onboarding (zero remote typing, zero companion app).
 - Phase 1 ships a real vertical slice (both VOD and 1D "Now & Next" Live TV; zero fake/mocked home screens).

@@ -2,6 +2,27 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v1.1.0 - 2026-12-29
+
+Slate now runs on Android phones and tablets, with its own touch layout, alongside your TV.
+
+**New**
+- Slate on phones and tablets: Home, Live TV, Movies, Series, Library, search, profiles and settings, all laid out for touch.
+- On a phone, the guide is a list you move through by time. On a tablet, it is the full grid with a show's details beside it.
+- Watch in portrait with channels below, or turn the phone for full screen. Hold the padlock to unlock the screen, so stray touches do nothing.
+- Keep watching in a small window while you use other apps.
+- Add your source by typing it on your phone or tablet, and link it to your account in the browser.
+- Download films and episodes to watch without a connection, with Slate Premium.
+- Library now has Saved, Offline and Scheduled tabs, so downloads and recordings are in one place.
+- Slate opens without a connection and takes you to what you can watch offline.
+
+**Changed**
+- Your plan counts devices of any kind. Free covers one device; Premium covers up to 10 and keeps them in sync.
+- A Kids profile only sees its own downloads and recordings.
+
+**Fixed**
+- Down from the Movies and Series tabs reaches Discover again.
+
 ## v1.0.0 - 2026-12-29
 
 Slate is now 1.0. Version numbers change from dates to 1.0.0 style; updating from an earlier build works as usual.

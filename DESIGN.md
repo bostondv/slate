@@ -134,6 +134,20 @@ Spacing and radii come from `SlateSpace` and `SlateRadius` / `SlateShapes`.
 
 ---
 
+### Phones and tablets (`ui/touch/`)
+
+Same app and same tokens; the layout, sizes and input differ. `FormFactor` picks the shell: TV, phone (smallest width under 600 dp) or tablet.
+
+- **Navigation:** five destinations (Home, Live TV, Movies, Series, Library). Bottom tabs on a phone, a labelled side rail on a tablet. Search and the profile sit in the page header on a phone and in the rail on a tablet.
+- **Insets:** a screen owns its top inset through `TouchPageHeader`; the shell owns the sides, bottom and tabs; full-screen layers own all of them.
+- **Touch, not focus:** no focus border or focus scale. Targets are at least 48 dp. Tap opens, long-press shows the same menu the TV shows on a held Select.
+- **Sheets and panels:** choices open in a bottom sheet on a phone and a side panel on a tablet.
+- **Guide:** a list by time on a phone; the grid with details beside it on a tablet.
+- **Player:** picture on top with actions and channels below in portrait; full screen in landscape. The padlock ignores every touch, and Back, until it is held.
+- **Words:** messages shared with the TV pass through `touchWords`, so "this TV" becomes "this phone" or "this tablet".
+
+The colour, brand, type-pure row, artwork, scrim and reduced-motion rules above apply unchanged.
+
 ## 5. Typography (`SlateTheme.typography`)
 
 Titles are Archivo Condensed (`SlateTitleFont`, built by `tools/font/build-title-font.mjs`); everything else is the system sans-serif. Sentence case except screen names, tabular figures on numbers, nothing under `12sp`. Facts join with " · ".

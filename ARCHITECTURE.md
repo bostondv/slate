@@ -55,6 +55,7 @@ flowchart TD
 | `data/sync` | Encrypted `.slate` household backup/restore (`AES-256-GCM` + `PBKDF2WithHmacSHA256`) | Transmit credentials unencrypted or to third-party servers |
 | `domain` | In `:slate-core` (`commonMain`, also built for iOS/tvOS; `contracts` and `CatalogSource.current` stay in `:app`): pure Kotlin models, contracts, `CatalogMatcher`, `RowEngine`, `RankingEngine`, `LiveCuration`, `KidsFilter`, `TitleNormalizer` | Import Android `Context`, Compose, or Room DAOs |
 | `player` | `SlatePlayerManager`, `VlcFallbackEngine`, `PlayerScreen`, `PlayerOsd`, `PlayerDrawer` | Leak player surfaces or open two concurrent IPTV streams |
+| `ui/touch` | The phone and tablet shell and screens (`TouchRootApp`, `FormFactor`). Shares `SlateViewModel`, repositories, `ui/RootWiring.kt` and `player/PlayerSession` with the TV; `MainActivity` picks the shell by device | Copy TV logic instead of sharing it, or run on a TV |
 | `ui` | `SlateRootApp`, `SlateViewModel`, screens, reusable components, `SlateTheme` tokens | Query network directly, hardcode colors, or use `GlobalScope` |
 
 ---

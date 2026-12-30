@@ -58,9 +58,9 @@ Using adb, or want the checksum? See [the download page](https://www.getslate.fy
 | --- | --- | --- |
 | Every player feature | Yes | Yes |
 | Live TV recording | No | Yes |
-| TVs | One | Up to 5 |
+| Devices | One | Up to 10 |
 | Playlists | One | More than one |
-| Sync between TVs | No | Yes |
+| Sync between devices | No | Yes |
 
 Premium is $2.99 a month, $19.99 a year or $49.99 once. Monthly and yearly start with a 14-day trial. It pays for the work and the sync server.
 
@@ -68,7 +68,7 @@ If Slate is useful to you, a ⭐ helps other people find it.
 
 ## Build it
 
-You need JDK 17 and the Android SDK (platform 35). Point `local.properties` at the SDK, then:
+You need JDK 17 and the Android SDK (platform 36). Point `local.properties` at the SDK, then:
 
 ```bash
 export JAVA_HOME=/path/to/jdk-17

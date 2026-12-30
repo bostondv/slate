@@ -86,7 +86,7 @@ import kotlinx.coroutines.launch
 
 enum class SettingsSection(val label: String) {
     PLAYLISTS("Sources"),
-    ACCOUNT("Account and TVs"),
+    ACCOUNT("Account and devices"),
     PLAYBACK("Playback"),
     SUBTITLES("Subtitles and audio"),
     LIVE_TV("Live TV"),
@@ -370,7 +370,7 @@ fun SettingsScreen(
                         key = "get_premium",
                         label = "Get Premium",
                         value = plan.price?.yearly.orEmpty(),
-                        help = "Up to 10 TVs, unlimited sources, and encrypted sync between TVs.",
+                        help = "Up to 10 devices, unlimited sources, and encrypted sync between devices.",
                     ) {
                         returnKey = "get_premium"
                         onOpenPremium(PremiumFeature.GENERAL)
@@ -397,7 +397,7 @@ fun SettingsScreen(
                         else -> "Premium"
                     },
                     help = if (!plan.premium && canOfferPremium) {
-                        "Upgrade to Slate Premium for up to 10 TVs, unlimited sources, and sync."
+                        "Upgrade to Slate Premium for up to 10 devices, unlimited sources, and sync."
                     } else {
                         plan.accountUrl?.let { "Manage your plan at ${it.removePrefix("https://")}." }
                             ?: "Manage a Google Play subscription at play.google.com/store/account/subscriptions."
@@ -415,7 +415,7 @@ fun SettingsScreen(
                     label = "Sync now",
                     value = syncStatus?.let(::syncLabel).orEmpty(),
                     help = if (syncPaused && canOfferPremium) {
-                        "Upgrade to Premium to sync playlists, profiles, progress, and favorites across TVs."
+                        "Upgrade to Premium to sync playlists, profiles, progress, and favorites across devices."
                     } else {
                         syncStatus?.error ?: "Last synced ${formatWhen(syncStatus?.lastSyncMs ?: 0)}."
                     },
@@ -432,7 +432,7 @@ fun SettingsScreen(
                         key = "tv_${tv.id}",
                         label = tv.name.ifBlank { tv.model },
                         value = if (tv.thisTv) "This TV" else "Seen ${formatDay(tv.lastSeen)}",
-                        help = if (tv.thisTv) "" else "Other TVs can be removed on your account page.",
+                        help = if (tv.thisTv) "" else "Other devices can be removed on your account page.",
                     )
                 }
                 val atTvLimit = !plan.premium && plan.limitsEnforced &&
@@ -442,7 +442,7 @@ fun SettingsScreen(
                     label = "Add another TV",
                     value = if (atTvLimit && canOfferPremium) "Premium" else "",
                     help = if (atTvLimit && canOfferPremium) {
-                        "The free plan covers 1 TV. Upgrade to Premium for up to 10 TVs."
+                        "The free plan covers 1 device. Upgrade to Premium for up to 10 devices."
                     } else {
                         "Shows a code for your phone."
                     },
@@ -455,7 +455,7 @@ fun SettingsScreen(
                     }
                 }
                 val name = devices.firstOrNull { it.thisTv }?.name.orEmpty()
-                rows += SettingRow("rename", "Rename this TV", name, "The name shown in your TV list.") {
+                rows += SettingRow("rename", "Rename this TV", name, "The name shown in your device list.") {
                     returnKey = "rename"
                     renamingTv = true
                 }

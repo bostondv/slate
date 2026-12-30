@@ -75,7 +75,7 @@ data class SyncStatus(
 }
 
 sealed interface LimitPrompt {
-    /** "Slate is set up on another TV": offer Use it on this TV and Get Premium. */
+    /** "Slate is set up on another device": offer Use it on this TV and Get Premium. */
     data class ActiveElsewhere(val playlistIds: List<Long>, val since: Long) : LimitPrompt
     data class PlaylistLimit(val max: Int) : LimitPrompt
 }

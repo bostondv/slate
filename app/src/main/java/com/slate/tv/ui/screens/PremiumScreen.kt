@@ -304,13 +304,13 @@ internal fun PremiumPlansContent(
                 }
                 PremiumPerkItem(
                     blockColor = colors.rgbGreen,
-                    title = "Up to 10 TVs & unlimited sources",
+                    title = "Up to 10 devices & unlimited sources",
                     detail = "One account across every room, merging all your sources.",
                 )
                 Spacer(Modifier.height(SlateSpace.s10))
                 PremiumPerkItem(
                     blockColor = colors.rgbBlue,
-                    title = "Encrypted sync between TVs",
+                    title = "Encrypted sync between devices",
                     detail = "Progress, profiles, favorites, and channel groups stay in step.",
                 )
 
@@ -806,9 +806,9 @@ internal fun PremiumUnlockedContent(
             Spacer(Modifier.height(SlateSpace.s12))
             Text(
                 text = if (RECORDING_SUPPORTED) {
-                    "Live TV DVR recording, up to 10 TVs, unlimited sources, and encrypted sync are now unlocked on this TV."
+                    "Live TV DVR recording, up to 10 devices, unlimited sources, and encrypted sync are now unlocked on this TV."
                 } else {
-                    "Up to 10 TVs, unlimited sources, and encrypted sync are now unlocked on this TV."
+                    "Up to 10 devices, unlimited sources, and encrypted sync are now unlocked on this TV."
                 },
                 style = SlateTheme.typography.bodySynopsis,
                 color = colors.inkSecondary,

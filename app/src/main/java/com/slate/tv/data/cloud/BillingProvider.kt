@@ -36,9 +36,9 @@ enum class PremiumFeature(
         headlineTop = "ONE HOME.",
         headlineSecond = "EVERY TV IN STEP.",
         lede = if (RECORDING_SUPPORTED) {
-            "Add Live TV DVR recording, up to 10 TVs, unlimited sources, and encrypted sync across every room."
+            "Add Live TV DVR recording, up to 10 devices, unlimited sources, and encrypted sync across every room."
         } else {
-            "Add up to 10 TVs, unlimited sources, and encrypted sync across every room."
+            "Add up to 10 devices, unlimited sources, and encrypted sync across every room."
         },
     ),
     MULTIPLE_PLAYLISTS(
@@ -54,17 +54,17 @@ enum class PremiumFeature(
     TV_SYNC(
         headlineTop = "KEEP EVERY TV",
         headlineSecond = "IN STEP.",
-        lede = "Encrypted sync carries playlists, profiles, watch progress, favorites, and channel groups between your TVs.",
+        lede = "Encrypted sync carries playlists, profiles, watch progress, favorites, and channel groups between your devices.",
     ),
     DVR_RECORDING(
         headlineTop = "RECORD LIVE TV",
         headlineSecond = "FOR LATER.",
-        lede = "Upgrade to Slate Premium for DVR recording along with up to 10 TVs, unlimited sources, and encrypted sync.",
+        lede = "Upgrade to Slate Premium for DVR recording along with up to 10 devices, unlimited sources, and encrypted sync.",
     ),
     DOWNLOADS(
         headlineTop = "WATCH IT",
         headlineSecond = "OFFLINE.",
-        lede = "Upgrade to Slate Premium to download films and episodes, along with up to 10 TVs, unlimited sources, and encrypted sync.",
+        lede = "Upgrade to Slate Premium to download films and episodes, along with up to 10 devices, unlimited sources, and encrypted sync.",
     ),
     ;
 

@@ -177,9 +177,9 @@ internal fun LinkingScreen(account: AccountRepository, deviceName: String) {
             val plan by account.plan.collectAsState()
             Words(
                 if (plan.premium || !plan.limitsEnforced) {
-                    "Playlists, profiles, history and favorites now stay the same on your TVs."
+                    "Playlists, profiles, history and favorites now stay the same on your devices."
                 } else {
-                    "Everything on this TV stays as it is. The free plan doesn't sync between TVs."
+                    "Everything on this TV stays as it is. The free plan doesn't sync between devices."
                 },
             )
         }
@@ -224,7 +224,7 @@ fun LimitPromptPanel(
 
     SlateBottomPanel(onDismiss = account::dismissLimitPrompt) {
         Text(
-            text = if (elsewhere) "Slate is set up on another TV" else "Source limit reached",
+            text = if (elsewhere) "Slate is set up on another device" else "Source limit reached",
             style = SlateTheme.typography.screenTitle,
             color = colors.inkPrimary,
         )
