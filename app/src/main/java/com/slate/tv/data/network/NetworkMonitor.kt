@@ -38,11 +38,16 @@ class NetworkMonitor(context: Context) : Closeable {
     fun start() {
         if (callback != null || manager == null) return
         val registered = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = refresh()
+            // Always follows onAvailable. What it is handed is current even while this app is blocked;
+            // asking the manager from inside a callback may not be.
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+                update(classifyNetworkCapabilities(capabilities))
 
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refresh()
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                if (!blocked) refresh()
+            }
 
-            override fun onLost(network: Network) = refresh()
+            override fun onLost(network: Network) = update(DownloadNetwork.NONE)
         }
         callback = registered
         runCatching { manager.registerDefaultNetworkCallback(registered) }
@@ -51,8 +56,9 @@ class NetworkMonitor(context: Context) : Closeable {
     }
 
     /** Re-reads connectivity immediately and emits on [reconnections] if coming back online. */
-    fun refresh() {
-        val next = readNetwork()
+    fun refresh() = update(readNetwork())
+
+    private fun update(next: DownloadNetwork) {
         val wasOffline = _network.value == DownloadNetwork.NONE
         _network.value = next
         _isOnline.value = next != DownloadNetwork.NONE
@@ -63,10 +69,23 @@ class NetworkMonitor(context: Context) : Closeable {
 
     private fun readNetwork(): DownloadNetwork {
         val cm = manager ?: return DownloadNetwork.NONE
-        val active = cm.activeNetwork ?: return DownloadNetwork.NONE
-        val caps = cm.getNetworkCapabilities(active) ?: return DownloadNetwork.NONE
-        return classifyNetworkCapabilities(caps)
+        val active = cm.activeNetwork
+        val caps = if (active != null) cm.getNetworkCapabilities(active) else blockedNetwork(cm)
+        return caps?.let(::classifyNetworkCapabilities) ?: DownloadNetwork.NONE
     }
+
+    /**
+     * There is no active network while this app is blocked from it, as a process can be for a moment at
+     * startup. A network that reaches the internet is still there then, so this isn't being offline.
+     */
+    @Suppress("DEPRECATION")
+    private fun blockedNetwork(cm: ConnectivityManager): NetworkCapabilities? =
+        cm.allNetworks.firstNotNullOfOrNull { network ->
+            cm.getNetworkCapabilities(network)?.takeIf {
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            }
+        }
 
     override fun close() {
         val registered = callback ?: return

@@ -57,6 +57,8 @@ class MainActivity : ComponentActivity() {
             val owner = LocalLifecycleOwner.current
             LaunchedEffect(owner) {
                 owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    // What was read while the app was out of sight may be stale
+                    app.networkMonitor.refresh()
                     delay(5_000)
                     if (app.networkMonitor.isOnline.value) {
                         app.accountRepository.onForeground()

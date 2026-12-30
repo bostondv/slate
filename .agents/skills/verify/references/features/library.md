@@ -10,6 +10,7 @@
 ## Entry points
 - Sidebar → `Library`.
 - Cold start with no network (when saving or recording is enabled) lands straight on `Library > Offline` with no spinner, sign-in, or setup screen blocking it.
+- A network the app is only blocked from for a moment (seen at process start) is not offline: with working Wi-Fi it opens on `Home` and downloads run.
 - `Open downloads` on any offline empty state (`Home`, `Live TV`, `Movies`, `Series`, `Detail`).
 
 ## D-pad & runtime checks
