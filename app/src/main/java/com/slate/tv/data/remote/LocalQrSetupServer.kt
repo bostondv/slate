@@ -174,61 +174,15 @@ class LocalQrSetupServer(
             val name = params["name"]?.firstOrNull()?.trim().orEmpty().ifEmpty { "My Playlist" }
             val lang = params["lang"]?.firstOrNull()?.trim().orEmpty().ifEmpty { "EN" }
 
-            var validationError: String? = null
             val adapter = sourceAdapters.firstOrNull { it.protocol.equals(mode, ignoreCase = true) }
-            val submission: PlaylistSetupSubmission? = when {
-                adapter != null -> {
-                    val fields = sourceFields(adapter, params)
-                    if (adapter.setupFields.any { it.required && fields[it.name].isNullOrBlank() }) {
-                        null
-                    } else {
-                        PlaylistSetupSubmission.Source(name, adapter.protocol, fields, lang)
-                    }
-                }
-                // A personal source without an adapter must not be read as Xtream
-                SourceProtocol.PERSONAL.any { it.equals(mode, ignoreCase = true) } -> null
-                mode.equals("M3U", ignoreCase = true) -> {
-                    val m3uUrl = params["m3u_url"]?.firstOrNull()?.trim().orEmpty()
-                    val xmltvUrl = params["xmltv_url"]?.firstOrNull()?.trim().orEmpty()
-                    if (m3uUrl.isBlank()) null else PlaylistSetupSubmission.M3u(name, m3uUrl, xmltvUrl, lang)
-                }
-                mode.equals("STALKER", ignoreCase = true) -> {
-                    val portalUrl = params["portal_url"]?.firstOrNull()?.trim().orEmpty()
-                    val rawMac = params["mac_address"]?.firstOrNull()?.trim().orEmpty()
-                    val xmltvUrl = params["stalker_xmltv_url"]?.firstOrNull()?.trim().orEmpty()
-                    val normMac = StalkerClient.normalizeMac(rawMac)
-                    when {
-                        portalUrl.isBlank() || rawMac.isBlank() -> null
-                        normMac.isEmpty() -> {
-                            validationError = "Enter a valid MAC address (for example, 00:1A:79:12:34:56)."
-                            null
-                        }
-                        else -> PlaylistSetupSubmission.Stalker(
-                            name = name,
-                            portalUrl = StalkerClient.normalizePortalUrl(portalUrl),
-                            macAddress = normMac,
-                            xmltvUrl = xmltvUrl,
-                            preferredLanguage = lang,
-                        )
-                    }
-                }
-                else -> {
-                    val host = params["host"]?.firstOrNull()?.trim().orEmpty()
-                    val username = params["username"]?.firstOrNull()?.trim().orEmpty()
-                    val password = params["password"]?.firstOrNull()?.trim().orEmpty()
-                    if (host.isBlank() || username.isBlank() || password.isBlank()) {
-                        null
-                    } else {
-                        PlaylistSetupSubmission.Xtream(name, host, username, password, lang)
-                    }
-                }
-            }
+            val check = checkPlaylistSetup(mode, name, lang, sourceAdapters) { params[it]?.firstOrNull() }
+            val submission = (check as? SetupCheck.Ready)?.submission
 
             if (submission == null) {
                 return newFixedLengthResponse(
                     Response.Status.BAD_REQUEST,
                     "text/html; charset=utf-8",
-                    renderErrorPage(validationError ?: "Please fill in all required fields."),
+                    renderErrorPage((check as SetupCheck.Problem).message),
                 )
             }
 
@@ -247,10 +201,7 @@ class LocalQrSetupServer(
                     return newFixedLengthResponse(
                         Response.Status.BAD_REQUEST,
                         "text/html; charset=utf-8",
-                        // Only our own messages; a network failure's can carry the address
-                        renderErrorPage(
-                            escapeHtml(e.message?.takeIf { it.startsWith("Quick Connect") } ?: "Couldn't reach the server."),
-                        ),
+                        renderErrorPage(escapeHtml(pairingProblem(e))),
                     )
                 }
             }
@@ -277,12 +228,6 @@ class LocalQrSetupServer(
         )
     }
 
-    private fun sourceFields(adapter: MediaSourceAdapter, params: Map<String, List<String>>): Map<String, String> =
-        adapter.setupFields.associate { field ->
-            val value = params[inputName(adapter, field)]?.firstOrNull().orEmpty()
-            field.name to if (field.type == "password") value else value.trim()
-        }
-
     /** Tries a source's fields without saving them. */
     private fun handleSourceTest(session: IHTTPSession): Response {
         runCatching { session.parseBody(HashMap()) }
@@ -292,9 +237,9 @@ class LocalQrSetupServer(
         val message = if (adapter == null) {
             "This source has no connection test."
         } else {
-            val fields = sourceFields(adapter, session.parameters)
-            if (adapter.setupFields.any { it.required && fields[it.name].isNullOrBlank() }) {
-                "Please fill in all required fields."
+            val fields = sourceFieldValues(adapter) { session.parameters[it]?.firstOrNull() }
+            if (missingRequired(adapter, fields)) {
+                MISSING_FIELDS
             } else {
                 runCatching { runBlocking { adapter.testConnection(fields) } }
                     .onSuccess { ok = true }
@@ -389,7 +334,7 @@ class LocalQrSetupServer(
         if (passphrase.isBlank()) {
             return errorResponse(
                 status = Response.Status.BAD_REQUEST,
-                message = "Please enter an encryption passphrase.",
+                message = PASSPHRASE_MISSING,
                 asJson = wantsJson,
                 returnTab = "backup",
             )
@@ -458,7 +403,7 @@ class LocalQrSetupServer(
         val restored = result.getOrDefault(false)
         if (!restored || result.isFailure) {
             val message = result.exceptionOrNull()?.message
-                ?: "Wrong passphrase or corrupted .slate backup payload."
+                ?: RESTORE_FAILED
             return errorResponse(
                 status = Response.Status.BAD_REQUEST,
                 message = message,
@@ -856,22 +801,12 @@ class LocalQrSetupServer(
                 renderErrorPage("Invalid submission: ${escapeHtml(e.message ?: "parse error")}", "/$accessCode/smb"),
             )
         }
-        val params = session.parameters
-        val config = DvrSmbConfig(
-            host = params["smb_host"]?.firstOrNull()?.trim().orEmpty(),
-            share = params["smb_share"]?.firstOrNull()?.trim().orEmpty(),
-            folder = params["smb_folder"]?.firstOrNull()?.trim().orEmpty().ifBlank { "SLATE Recordings" },
-            username = params["smb_user"]?.firstOrNull()?.trim().orEmpty(),
-            password = params["smb_pass"]?.firstOrNull().orEmpty(),
-            domain = params["smb_domain"]?.firstOrNull()?.trim().orEmpty(),
-        )
-        if (!config.isConfigured) {
-            return newFixedLengthResponse(
+        val config = smbFolderFrom { session.parameters[it]?.firstOrNull() }
+            ?: return newFixedLengthResponse(
                 Response.Status.BAD_REQUEST,
                 "text/html; charset=utf-8",
-                renderErrorPage("Enter both the server address (IP or hostname) and share name.", "/$accessCode/smb"),
+                renderErrorPage(SMB_MISSING, "/$accessCode/smb"),
             )
-        }
         val result = runBlocking { onSmbSubmitted(config) }
         return if (result.isSuccess) {
             newFixedLengthResponse(
@@ -1178,7 +1113,7 @@ class LocalQrSetupServer(
         """.trimIndent()
     }
 
-    private fun inputName(adapter: MediaSourceAdapter, field: SetupField) = "${adapter.protocol}_${field.name}"
+    private fun inputName(adapter: MediaSourceAdapter, field: SetupField) = sourceInputName(adapter.protocol, field)
 
     private fun sourceTabsHtml(): String = sourceAdapters.joinToString("") {
         """<button type="button" role="tab" id="tab-source-${it.protocol}" aria-selected="false" onclick="setMode('SOURCE_${it.protocol}')">${escapeHtml(SourceProtocol.label(it.protocol))}</button>"""
@@ -1326,7 +1261,7 @@ class LocalQrSetupServer(
             val random = java.security.SecureRandom()
             return (1..6).map { CODE_ALPHABET[random.nextInt(CODE_ALPHABET.length)] }.joinToString("")
         }
-        private const val BACKUP_FILENAME = "slate-household-backup.slate"
+        const val BACKUP_FILENAME = "slate-household-backup.slate"
 
         fun findLocalIpv4Address(): String? {
             return try {

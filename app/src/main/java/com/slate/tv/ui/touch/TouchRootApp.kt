@@ -49,12 +49,9 @@ import com.slate.tv.ui.components.LocalDownloads
 import com.slate.tv.ui.components.LocalIsOnline
 import com.slate.tv.ui.components.LocalOpenDownloads
 import com.slate.tv.ui.components.LocalRetryNetwork
-import com.slate.tv.ui.components.QrSetupOverlay
 import com.slate.tv.ui.playerActions
 import com.slate.tv.ui.rememberDownloadsUi
 import com.slate.tv.ui.screens.KidsLiveEditorScreen
-import com.slate.tv.ui.screens.LimitPromptPanel
-import com.slate.tv.ui.screens.PinDialog
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -90,7 +87,6 @@ fun TouchRootApp(
     val allPlaylists by viewModel.allPlaylists.collectAsState()
     val activeProfile by viewModel.activeProfile.collectAsState()
     val allProfiles by viewModel.allProfiles.collectAsState()
-    val syncProgress by viewModel.syncProgress.collectAsState()
     val linking by account.linking.collectAsState()
     val plan by account.plan.collectAsState()
     val limitPrompt by account.limitPrompt.collectAsState()
@@ -197,21 +193,17 @@ fun TouchRootApp(
             if (pinResetFor != null) {
                 TouchLayer {
                     BackHandler { viewModel.closePinReset() }
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        QrSetupOverlay(
-                            setupUrl = setupUrl,
-                            syncProgress = syncProgress,
-                            canDismiss = true,
-                            onDismiss = viewModel::closePinReset,
-                            onLoadDevPlaylist = {},
-                            resetPinOf = pinResetFor.name,
-                        )
-                    }
+                    TouchPinResetScreen(
+                        profileName = pinResetFor.name,
+                        reset = { secret, newPin -> repository.resetProfilePin(pinResetFor.id, secret, newPin) },
+                        onDone = { viewModel.onPinReset(pinResetFor.id) },
+                        onClose = viewModel::closePinReset,
+                    )
                 }
             } else if (pinPrompt != null) {
                 TouchLayer {
                     BackHandler { viewModel.dismissPinPrompt() }
-                    PinDialog(
+                    TouchPinPad(
                         title = pinPrompt.title,
                         subtitle = pinPrompt.subtitle,
                         errorMessage = uiState.pinErrorMessage,
@@ -227,13 +219,7 @@ fun TouchRootApp(
 
             // Never over playback
             if (limitPrompt != null && playback == null && pinPrompt == null && !uiState.startLocked && uiState.premiumFeature == null) {
-                TouchLayer {
-                    LimitPromptPanel(
-                        account = account,
-                        canOfferPremium = env.canOfferPremium,
-                        onGetPremium = viewModel::openPremium,
-                    )
-                }
+                TouchLimitSheet(account, env.canOfferPremium, viewModel::openPremium)
             }
 
             env.tuneConflict?.let { conflict ->

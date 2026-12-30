@@ -7,6 +7,8 @@ import com.slate.tv.data.remote.LocalQrSetupServer as RemoteQrSetupServer
 import com.slate.tv.data.remote.PinReset
 import com.slate.tv.data.remote.PlaylistSetupSubmission
 import com.slate.tv.data.remote.StalkerClient
+import com.slate.tv.data.remote.encryptedBackup
+import com.slate.tv.data.remote.savePlaylist
 import com.slate.tv.data.source.MediaSourceAdapter
 import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.ProfileModel
@@ -71,13 +73,7 @@ class LocalQrSetupServer(
         val server = RemoteQrSetupServer(
             port = port,
             accessCode = fixedCode ?: RemoteQrSetupServer.newAccessCode(),
-            onBackupRequested = { passphrase ->
-                runCatching {
-                    val payload = repository.exportEncryptedBackup(passphrase)
-                    require(payload.isNotBlank()) { "Encrypted backup export produced an empty payload." }
-                    payload
-                }
-            },
+            onBackupRequested = { passphrase -> runCatching { repository.encryptedBackup(passphrase) } },
             onRestoreRequested = { payload, passphrase ->
                 runCatching {
                     val restored = repository.importEncryptedBackup(payload, passphrase)
@@ -131,36 +127,7 @@ class LocalQrSetupServer(
 
     private fun save(submission: PlaylistSetupSubmission) {
         scope.launch {
-            val saved = runCatching {
-                when (submission) {
-                    is PlaylistSetupSubmission.Xtream -> repository.saveXtreamPlaylist(
-                        name = submission.name,
-                        host = submission.host,
-                        username = submission.username,
-                        password = submission.password,
-                        preferredLanguage = submission.preferredLanguage,
-                    )
-                    is PlaylistSetupSubmission.M3u -> repository.saveM3uPlaylist(
-                        name = submission.name,
-                        m3uUrl = submission.m3uUrl,
-                        xmltvUrl = submission.xmltvUrl,
-                        preferredLanguage = submission.preferredLanguage,
-                    )
-                    is PlaylistSetupSubmission.Stalker -> repository.saveStalkerPlaylist(
-                        name = submission.name,
-                        portalUrl = submission.portalUrl,
-                        macAddress = submission.macAddress,
-                        xmltvUrl = submission.xmltvUrl,
-                        preferredLanguage = submission.preferredLanguage,
-                    )
-                    is PlaylistSetupSubmission.Source -> repository.saveSourcePlaylist(
-                        protocol = submission.protocol,
-                        name = submission.name,
-                        fields = submission.fields,
-                        preferredLanguage = submission.preferredLanguage,
-                    )
-                }
-            }
+            val saved = runCatching { repository.savePlaylist(submission) }
             if (saved.isSuccess) repository.syncAll(forceSnapshotRefresh = false)
         }
     }

@@ -111,6 +111,12 @@ class SlateViewModel(
     private var progressSaveJob: Job? = null
     private var favoritesChanged = false
 
+    /**
+     * The phone and tablet setup form stays up after saving, to say how loading went. Without this the first
+     * playlist to arrive closes setup.
+     */
+    var holdSetupOpen = false
+
     init {
         viewModelScope.launch {
             repository.bootstrapInitialState()
@@ -136,7 +142,7 @@ class SlateViewModel(
             repository.activePlaylist.collect { playlist ->
                 if (playlist != null) {
                     _uiState.update { state ->
-                        if (state.showQrSetup) {
+                        if (state.showQrSetup && !holdSetupOpen) {
                             state.copy(
                                 showQrSetup = false,
                                 activeDestination = NavDestination.HOME,
@@ -505,8 +511,17 @@ class SlateViewModel(
         _uiState.update { it.copy(showQrSetup = true) }
     }
 
+    /** The setup form's playlist loaded: on to Home. */
+    fun finishSetup() {
+        holdSetupOpen = false
+        _uiState.update {
+            it.copy(showQrSetup = false, activeDestination = NavDestination.HOME, refreshNonce = it.refreshNonce + 1)
+        }
+    }
+
     fun closeQrSetup() {
         if (activePlaylist.value == null) return
+        holdSetupOpen = false
         _uiState.update { it.copy(showQrSetup = false) }
     }
 

@@ -88,8 +88,10 @@ class MainActivity : ComponentActivity() {
             // The setup server listens only while its screen is up and the app is in front
             val pinResetFor = uiState.pinResetFor
             val showSetup = uiState.showQrSetup && !uiState.startLocked
+            val formFactor = rememberFormFactor()
             LaunchedEffect(showSetup, pinResetFor?.id) {
-                if (!showSetup && pinResetFor == null) return@LaunchedEffect
+                // Phones and tablets type their details in the app
+                if (formFactor != FormFactor.TV || (!showSetup && pinResetFor == null)) return@LaunchedEffect
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     app.qrSetupServer.start(resetPinOf = pinResetFor)
                     try {
@@ -102,7 +104,6 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) { app.qrSetupServer.pinResets.collect(viewModel::onPinReset) }
             val dvr = app.dvrRepository.takeIf { RECORDING_SUPPORTED }
             val downloads = app.downloads.takeIf { SAVING_SUPPORTED }
-            val formFactor = rememberFormFactor()
             SlateTheme {
                 CompositionLocalProvider(LocalFormFactor provides formFactor) {
                     if (formFactor == FormFactor.TV) {
