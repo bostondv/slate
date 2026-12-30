@@ -190,24 +190,31 @@ internal fun TuneConflictHost(
     conflict: TuneConflict,
     dvr: DvrRepository?,
     viewModel: SlateViewModel,
+    panel: ConflictPanel = { recording, onWatch, onStop, onAnyway, onDismiss ->
+        RecordingConflictPanel(recording, onWatch, onStop, onAnyway, onDismiss)
+    },
     onDone: () -> Unit,
 ) {
     val (targetChannelKey, activeRec) = conflict
-    RecordingConflictPanel(
-        activeRecording = activeRec,
-        onWatchRecording = {
+    panel(
+        activeRec,
+        {
             onDone()
             dvr?.buildPlaybackRequest(activeRec)?.let(viewModel::playRequest)
         },
-        onStopAndTune = {
+        {
             onDone()
             dvr?.stopRecording(activeRec.id)
             viewModel.playLive(targetChannelKey)
         },
-        onTuneAnyway = {
+        {
             onDone()
             viewModel.playLive(targetChannelKey)
         },
-        onDismiss = onDone,
+        onDone,
     )
 }
+
+/** What draws the choice: the recording, then watch it, stop it and tune, tune anyway, dismiss. */
+internal typealias ConflictPanel =
+    @Composable (DvrRecordingModel, () -> Unit, () -> Unit, () -> Unit, () -> Unit) -> Unit
