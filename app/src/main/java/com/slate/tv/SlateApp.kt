@@ -22,10 +22,12 @@ import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.network.NetworkMonitor
 import com.slate.tv.data.remote.PlaylistSetupSubmission
+import com.slate.tv.data.remote.refusalFor
 import com.slate.tv.data.remote.EmbyClient
 import com.slate.tv.data.remote.JellyfinClient
 import com.slate.tv.data.remote.PlexClient
 import com.slate.tv.domain.DvrFormatting
+import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.DvrRecordingStatus
 import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.cloud.allowsFeature
@@ -156,24 +158,8 @@ class SlateApp : Application(), ImageLoaderFactory {
             context = this,
             repository = repository,
             sourceAdapters = repository.sources.adapters,
-            refusePlaylist = { submission ->
-                when (submission) {
-                    is PlaylistSetupSubmission.Xtream ->
-                        accountRepository.refusalFor(submission.host, submission.username, "")
-                    is PlaylistSetupSubmission.M3u -> accountRepository.refusalFor("", "", submission.m3uUrl)
-                    is PlaylistSetupSubmission.Stalker ->
-                        accountRepository.refusalFor(submission.portalUrl, submission.macAddress, "")
-                    is PlaylistSetupSubmission.Source ->
-                        accountRepository.refusalForSource(submission.protocol) { existing ->
-                            repository.sources[submission.protocol]?.isSameSource(existing, submission.fields) == true
-                        }
-                }
-            },
-            onSmbSubmitted = { smb ->
-                dvrRepository.testAndSaveSmb(smb).map { vol ->
-                    "${smb.displayPath} (${DvrFormatting.formatEstimatedHours(vol.freeBytes)})"
-                }
-            },
+            refusePlaylist = ::refusePlaylist,
+            onSmbSubmitted = ::saveSmbFolder,
         )
 
         playerManager = SlatePlayerManager(
@@ -222,6 +208,15 @@ class SlateApp : Application(), ImageLoaderFactory {
                 .collect(accountRepository::setPlaybackActive)
         }
         appScope.launch { repository.playbackSettings.drop(1).collect { accountRepository.noteLocalChange() } }
+    }
+
+    /** Why a playlist sent from a setup form may not be added, or null. */
+    suspend fun refusePlaylist(submission: PlaylistSetupSubmission): String? =
+        accountRepository.refusalFor(submission, repository.sources)
+
+    /** Tries a network folder for recordings and keeps it if it works, saying where it is. */
+    suspend fun saveSmbFolder(smb: DvrSmbConfig): Result<String> = dvrRepository.testAndSaveSmb(smb).map { volume ->
+        "${smb.displayPath} (${DvrFormatting.formatEstimatedHours(volume.freeBytes)})"
     }
 
     /** Payment rail for Slate Premium: Stripe by phone, or Google Play Billing in the Play build. */

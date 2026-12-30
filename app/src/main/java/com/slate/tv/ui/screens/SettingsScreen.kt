@@ -99,12 +99,12 @@ enum class SettingsSection(val label: String) {
 private const val GROUPS_ROW = "groups"
 /** The storage bar's place among the rows; it is not a row and takes no focus. */
 private const val STORAGE_BLOCK = "storage"
-private const val TV_NAME_MAX = 60
+internal const val TV_NAME_MAX = 60
 private val TvNames = listOf("Living room", "Bedroom", "Kitchen", "Office", "Den")
-private val ChannelChangeDelays = listOf(100L, 200L, 350L, 500L)
-private val SourceLanguages = listOf("EN" to "English", "ES" to "Spanish", "FR" to "French", "DE" to "German", "ALL" to "Any")
-private val AudioLanguages = listOf("" to "Original", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German")
-private val SubtitleLanguages = listOf("" to "Off", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German")
+internal val ChannelChangeDelays = listOf(100L, 200L, 350L, 500L)
+internal val SourceLanguages = listOf("EN" to "English", "ES" to "Spanish", "FR" to "French", "DE" to "German", "ALL" to "Any")
+internal val AudioLanguages = listOf("" to "Original", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German")
+internal val SubtitleLanguages = listOf("" to "Off", "en" to "English", "es" to "Spanish", "fr" to "French", "de" to "German")
 
 /** A row on the right: name, current value, and help shown while it has focus. */
 private data class SettingRow(
@@ -1056,5 +1056,5 @@ internal fun maskAddress(address: String): String {
     return if (host.isBlank()) "" else "${host.take(3)}•••"
 }
 
-private fun formatWhen(epochMs: Long): String =
+internal fun formatWhen(epochMs: Long): String =
     if (epochMs <= 0L) "never" else SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(epochMs))

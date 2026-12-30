@@ -85,9 +85,9 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
 /** Most characters are drawn in this colour, so it isn't offered behind them. */
-private const val BONE = 0xFFF4F2ECL
+internal const val BONE = 0xFFF4F2ECL
 
-private val ProfileAccentPresets = listOf(
+internal val ProfileAccentPresets = listOf(
     0xFF3B82F6L to "Blue",
     0xFFE5483BL to "Red",
     0xFF22C55EL to "Green",
@@ -99,10 +99,10 @@ private val ProfileAccentPresets = listOf(
     BONE to "Bone",
 )
 
-private const val PROFILE_NAME_MAX = 24
-private val QuickProfileNames = listOf("Family", "Kids", "Alex", "Guest")
+internal const val PROFILE_NAME_MAX = 24
+internal val QuickProfileNames = listOf("Family", "Kids", "Alex", "Guest")
 
-private const val DEFAULT_PROFILE_ID = 1L
+internal const val DEFAULT_PROFILE_ID = 1L
 private const val ADD_TILE_ID = -1L
 
 private sealed interface Stage {
@@ -454,7 +454,7 @@ private fun ProfileTile(
 }
 
 @Composable
-private fun ProfileAvatar(name: String, isKids: Boolean, accentHex: Long, character: String, initialsSp: Int) {
+internal fun ProfileAvatar(name: String, isKids: Boolean, accentHex: Long, character: String, initialsSp: Int) {
     val colors = SlateTheme.colors
     val accent = Color(accentHex)
     if (isKids) {
