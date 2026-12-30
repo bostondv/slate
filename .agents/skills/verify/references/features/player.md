@@ -34,3 +34,8 @@
 - Single-connection providers stall if the previous player is not fully released before the next opens; check logcat on zaps, engine switches and returns from Home.
 - The emulator has one display mode, so real refresh rate switching and the Match frame rate row can't be seen there; it needs a TV.
 - Subtitle timing changed while paused shows on screen only once playback resumes.
+
+## Phones and tablets
+- **What exists:** The picture above (phone upright, tablet upright) or beside (tablet on its side) what is on, its actions and the channel or episode list; or full screen with a top bar, transport, timeline and buttons. Padlock in full screen; picture-in-picture on leaving while playing.
+- **Entry points:** A phone follows rotation and the full screen button; a tablet uses the button, with films and episodes opening full screen.
+- **Runtime checks:** Tap shows and hides the controls; double tap at either side skips 10 s. Locked, touches and Back only show the padlock; holding it unlocks; a failure or "Still watching?" unlocks by itself. Turning, splitting and shrinking to the small window never restart the stream. Closing the small window saves the place and closes the player; where the window is refused, leaving releases the connection.
