@@ -413,29 +413,31 @@ fun TouchPageHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) TouchIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
-        if (title == null) {
-            Row(
-                modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "SLATE" },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
-            ) {
-                SlateRgbMark(Modifier.size(28.dp))
-                SlateWordmark(colors.inkPrimary, Modifier.size(width = 66.dp, height = 20.dp))
+        // One weighted slot, so the actions always sit at the end however short the title is
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            if (title == null) {
+                Row(
+                    modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = "SLATE" },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
+                ) {
+                    SlateRgbMark(Modifier.size(28.dp))
+                    SlateWordmark(colors.inkPrimary, Modifier.size(width = 66.dp, height = 20.dp))
+                }
+            } else {
+                Text(
+                    title.uppercase(),
+                    style = TouchType.pageTitle,
+                    color = colors.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).semantics { heading() },
+                )
             }
-        } else {
-            Text(
-                title.uppercase(),
-                style = TouchType.pageTitle,
-                color = colors.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).semantics { heading() },
-            )
+            if (count != null) {
+                Text(count, style = TouchType.meta, color = colors.inkMuted, modifier = Modifier.padding(start = SlateSpace.s10))
+            }
         }
-        if (count != null) {
-            Text(count, style = TouchType.meta, color = colors.inkMuted, modifier = Modifier.padding(start = SlateSpace.s10))
-        }
-        Spacer(Modifier.weight(1f))
         actions()
         if (chrome != null && onBack == null) {
             TouchIconButton(Icons.Rounded.Search, "Search", chrome.onSearch)

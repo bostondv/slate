@@ -125,13 +125,7 @@ fun HomeScreen(
     // Once Home is up and quiet, get Movies, Series and Live TV ready so they open at once
     LaunchedEffect(isRefreshing, rows.isEmpty()) {
         if (isRefreshing || rows.isEmpty()) return@LaunchedEffect
-        delay(2_000)
-        for (type in listOf(MediaType.MOVIE, MediaType.SERIES)) {
-            if (repository.cachedDiscoverFeed(type) == null) {
-                repository.buildCatalogSectionFeed(type, CatalogSubTab.DISCOVER)
-            }
-        }
-        if (repository.cachedLiveChannels() == null) repository.getLiveChannels(LiveSubTab.ALL)
+        warmSections(repository)
     }
 
     // Restore D-pad focus directly to the played card/channel by key after exiting playback
@@ -324,4 +318,15 @@ fun HomeScreen(
             )
         }
     }
+}
+
+/** Once Home is up and quiet, reads what Movies, Series and Live TV open with. */
+internal suspend fun warmSections(repository: SlateRepositoryContract) {
+    delay(2_000)
+    for (type in listOf(MediaType.MOVIE, MediaType.SERIES)) {
+        if (repository.cachedDiscoverFeed(type) == null) {
+            repository.buildCatalogSectionFeed(type, CatalogSubTab.DISCOVER)
+        }
+    }
+    if (repository.cachedLiveChannels() == null) repository.getLiveChannels(LiveSubTab.ALL)
 }

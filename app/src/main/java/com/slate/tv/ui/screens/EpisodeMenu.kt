@@ -33,10 +33,19 @@ internal fun EpisodeMenu(
 ) {
     ActionMenu(
         title = "S${episode.seasonNumber} E${episode.episodeNumber} · ${episode.title}",
-        actions = listOf(
-            MenuAction("Play", onChoose = onPlay),
-            MenuAction(watchedLabel(episode, inOrder)) { onSetWatched(!episode.completed) },
-        ) + downloadActions,
+        actions = episodeActions(episode, inOrder, onPlay, onSetWatched, downloadActions),
         onDismiss = onDismiss,
     )
 }
+
+/** The rows of an episode's menu. */
+internal fun episodeActions(
+    episode: EpisodeModel,
+    inOrder: List<EpisodeModel>,
+    onPlay: () -> Unit,
+    onSetWatched: (Boolean) -> Unit,
+    downloadActions: List<MenuAction>,
+): List<MenuAction> = listOf(
+    MenuAction("Play", onChoose = onPlay),
+    MenuAction(watchedLabel(episode, inOrder)) { onSetWatched(!episode.completed) },
+) + downloadActions

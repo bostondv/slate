@@ -306,6 +306,13 @@ private fun Shell(
     val covered = uiState.showProfiles || uiState.showQrSetup || uiState.premiumFeature != null ||
         uiState.kidsLiveEditor != null || uiState.activePlayback != null
 
+    // A page that was closed starts at its top the next time
+    var openDetails by remember { mutableStateOf(uiState.detailStack) }
+    LaunchedEffect(uiState.detailStack) {
+        (openDetails - uiState.detailStack.toSet()).forEach { saved.removeState("$profileId-detail-$it") }
+        openDetails = uiState.detailStack
+    }
+
     val chrome = if (LocalFormFactor.current == FormFactor.PHONE) {
         TouchChrome(profile, onSearch = { viewModel.selectDestination(NavDestination.SEARCH) }, onProfile = viewModel::openProfiles)
     } else {
@@ -337,11 +344,14 @@ private fun Shell(
                 TouchLayer {
                     BackHandler { viewModel.popDetail() }
                     key(detailKey) {
-                        val personId = PersonKey.personId(detailKey)
-                        if (personId != null) {
-                            TouchPersonScreen(env, personId = personId, onBack = viewModel::popDetail)
-                        } else {
-                            TouchDetailScreen(env, itemKey = detailKey, onBack = viewModel::popDetail)
+                        // Keeps each page's place while another is opened from it
+                        saved.SaveableStateProvider("$profileId-detail-$detailKey") {
+                            val personId = PersonKey.personId(detailKey)
+                            if (personId != null) {
+                                TouchPersonScreen(env, personId = personId, onBack = viewModel::popDetail)
+                            } else {
+                                TouchDetailScreen(env, itemKey = detailKey, onBack = viewModel::popDetail)
+                            }
                         }
                     }
                 }

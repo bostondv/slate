@@ -15,14 +15,19 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -194,23 +199,24 @@ private fun WebView.close() {
 
 /**
  * A trailer over the whole screen, in a window of its own so nothing of Slate's can sit in front of
- * YouTube's player. It closes itself at the end and whenever Slate leaves the screen.
+ * YouTube's player. It closes itself at the end and whenever Slate leaves the screen. With [touch], a bar
+ * above the player (never over it) has Close and Play or pause, since there is no remote.
  */
 @Composable
-fun TrailerPlayer(videoId: String, onClose: () -> Unit) {
+fun TrailerPlayer(videoId: String, onClose: () -> Unit, touch: Boolean = false) {
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        TrailerScreen(videoId, lifecycle, onClose)
+        TrailerScreen(videoId, lifecycle, onClose, touch)
     }
 }
 
 private enum class TrailerStep { LOADING, PLAYER, FAILED }
 
 @Composable
-private fun TrailerScreen(videoId: String, lifecycle: Lifecycle?, onClose: () -> Unit) {
+private fun TrailerScreen(videoId: String, lifecycle: Lifecycle?, onClose: () -> Unit, touch: Boolean) {
     val context = LocalContext.current
     val colors = SlateTheme.colors
     val focus = remember { FocusRequester() }
@@ -280,29 +286,38 @@ private fun TrailerScreen(videoId: String, lifecycle: Lifecycle?, onClose: () ->
     }
 
     if (step == TrailerStep.FAILED) {
-        TrailerFailed(videoId, onClose)
+        if (touch) TrailerFailedTouch(videoId, onClose) else TrailerFailed(videoId, onClose)
         return
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.canvas)
-            .onPreviewKeyEvent { event ->
-                if (event.key == Key.Back || event.key == Key.Escape) return@onPreviewKeyEvent false
-                val command = trailerCommand(event.key)
-                // A held key skips on, but doesn't flicker between play and pause
-                val held = command == "toggle()" && event.nativeKeyEvent.repeatCount > 0
-                if (command != null && !held && event.type == KeyEventType.KeyDown) web?.evaluateJavascript(command, null)
-                // Up and down do nothing rather than reach the page
-                command != null || event.key == Key.DirectionUp || event.key == Key.DirectionDown
+    Column(modifier = Modifier.fillMaxSize().background(colors.canvas).then(if (touch) Modifier.safeDrawingPadding() else Modifier)) {
+        if (touch) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = onClose) { Text("Close", color = colors.inkPrimary) }
+                TextButton(onClick = { web?.evaluateJavascript("toggle()", null) }) { Text("Play or pause", color = colors.inkPrimary) }
             }
-            .focusRequester(focus)
-            .focusable(),
-    ) {
-        web?.let { view -> AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) }
-        if (step == TrailerStep.LOADING) {
-            SlateLoadingState(message = "Loading trailer…", modifier = Modifier.padding(start = SlateSize.railCollapsed))
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(colors.canvas)
+                .onPreviewKeyEvent { event ->
+                    if (event.key == Key.Back || event.key == Key.Escape) return@onPreviewKeyEvent false
+                    val command = trailerCommand(event.key)
+                    // A held key skips on, but doesn't flicker between play and pause
+                    val held = command == "toggle()" && event.nativeKeyEvent.repeatCount > 0
+                    if (command != null && !held && event.type == KeyEventType.KeyDown) web?.evaluateJavascript(command, null)
+                    // Up and down do nothing rather than reach the page
+                    command != null || event.key == Key.DirectionUp || event.key == Key.DirectionDown
+                }
+                .focusRequester(focus)
+                .focusable(),
+        ) {
+            web?.let { view -> AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) }
+            if (step == TrailerStep.LOADING) {
+                SlateLoadingState(message = "Loading trailer…", modifier = Modifier.padding(start = SlateSize.railCollapsed))
+            }
         }
     }
 }
@@ -337,5 +352,28 @@ private fun TrailerFailed(videoId: String, onClose: () -> Unit) {
                 ) { ink -> ActionLabel("Close", ink) }
             }
         }
+    }
+}
+
+@Composable
+private fun TrailerFailedTouch(videoId: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val colors = SlateTheme.colors
+    val youTube = remember(videoId) { youTubeAppIntent(context, videoId) }
+    Column(
+        modifier = Modifier.fillMaxSize().background(colors.canvas).safeDrawingPadding(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = "Trailer can't play here", style = SlateTheme.typography.screenTitle, color = colors.inkPrimary)
+        if (youTube != null) {
+            TextButton(
+                onClick = {
+                    runCatching { context.startActivity(youTube) }
+                    onClose()
+                },
+            ) { Text("Open in YouTube", color = colors.inkPrimary) }
+        }
+        TextButton(onClick = onClose) { Text("Close", color = colors.inkPrimary) }
     }
 }

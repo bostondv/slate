@@ -21,3 +21,8 @@
 ## What usually lies
 - `BACK` pressed while a detail page is still loading must close the detail, not clear the query behind it.
 - Results replace history as you type; check focus is still on a key afterwards.
+
+## Phones and tablets (`ui/touch/TouchSearchScreen.kt`)
+- The keyboard opens on an empty search; results follow typing with the TV rules (2 characters, 200ms).
+- The microphone uses the system speech recogniser. Recent searches show until a query is typed (and under results on a tablet).
+- Results are grouped as Movies, Series and Live TV; tapping a channel plays it.

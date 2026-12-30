@@ -197,12 +197,7 @@ fun ShelfRowSection(
     }
 
     val menu = LocalCardMenu.current
-    val cardShelf = when {
-        row.cardStyle == ShelfCardStyle.CONTINUE_16_9 -> if (onContinueClick != null) CardShelf.CONTINUE else CardShelf.HISTORY
-        row.id.startsWith("reminded_") -> CardShelf.REMINDED
-        row.id.startsWith("lib_saved") || row.id.startsWith("saved_") || row.id.startsWith("lib_waiting_") -> CardShelf.SAVED
-        else -> CardShelf.OTHER
-    }
+    val cardShelf = cardShelfFor(row, canContinue = onContinueClick != null)
     val onCardClick = onContinueClick.takeIf { row.cardStyle == ShelfCardStyle.CONTINUE_16_9 } ?: onVodClick
     fun openMenu(card: MediaCardModel): (() -> Unit)? =
         menu?.let { { it.open(card, cardShelf, onlyCard = row.vodItems.size == 1) } }
@@ -297,6 +292,14 @@ fun ShelfRowSection(
             ShelfCaption(focusedCard, listState, startPadding)
         }
     }
+}
+
+/** Which menu a shelf's cards open. [canContinue]: its Continue cards resume on click. */
+internal fun cardShelfFor(row: ShelfRowModel, canContinue: Boolean): CardShelf = when {
+    row.cardStyle == ShelfCardStyle.CONTINUE_16_9 -> if (canContinue) CardShelf.CONTINUE else CardShelf.HISTORY
+    row.id.startsWith("reminded_") -> CardShelf.REMINDED
+    row.id.startsWith("lib_saved") || row.id.startsWith("saved_") || row.id.startsWith("lib_waiting_") -> CardShelf.SAVED
+    else -> CardShelf.OTHER
 }
 
 internal fun updateProblem(error: String?): String =

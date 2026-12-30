@@ -195,8 +195,7 @@ fun DetailScreen(
         scope.launch {
             write()
             repository.getTitleDetail(itemKey)?.let { fresh ->
-                // A provider that doesn't answer must not take the episodes off the page
-                detail = if (fresh.seasons.isEmpty()) fresh.copy(seasons = detail?.seasons.orEmpty()) else fresh
+                detail = fresh.keepingSeasons(detail)
                 onSavedChanged()
             }
         }
@@ -211,10 +210,7 @@ fun DetailScreen(
             // A later reload keeps the chosen source, and the chosen season unless the next episode moved
             if (before == null) sourceIndex = loaded.sources.indexOfFirst { it.isPrimary }.coerceAtLeast(0)
             if (loaded.seasons.isNotEmpty() && before?.resumeEpisodeId != loaded.resumeEpisodeId) {
-                selectedSeason = loaded.seasons.entries
-                    .firstOrNull { (_, eps) -> eps.any { it.episodeId == loaded.resumeEpisodeId } }
-                    ?.key
-                    ?: loaded.seasons.keys.minOrNull() ?: 1
+                selectedSeason = startSeason(loaded)
             }
         }
         isLoading = false
@@ -587,17 +583,6 @@ internal fun comingLine(releaseDate: String, today: LocalDate = LocalDate.now())
     return "Coming " + date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
 }
 
-/** Minutes left in what Play would resume, or 0 when it can't be told. */
-private fun minutesLeft(model: TitleDetailModel, episode: EpisodeModel?): Pair<Int, Float> {
-    val watchedMin = model.resumePositionMs / 60_000f
-    if (watchedMin <= 0f) return 0 to 0f
-    val fraction = episode?.progressFraction?.takeIf { it > 0f }
-        ?: model.card.runtime.takeIf { episode == null && it > 0 }?.let { watchedMin / it }
-        ?: return 0 to 0f
-    val left = (watchedMin / fraction.coerceAtMost(1f) - watchedMin).toInt()
-    return left.coerceAtLeast(0) to fraction.coerceIn(0f, 1f)
-}
-
 @Composable
 private fun DetailHeader(
     model: TitleDetailModel,
@@ -619,27 +604,10 @@ private fun DetailHeader(
 ) {
     val colors = SlateTheme.colors
     val card = model.card
-    val resuming = resumeEpisode != null || model.resumePositionMs > 0L
-    val (left, fraction) = minutesLeft(model, resumeEpisode)
-    val playLabel = if (!resuming) {
-        "Play"
-    } else {
-        listOfNotNull(
-            "Resume" + resumeEpisode?.let { " S${it.seasonNumber} E${it.episodeNumber}" }.orEmpty(),
-            formatRuntime(left).takeIf { it.isNotBlank() }?.let { "$it left" },
-        ).joinToString(" · ")
-    }
-    val meta = listOf(
-        card.year.takeIf { it > 0 }?.toString().orEmpty(),
-        if (card.mediaType == MediaType.SERIES && model.seasons.isNotEmpty()) {
-            "${model.seasons.size} ${if (model.seasons.size == 1) "season" else "seasons"}"
-        } else {
-            formatRuntime(card.runtime)
-        },
-        model.certification,
-        model.genres.take(3).joinToString(", "),
-        model.company,
-    ).filter { it.isNotBlank() }.joinToString(" · ")
+    val resuming = isResuming(model, resumeEpisode)
+    val fraction = minutesLeft(model, resumeEpisode).second
+    val playLabel = playLabel(model, resumeEpisode)
+    val meta = titleFacts(model)
 
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
         if (model.isUpcoming && card.backdropUrl.isBlank() && card.posterUrl.isNotBlank()) {
@@ -1060,16 +1028,7 @@ private fun SourcesPanel(
 ) {
     val choices = remember(sources) {
         sources.mapIndexed { index, source ->
-            SlateChoice(
-                key = index.toString(),
-                label = source.rawTitle.ifBlank { source.label.ifBlank { "Source ${index + 1}" } },
-                detail = listOf(
-                    source.qualityLabel,
-                    source.languageTag.uppercase(Locale.US),
-                    if (source.isCam) "Camera recording" else "",
-                    if (source.isPrimary) "Recommended" else "",
-                ).filter { it.isNotBlank() }.joinToString(" · "),
-            )
+            SlateChoice(key = index.toString(), label = sourceName(source, index), detail = sourceDetail(source))
         }
     }
     SlateBottomPanel(onDismiss = onDismiss) {

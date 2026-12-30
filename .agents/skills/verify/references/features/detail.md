@@ -35,3 +35,9 @@
 ## What usually lies
 - Initial focus on `Play`/`Resume` can scroll the vertical container slightly downward when episodes or `More Like This` exist below, pushing the title off the top.
 - Launching the player from Detail must hand off modal focus cleanly so player controls receive D-pad input immediately.
+
+## Phones and tablets (`ui/touch/TouchDetailScreen.kt`)
+- One white button: Play or Resume (Remind me for a coming title). Save, Trailer, Watched, Like and Download beside it; Start over, Thumbs down, Remove from Continue Watching and Sources are in More.
+- Series: season tabs and episodes; tap plays, press and hold opens the episode menu, the mark at the right downloads. A wide tablet shows the episodes beside the title.
+- Without Premium the download controls show a padlock.
+- The trailer has Close and Play or pause above the player.

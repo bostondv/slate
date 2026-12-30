@@ -25,3 +25,8 @@
 - `Coming soon` needs rows in `upcoming_titles`; an empty table looks like a missing shelf. Dates are compared with the TV's own day.
 - Section totals can accidentally show combined Movies + Series counts or stale Adult counts after switching into Kids mode — verify counts after switching profiles.
 - Rapid vertical scrolling in large grids can reveal unstable card recompositions or image-loading stalls; inspect both layout bounds and visual frame cleanliness.
+
+## Phones and tablets (`ui/touch/TouchCatalogScreen.kt`)
+- Tabs Discover, Genres, Streaming and All. Genres and provider folders are a chip row on a phone and a list on a tablet.
+- Grids show a count and a sort menu (Newest first, Top rated, A to Z, Recommended).
+- A service opens its own page with "Browse all N"; Back returns through the grid to the service and then the list.

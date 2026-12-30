@@ -85,9 +85,9 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.delay
 
-private data class TmdbGenreOption(val id: Int?, val label: String)
+internal data class TmdbGenreOption(val id: Int?, val label: String)
 
-private val MovieGenres = listOf(
+internal val MovieGenres = listOf(
     TmdbGenreOption(null, "All genres"),
     TmdbGenreOption(28, "Action"),
     TmdbGenreOption(12, "Adventure"),
@@ -104,7 +104,7 @@ private val MovieGenres = listOf(
     TmdbGenreOption(53, "Thriller"),
 )
 
-private val SeriesGenres = listOf(
+internal val SeriesGenres = listOf(
     TmdbGenreOption(null, "All genres"),
     TmdbGenreOption(10759, "Action & Adventure"),
     TmdbGenreOption(16, "Animation"),

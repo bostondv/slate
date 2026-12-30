@@ -95,7 +95,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val DEBOUNCE_MS = 200L
+internal const val SEARCH_DEBOUNCE_MS = 200L
 private const val OUT_OF_VIEW_PX = 10_000
 
 private sealed interface ResultGroup {
@@ -272,18 +272,10 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         isSearching = true
-        delay(DEBOUNCE_MS)
+        delay(SEARCH_DEBOUNCE_MS)
         try {
-            val found = repository.search(trimmed)
-            val now = System.currentTimeMillis()
-            val epgIds = found.liveChannels.map { it.epgChannelId }.filter { it.isNotBlank() }
-            onNow = if (epgIds.isEmpty()) {
-                emptyMap()
-            } else {
-                repository.getGuideProgrammes(epgIds, now, now + 1)
-                    .mapNotNull { (id, list) -> list.firstOrNull()?.let { id to it } }
-                    .toMap()
-            }
+            val (found, programmes) = searchWithOnNow(repository, trimmed)
+            onNow = programmes
             results = found
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -496,6 +488,24 @@ fun SearchScreen(
             )
         }
     }
+}
+
+/** What [query] finds, with the programme on now for each channel found. */
+internal suspend fun searchWithOnNow(
+    repository: SlateRepositoryContract,
+    query: String,
+): Pair<SearchResultsModel, Map<String, GuideProgrammeModel>> {
+    val found = repository.search(query)
+    val now = System.currentTimeMillis()
+    val epgIds = found.liveChannels.map { it.epgChannelId }.filter { it.isNotBlank() }
+    val onNow = if (epgIds.isEmpty()) {
+        emptyMap()
+    } else {
+        repository.getGuideProgrammes(epgIds, now, now + 1)
+            .mapNotNull { (id, list) -> list.firstOrNull()?.let { id to it } }
+            .toMap()
+    }
+    return found to onNow
 }
 
 private fun mapSpeechError(error: Int): VoiceErrorKind = when (error) {

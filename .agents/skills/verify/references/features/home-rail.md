@@ -28,3 +28,7 @@
 - **Cold start:** Home paints from `files/home_feed.json` (last Home for this profile) and then refreshes in place. The file holds no stream addresses; channels are stored by key and what's on now is looked up fresh. It is deleted on a profile switch, a Kids allow-list change, a playlist change and after each sync, so it never shows another profile's titles. To check: force-stop, relaunch, and Home should be full with focus on Play in about a second, not a spinner.
 - **Rows hold still:** while a card has focus, a finishing update refreshes the cards on screen but never reorders rows or removes the focused card; the new order shows once focus leaves the rows (same on Movies and Series). To check: start an update, move focus to a card deep in Home, wait for it to finish, and focus must still be on that card.
 - **Held key:** while a direction key is held, cards that haven't loaded show their title; posters load on release.
+
+## Phones and tablets (`ui/touch/TouchHomeScreen.kt`)
+- Same feed as the TV: hero with Play and Details, then type-pure shelves; "On TV" shelves play the channel on tap.
+- Press and hold a poster for its menu. Scroll position survives opening a title and coming back, and rotation.
