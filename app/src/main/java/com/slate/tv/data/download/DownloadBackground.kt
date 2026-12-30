@@ -126,13 +126,25 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, ID, DownloadBackground.notification(this), type)
+        // Android 15 refuses once the day's six hours of data-sync time are used up
+        runCatching { ServiceCompat.startForeground(this, ID, DownloadBackground.notification(this), type) }.onFailure {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         waiting?.cancel()
         waiting = scope.launch {
             DownloadBackground.awaitDone(this@DownloadService)
             stopSelf()
         }
         return START_STICKY
+    }
+
+    /**
+     * The six-hour data-sync limit. The queue is persisted and resumes from the bytes on disk, so stopping the
+     * service is enough: transfers pick up when Slate is next open.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
     }
 
     override fun onDestroy() {

@@ -30,11 +30,11 @@ fun envQuoted(key: String, default: String = ""): String {
     return "\"$value\""
 }
 
-// Store the APK is built for: "direct" (default) or "play" (no prices, purchase links or recording)
+// Store the APK is built for: "direct" (default) or "play" (no prices or purchase links)
 val store = providers.gradleProperty("slate.store").orNull ?: "direct"
 require(store == "direct" || store == "play") { "slate.store must be direct or play, not $store" }
-// Saving streams (recording and downloads): on in direct builds, off in Play builds unless -Pslate.saving=on
-val saving = providers.gradleProperty("slate.saving").orNull ?: if (store == "direct") "on" else "off"
+// Saving streams (recording and downloads): on for both stores; -Pslate.saving=off leaves it out
+val saving = providers.gradleProperty("slate.saving").orNull ?: "on"
 require(saving == "on" || saving == "off") { "slate.saving must be on or off, not $saving" }
 // Where title details come from: "tvdb" is TheTVDB, "tmdb" is TMDB, "none" ships no catalogue, key or address
 val catalogue = providers.gradleProperty("slate.catalogue").orNull ?: "tvdb"
@@ -60,12 +60,12 @@ kotlin {
 
 android {
     namespace = "com.slate.tv"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.slate.tv"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         // 1.2.3 becomes 301002003. The 300000000 keeps every version above the old date codes (up to 202612271)
         versionCode = releaseVersion.let { (major, minor, patch) -> 300_000_000 + major * 1_000_000 + minor * 1_000 + patch }
         versionName = releaseVersion.joinToString(".")

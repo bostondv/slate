@@ -15,7 +15,11 @@
         android:required="false" />
     <uses-feature
         android:name="android.software.leanback"
-        android:required="true" />
+        android:required="false" />
+    <!-- ACCESS_WIFI_STATE would otherwise require Wi-Fi hardware, which wired TVs lack -->
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
 
     <!-- So a trailer that can't play here can be offered to the YouTube app,
          and in-app SpeechRecognizer can find the system recognition service on Android 11+ -->
@@ -40,8 +44,7 @@
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation"
-            android:exported="true"
-            android:screenOrientation="landscape">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />

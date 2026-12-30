@@ -122,6 +122,8 @@ fun CardMenuHost(
     onPlay: (String) -> Unit,
     /** Something a screen lists has changed. */
     onChanged: () -> Unit,
+    /** How the rows are shown: the TV's bottom panel, or a sheet on touch. */
+    menu: @Composable (title: String, actions: List<MenuAction>, onDismiss: () -> Unit) -> Unit = { t, a, d -> ActionMenu(t, a, d) },
 ) {
     // Outlives the menu: what was chosen is carried out after it has closed
     val scope = rememberCoroutineScope()
@@ -198,11 +200,7 @@ fun CardMenuHost(
             .sortedBy { it.ordinal }
             .map { choice -> MenuAction(choice.label) { close(leaves = false) { downloads.performOnAll(choice, key) } } }
     }
-    ActionMenu(
-        title = target.card.title,
-        actions = actions + downloadActions,
-        onDismiss = { close(leaves = false) },
-    )
+    menu(target.card.title, actions + downloadActions) { close(leaves = false) }
 }
 
 /** The rows for a card. [state] is null for a title Slate can no longer find. */

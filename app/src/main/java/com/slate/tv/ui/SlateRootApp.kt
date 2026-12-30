@@ -29,7 +29,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.data.download.DownloadRepository
-import com.slate.tv.ui.components.DownloadsUi
 import com.slate.tv.ui.components.LocalDownloads
 import com.slate.tv.data.cloud.AccountRepository
 import com.slate.tv.data.cloud.AccountState
@@ -68,11 +67,9 @@ import com.slate.tv.ui.screens.KidsLiveEditorScreen
 import com.slate.tv.ui.screens.LiveTvScreen
 import com.slate.tv.ui.screens.PersonScreen
 import com.slate.tv.ui.screens.PinDialog
-import com.slate.tv.data.cloud.allowsFeature
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.ui.screens.PremiumScreen
 import com.slate.tv.ui.screens.ProfilesScreen
-import com.slate.tv.ui.screens.RecordingConflictPanel
 import com.slate.tv.ui.screens.SearchScreen
 import com.slate.tv.ui.screens.SettingsScreen
 import com.slate.tv.ui.theme.SlateShapes
@@ -118,16 +115,7 @@ fun SlateRootApp(
     val railFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(playbackSettings) {
-        playerManager.updateSettings(playbackSettings)
-    }
-
-    LaunchedEffect(uiState.bannerMessage) {
-        if (uiState.bannerMessage != null) {
-            delay(3500)
-            viewModel.clearBanner()
-        }
-    }
+    RootEffects(viewModel, playerManager, playbackSettings, uiState.bannerMessage)
 
     val activePlayback = uiState.activePlayback
     val activeDetailKey = uiState.detailStack.lastOrNull()
@@ -167,31 +155,12 @@ fun SlateRootApp(
     billingProvider.changes.collectAsState().value
     val canOfferPremium = account != null && plan != null &&
         billingProvider.canOfferUpgrade(plan, isKids = activeProfile?.isKids == true)
-    val canRecordDvr = activeProfile?.isKids != true &&
-        (plan == null || plan.allowsFeature(PremiumFeature.DVR_RECORDING))
+    val canRecordDvr = canRecord(activeProfile?.isKids == true, plan)
 
-    val downloadsUi = remember(downloads) { downloads?.let { DownloadsUi(it, appUiScope) } }
-    if (downloadsUi != null) {
-        downloadsUi.premium = plan?.allowsFeature(PremiumFeature.DOWNLOADS) != false
-        downloadsUi.canOffer = activeProfile?.isKids != true
-        downloadsUi.onMessage = viewModel::showBanner
-        downloadsUi.onLocked = {
-            if (canOfferPremium) {
-                viewModel.openPremium(PremiumFeature.DOWNLOADS)
-            } else {
-                viewModel.showBanner("Downloads require Slate Premium.")
-            }
-        }
-        LaunchedEffect(downloadsUi) { downloads!!.downloads.collect { downloadsUi.rows = it } }
-    }
+    val downloadsUi = rememberDownloadsUi(downloads, plan, activeProfile?.isKids == true, canOfferPremium, viewModel, appUiScope)
 
     val safePlayLive: (String) -> Unit = { channelKey ->
-        val conflict = dvr?.tuningConflict(channelKey)
-        if (conflict != null) {
-            pendingTuneConflict = channelKey to conflict
-        } else {
-            viewModel.playLive(channelKey)
-        }
+        tuneLive(channelKey, dvr, viewModel) { pendingTuneConflict = it }
     }
 
     // Hand focus back to whichever layer is on top. Retries because screens load asynchronously
@@ -726,96 +695,44 @@ fun SlateRootApp(
             )
         }
 
-        pendingTuneConflict?.let { (targetChannelKey, activeRec) ->
+        pendingTuneConflict?.let { conflict ->
             if (activePlayback == null) {
-                RecordingConflictPanel(
-                    activeRecording = activeRec,
-                    onWatchRecording = {
-                        pendingTuneConflict = null
-                        dvr?.buildPlaybackRequest(activeRec)?.let(viewModel::playRequest)
-                    },
-                    onStopAndTune = {
-                        pendingTuneConflict = null
-                        dvr?.stopRecording(activeRec.id)
-                        viewModel.playLive(targetChannelKey)
-                    },
-                    onTuneAnyway = {
-                        pendingTuneConflict = null
-                        viewModel.playLive(targetChannelKey)
-                    },
-                    onDismiss = { pendingTuneConflict = null },
-                )
+                TuneConflictHost(conflict, dvr, viewModel) { pendingTuneConflict = null }
             }
         }
 
         // Player sits above the shell, which stays composed so scroll and focus survive playback
         if (activePlayback != null) {
-            val activeChannelKey = activePlayback.liveChannel?.channelKey
-            val recordingThisChannel = activeChannelKey != null &&
-                dvrRecordings.any { it.isRecording && it.channelKey == activeChannelKey }
+            val actions = playerActions(
+                request = activePlayback,
+                viewModel = viewModel,
+                dvr = dvr,
+                downloads = downloads,
+                recordings = dvrRecordings,
+                isKids = activeProfile?.isKids == true,
+                canRecordDvr = canRecordDvr,
+                canOfferPremium = canOfferPremium,
+                scope = appUiScope,
+            )
             PlayerScreen(
                 request = activePlayback,
                 playerManager = playerManager,
                 repository = repository,
-                onExit = {
-                    viewModel.exitPlayback()
-                    appUiScope.launch { downloads?.sweepWatched() }
-                },
-                onSaveProgress = { posMs, durMs ->
-                    downloads?.noteProgress(activePlayback.itemKey, activePlayback.episodeId, posMs, durMs)
-                    val dvrId = DvrRepository.recordingIdFromItemKey(activePlayback.itemKey)
-                    if (dvrId != null && dvr != null) {
-                        appUiScope.launch { dvr.updatePlaybackProgress(dvrId, posMs, durMs) }
-                    } else {
-                        viewModel.savePlaybackProgress(posMs, durMs)
-                    }
-                },
-                onPlayNextEpisode = { nextEpisode ->
-                    viewModel.playNextEpisode(nextEpisode)
-                    appUiScope.launch { downloads?.sweepWatched() }
-                },
-                onZapChannel = { delta -> viewModel.zapLiveChannel(delta) },
-                channelList = viewModel.channelList,
-                onChannelList = viewModel::updateCachedLiveChannels,
-                onLiveWatchObserved = { channelKey, quality ->
-                    viewModel.recordLiveWatchObserved(channelKey, quality)
-                },
-                onPlayLive = { channelKey -> viewModel.playLive(channelKey) },
-                onPlayRequest = { request -> viewModel.playRequest(request) },
-                onFavoriteChanged = viewModel::onFavoriteChanged,
-                onWatchFromBeginningVod = { vodItemKey -> viewModel.playVodFromBeginning(vodItemKey) },
-                isRecordingChannel = recordingThisChannel,
-                onToggleRecord = if (dvr != null && activeProfile?.isKids != true) {
-                    { ch, prog ->
-                        val existing = dvr.activeRecordingForChannel(ch.channelKey)
-                        if (existing != null) {
-                            dvr.stopRecording(existing.id)
-                            viewModel.showBanner("Stopped recording ${ch.channelName}")
-                        } else if (!canRecordDvr) {
-                            viewModel.exitPlayback()
-                            if (canOfferPremium) {
-                                viewModel.openPremium(PremiumFeature.DVR_RECORDING)
-                            } else {
-                                viewModel.showBanner("Recording requires Slate Premium.")
-                            }
-                        } else {
-                            appUiScope.launch {
-                                val endMs = prog?.endMs ?: (System.currentTimeMillis() + 2 * 60 * 60_000L)
-                                dvr.startInstantRecording(
-                                    channel = ch,
-                                    title = prog?.title?.ifBlank { ch.channelName } ?: ch.nowTitle.ifBlank { ch.channelName },
-                                    description = prog?.description.orEmpty(),
-                                    endAtMs = endMs,
-                                )
-                                viewModel.showBanner("Recording ${ch.channelName}")
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
-                isKidsProfile = activeProfile?.isKids == true,
-                onLiveChannelDead = { channelKey -> viewModel.markLiveChannelDead(channelKey) },
+                onExit = actions.onExit,
+                onSaveProgress = actions.onSaveProgress,
+                onPlayNextEpisode = actions.onPlayNextEpisode,
+                onZapChannel = actions.onZapChannel,
+                channelList = actions.channelList,
+                onChannelList = actions.onChannelList,
+                onLiveWatchObserved = actions.onLiveWatchObserved,
+                onPlayLive = actions.onPlayLive,
+                onPlayRequest = actions.onPlayRequest,
+                onFavoriteChanged = actions.onFavoriteChanged,
+                onWatchFromBeginningVod = actions.onWatchFromBeginningVod,
+                isRecordingChannel = actions.isRecordingChannel,
+                onToggleRecord = actions.onToggleRecord,
+                isKidsProfile = actions.isKidsProfile,
+                onLiveChannelDead = actions.onLiveChannelDead,
                 modifier = Modifier.trapFocus(),
             )
         }

@@ -3,12 +3,15 @@ package com.slate.tv
 import com.slate.tv.data.dvr.RECORDING_SUPPORTED
 import com.slate.tv.data.dvr.SAVING_SUPPORTED
 import com.slate.tv.ui.components.HeldScroll
+import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
+import android.view.WindowManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,6 +24,11 @@ import kotlinx.coroutines.delay
 import com.slate.tv.ui.SlateRootApp
 import com.slate.tv.ui.SlateViewModel
 import com.slate.tv.ui.theme.SlateTheme
+import com.slate.tv.ui.touch.FormFactor
+import com.slate.tv.ui.touch.LocalFormFactor
+import com.slate.tv.ui.touch.TouchRootApp
+import com.slate.tv.ui.touch.isTelevision
+import com.slate.tv.ui.touch.rememberFormFactor
 
 class MainActivity : ComponentActivity() {
 
@@ -44,6 +52,13 @@ class MainActivity : ComponentActivity() {
         )
 
         val app = application as SlateApp
+        // A TV only has one way up. Phones and tablets turn, split and resize, and need the keyboard's insets.
+        if (isTelevision()) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            @Suppress("DEPRECATION")
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
 
         setContent {
             val viewModel: SlateViewModel = viewModel(
@@ -83,20 +98,41 @@ class MainActivity : ComponentActivity() {
                 }
             }
             LaunchedEffect(Unit) { app.qrSetupServer.pinResets.collect(viewModel::onPinReset) }
+            val dvr = app.dvrRepository.takeIf { RECORDING_SUPPORTED }
+            val downloads = app.downloads.takeIf { SAVING_SUPPORTED }
+            val formFactor = rememberFormFactor()
             SlateTheme {
-                SlateRootApp(
-                    viewModel = viewModel,
-                    repository = app.repository,
-                    playerManager = app.playerManager,
-                    setupUrl = setupUrl ?: app.qrSetupServer.baseUrl,
-                    account = app.accountRepository,
-                    billingProvider = app.billingProvider,
-                    dvr = app.dvrRepository.takeIf { RECORDING_SUPPORTED },
-                    updateChecker = app.updateChecker,
-                    downloads = app.downloads.takeIf { SAVING_SUPPORTED },
-                    isOnline = app.networkMonitor.isOnline,
-                    onRetryNetwork = { app.networkMonitor.refresh() },
-                )
+                CompositionLocalProvider(LocalFormFactor provides formFactor) {
+                    if (formFactor == FormFactor.TV) {
+                        SlateRootApp(
+                            viewModel = viewModel,
+                            repository = app.repository,
+                            playerManager = app.playerManager,
+                            setupUrl = setupUrl ?: app.qrSetupServer.baseUrl,
+                            account = app.accountRepository,
+                            billingProvider = app.billingProvider,
+                            dvr = dvr,
+                            updateChecker = app.updateChecker,
+                            downloads = downloads,
+                            isOnline = app.networkMonitor.isOnline,
+                            onRetryNetwork = { app.networkMonitor.refresh() },
+                        )
+                    } else {
+                        TouchRootApp(
+                            viewModel = viewModel,
+                            repository = app.repository,
+                            playerManager = app.playerManager,
+                            setupUrl = setupUrl ?: app.qrSetupServer.baseUrl,
+                            account = app.accountRepository,
+                            billingProvider = app.billingProvider,
+                            dvr = dvr,
+                            updateChecker = app.updateChecker,
+                            downloads = downloads,
+                            isOnline = app.networkMonitor.isOnline,
+                            onRetryNetwork = { app.networkMonitor.refresh() },
+                        )
+                    }
+                }
             }
         }
     }

@@ -47,7 +47,11 @@ class DvrRecordingService : Service() {
         val action = intent?.action ?: return START_NOT_STICKY
         val app = applicationContext as? SlateApp ?: return START_NOT_STICKY
         ensureNotificationChannel()
-        startInForeground("Preparing recording…")
+        // Android 15 refuses once the day's six hours of data-sync time are used up
+        runCatching { startInForeground("Preparing recording…") }.onFailure {
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         when (action) {
             ACTION_START_INSTANT -> {
@@ -164,14 +168,17 @@ class DvrRecordingService : Service() {
                 val finishedMs = System.currentTimeMillis()
                 val written = sink?.bytesWritten ?: 0L
                 val status = if (written > 0L) DvrRecordingStatus.COMPLETED else DvrRecordingStatus.FAILED
-                dao.finishRecording(
-                    id = recordingId,
-                    status = status.name,
-                    actualEndMs = finishedMs,
-                    bytesWritten = written,
-                    durationMs = (finishedMs - startedMs).coerceAtLeast(0L),
-                    errorMessage = "",
-                )
+                // This coroutine is already cancelled; without this the row stays RECORDING
+                withContext(NonCancellable) {
+                    dao.finishRecording(
+                        id = recordingId,
+                        status = status.name,
+                        actualEndMs = finishedMs,
+                        bytesWritten = written,
+                        durationMs = (finishedMs - startedMs).coerceAtLeast(0L),
+                        errorMessage = "",
+                    )
+                }
             } catch (e: Exception) {
                 val finishedMs = System.currentTimeMillis()
                 dao.finishRecording(
@@ -183,17 +190,28 @@ class DvrRecordingService : Service() {
                     errorMessage = e.message.orEmpty().ifBlank { "Recording failed." },
                 )
             } finally {
-                runCatching { sink?.close() }
-                releaseOpened()
-                if (scheduleId != null) {
-                    runCatching { dvr.advanceScheduleAfterRun(scheduleId) }
+                withContext(NonCancellable) {
+                    runCatching { sink?.close() }
+                    releaseOpened()
+                    if (scheduleId != null) {
+                        runCatching { dvr.advanceScheduleAfterRun(scheduleId) }
+                    }
+                    jobs.remove(recordingId)
+                    dvr.refreshStorageVolumes()
+                    stopIfIdle()
                 }
-                jobs.remove(recordingId)
-                dvr.refreshStorageVolumes()
-                stopIfIdle()
             }
         }
         jobs[recordingId] = job
+    }
+
+    /** Android 15 ends data-sync services after six hours a day: keep what was captured and stop. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Cancelled captures finish their rows as recorded; the service has only seconds to stop
+        jobs.values.forEach { it.cancel() }
+        releaseLocks()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun stopIfIdle() {
