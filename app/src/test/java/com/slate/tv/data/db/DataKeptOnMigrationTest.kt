@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +19,17 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class DataKeptOnMigrationTest {
+
+    @Test
+    fun `migrating from 14 keeps every row, and nothing saved has an owner`() = keepsEveryRow(from = 14) { migrated ->
+        assertNull(migrated.downloadDao().getAll().single().ownerProfileId)
+        val db = migrated.openHelper.writableDatabase
+        for (table in listOf("dvr_recordings", "dvr_schedules")) {
+            db.query("SELECT ownerProfileId FROM $table").use {
+                assertTrue(it.moveToFirst() && it.isNull(0))
+            }
+        }
+    }
 
     @Test
     fun `migrating from 8 keeps every row, and no profile has a character yet`() = keepsEveryRow(from = 8) { migrated ->

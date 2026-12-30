@@ -44,7 +44,7 @@ import com.slate.tv.platform.currentTimeMillis
         DvrScheduleEntity::class,
         DownloadEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
@@ -60,6 +60,7 @@ import com.slate.tv.platform.currentTimeMillis
         AutoMigration(from = 11, to = 12, spec = SlateDatabase.Migration11To12::class),
         AutoMigration(from = 12, to = 13),
         AutoMigration(from = 13, to = 14),
+        AutoMigration(from = 14, to = 15),
     ],
 )
 @ConstructedBy(SlateDatabaseConstructor::class)

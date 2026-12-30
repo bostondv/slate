@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
  * A film or episode saved for offline play. No foreign keys: a download outlives a title the provider
  * removes or changes. [state] is a DownloadState name, [pauseReason] a DownloadPause name or "".
  */
-@Entity(tableName = "downloads", indices = [Index(value = ["itemKey", "episodeId"], unique = true)])
+@Entity(tableName = "downloads", indices = [Index(value = ["itemKey", "episodeId", "ownerProfileId"], unique = true)])
 data class DownloadEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val itemKey: String,
@@ -47,7 +47,17 @@ data class DownloadEntity(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val createdAtMs: Long,
+    /** The profile that asked for it; null for one saved before that was recorded. */
+    val ownerProfileId: Long? = null,
 )
+
+/**
+ * The copies a profile's watching counts for: a Kids profile's own, and for any other profile every copy that
+ * isn't a Kids profile's.
+ */
+private const val WATCHED_COPIES = "itemKey = :itemKey AND episodeId = :episodeId AND " +
+    "CASE WHEN :profileId IN (SELECT id FROM profiles WHERE isKids = 1) THEN ownerProfileId IS :profileId " +
+    "ELSE IFNULL(ownerProfileId, 0) NOT IN (SELECT id FROM profiles WHERE isKids = 1) END"
 
 @Dao
 interface DownloadDao {
@@ -60,8 +70,17 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE id = :id")
     suspend fun get(id: Long): DownloadEntity?
 
-    @Query("SELECT * FROM downloads WHERE itemKey = :itemKey AND episodeId = :episodeId")
+    /** Any profile's copy. */
+    @Query("SELECT * FROM downloads WHERE itemKey = :itemKey AND episodeId = :episodeId ORDER BY createdAtMs, id LIMIT 1")
     suspend fun find(itemKey: String, episodeId: String): DownloadEntity?
+
+    @Query(
+        "SELECT * FROM downloads WHERE itemKey = :itemKey AND episodeId = :episodeId AND ownerProfileId = :profileId",
+    )
+    suspend fun findOwn(itemKey: String, episodeId: String, profileId: Long): DownloadEntity?
+
+    @Query("SELECT * FROM downloads WHERE $WATCHED_COPIES")
+    suspend fun watchedCopies(itemKey: String, episodeId: String, profileId: Long): List<DownloadEntity>
 
     @Insert
     suspend fun insert(download: DownloadEntity): Long
@@ -81,12 +100,9 @@ interface DownloadDao {
     )
     suspend fun setExtras(id: Long, posterPath: String, backdropPath: String, subtitlesJson: String)
 
-    @Query("UPDATE downloads SET positionMs = :positionMs, durationMs = :durationMs WHERE itemKey = :itemKey AND episodeId = :episodeId")
-    suspend fun setPosition(itemKey: String, episodeId: String, positionMs: Long, durationMs: Long)
+    @Query("UPDATE downloads SET positionMs = :positionMs, durationMs = :durationMs WHERE $WATCHED_COPIES")
+    suspend fun setPosition(itemKey: String, episodeId: String, profileId: Long, positionMs: Long, durationMs: Long)
 
     @Query("UPDATE OR IGNORE downloads SET itemKey = :newKey WHERE itemKey = :oldKey")
     suspend fun moveItem(oldKey: String, newKey: String)
-
-    @Query("SELECT COALESCE(SUM(bytesDownloaded), 0) FROM downloads")
-    fun observeBytesUsed(): Flow<Long>
 }

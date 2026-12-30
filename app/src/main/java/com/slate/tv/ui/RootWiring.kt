@@ -200,7 +200,13 @@ internal fun tuneLive(
     ask: (TuneConflict) -> Unit,
 ) {
     val conflict = dvr?.tuningConflict(channelKey)
-    if (conflict != null) ask(channelKey to conflict) else viewModel.playLive(channelKey)
+    when {
+        conflict == null -> viewModel.playLive(channelKey)
+        // Another profile's recording is not this one's to watch or stop
+        dvr.recordings.value.none { it.id == conflict.id } ->
+            viewModel.showBanner("A recording is using the connection. Try again when it ends.")
+        else -> ask(channelKey to conflict)
+    }
 }
 
 @Composable

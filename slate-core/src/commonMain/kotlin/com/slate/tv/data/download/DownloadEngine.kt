@@ -74,11 +74,20 @@ class DownloadEngine(
         kicks.trySend(Unit)
     }
 
-    /** The new or already queued row's id, or null without Premium. */
-    suspend fun enqueue(download: DownloadEntity): Long? {
+    /**
+     * The new or already queued row's id, or null without Premium. With [ownOnly] another profile's copy
+     * doesn't count, and its owner gets a second one.
+     */
+    suspend fun enqueue(download: DownloadEntity, ownOnly: Boolean = false): Long? {
         if (!conditions.value.premium) return null
         val id = mutex.withLock {
-            dao.find(download.itemKey, download.episodeId)?.id
+            val owner = download.ownerProfileId
+            val queued = if (ownOnly && owner != null) {
+                dao.findOwn(download.itemKey, download.episodeId, owner)
+            } else {
+                dao.find(download.itemKey, download.episodeId)
+            }
+            queued?.id
                 ?: dao.insert(download.copy(state = DownloadState.QUEUED.name, createdAtMs = clock()))
         }
         kicks.trySend(Unit)
@@ -107,10 +116,6 @@ class DownloadEngine(
         dao.delete(id)
         dao.getAll().filter { it.downloadPause == DownloadPause.STORAGE_FULL }
             .forEach { dao.setState(it.id, DownloadState.QUEUED.name) }
-    }
-
-    suspend fun deleteForPlaylist(playlistId: Long) {
-        dao.getAll().filter { it.playlistId == playlistId }.forEach { delete(it.id) }
     }
 
     private suspend fun change(id: Long, block: suspend (DownloadEntity) -> Unit) {
