@@ -232,6 +232,9 @@ class DownloadRepository(
         }
     }
 
+    /** Every transfer still wanting to run stops until it is resumed. */
+    suspend fun pauseAll() = dao.getAll().filter { it.wantsToRun }.forEach { pause(it.id) }
+
     suspend fun deleteAll() = dao.getAll().forEach { delete(it.id) }
 
     /** For a source being removed while its files stay: nothing more is fetched from it. */

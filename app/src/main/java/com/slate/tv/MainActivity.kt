@@ -74,6 +74,8 @@ class MainActivity : ComponentActivity() {
                 owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     // What was read while the app was out of sight may be stale
                     app.networkMonitor.refresh()
+                    // A recording the alarm couldn't start in the background can start now
+                    if (RECORDING_SUPPORTED) app.dvrRepository.onForeground()
                     delay(5_000)
                     if (app.networkMonitor.isOnline.value) {
                         app.accountRepository.onForeground()
