@@ -30,6 +30,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -61,6 +62,7 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val PER_HOUR = 336.dp
 private val ROW = 64.dp
@@ -94,8 +96,16 @@ internal fun TouchGuideGrid(
     val scope = rememberCoroutineScope()
     val reducedMotion = SlateTheme.isReducedMotion
     fun px(ms: Long) = with(density) { offsetOf(ms, span).roundToPx() }
-    // Opens on the current half hour
-    val hScroll = rememberSaveable(span, saver = ScrollState.Saver) { ScrollState(px(span.anchorMs)) }
+    // Opens on the current half hour. Kept as time from it: pixels mean another time once the density changes, as on unfolding
+    val anchorPx = px(span.anchorMs)
+    val hourPx = with(density) { PER_HOUR.toPx() }
+    val saver = remember(anchorPx, hourPx) {
+        Saver<ScrollState, Float>(
+            save = { (it.value - anchorPx) / hourPx },
+            restore = { hours -> ScrollState((anchorPx + hours * hourPx).roundToInt().coerceAtLeast(0)) },
+        )
+    }
+    val hScroll = rememberSaveable(span, saver = saver) { ScrollState(anchorPx) }
     var viewportPx by remember { mutableIntStateOf(0) }
     val visible = remember(hScroll, span, density) {
         derivedStateOf {
