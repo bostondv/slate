@@ -35,6 +35,14 @@ class DownloadPresentationTest {
     }
 
     @Test
+    fun `only fetching more needs Premium`() {
+        assertEquals(
+            listOf(DownloadChoice.DOWNLOAD, DownloadChoice.RESUME, DownloadChoice.RETRY),
+            DownloadChoice.entries.filter { it.needsPremium },
+        )
+    }
+
+    @Test
     fun `the state is named in words`() {
         assertEquals("Downloading 42%", downloadStatus(row(DownloadState.DOWNLOADING, bytes = 42, total = 100)))
         assertEquals("Downloading", downloadStatus(row(DownloadState.DOWNLOADING)))

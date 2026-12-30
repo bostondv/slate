@@ -26,7 +26,7 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
 /** What a held OK on a channel offers. */
-internal data class ChannelMenuItem(val label: String, val onChoose: () -> Unit)
+internal data class ChannelMenuItem(val label: String, val locked: Boolean = false, val onChoose: () -> Unit)
 
 @Composable
 internal fun ChannelMenu(title: String, items: List<ChannelMenuItem>, onDismiss: () -> Unit) {
@@ -38,6 +38,7 @@ internal fun ChannelMenu(title: String, items: List<ChannelMenuItem>, onDismiss:
             items.forEachIndexed { index, item ->
                 SlateRow(
                     label = item.label,
+                    locked = item.locked,
                     onClick = item.onChoose,
                     modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                 )

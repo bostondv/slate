@@ -108,6 +108,8 @@ internal class PlayerActions(
     val onFavoriteChanged: () -> Unit,
     val onWatchFromBeginningVod: (itemKey: String) -> Unit,
     val isRecordingChannel: Boolean,
+    /** Recording needs Premium. A recording already running can still be stopped. */
+    val recordLocked: Boolean,
     val onToggleRecord: ((channel: LiveCardModel, currentProgramme: GuideProgrammeModel?) -> Unit)?,
     val isKidsProfile: Boolean,
 )
@@ -125,6 +127,7 @@ internal fun playerActions(
     scope: CoroutineScope,
 ): PlayerActions {
     val activeChannelKey = request.liveChannel?.channelKey
+    val recordingNow = activeChannelKey != null && recordings.any { it.isRecording && it.channelKey == activeChannelKey }
     return PlayerActions(
         onExit = {
             viewModel.exitPlayback()
@@ -154,8 +157,8 @@ internal fun playerActions(
         onPlayRequest = { next -> viewModel.playRequest(next) },
         onFavoriteChanged = viewModel::onFavoriteChanged,
         onWatchFromBeginningVod = { vodItemKey -> viewModel.playVodFromBeginning(vodItemKey) },
-        isRecordingChannel = activeChannelKey != null &&
-            recordings.any { it.isRecording && it.channelKey == activeChannelKey },
+        isRecordingChannel = recordingNow,
+        recordLocked = !canRecordDvr && !recordingNow,
         onToggleRecord = if (dvr != null && !isKids) {
             { ch, prog ->
                 val existing = dvr.activeRecordingForChannel(ch.channelKey)

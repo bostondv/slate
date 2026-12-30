@@ -21,6 +21,7 @@ import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.ui.components.ActionLabel
+import com.slate.tv.ui.components.PremiumLockIcon
 import com.slate.tv.ui.components.RequestFocusOnce
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateActionRow
@@ -42,6 +43,8 @@ fun GuideRecordPanel(
     defaultEndPaddingMin: Int,
     alreadyScheduled: Boolean,
     isAiringNow: Boolean,
+    /** Recording needs Premium: the button carries the lock, and the choices that go with it are left out. */
+    locked: Boolean,
     onConfirmRecord: (endPaddingMin: Int, repeatRule: DvrRepeatRule) -> Unit,
     onCancelScheduled: () -> Unit,
     onWatchChannel: () -> Unit,
@@ -94,23 +97,29 @@ fun GuideRecordPanel(
                     onClick = { onConfirmRecord(endPaddingMin, repeatRule) },
                     modifier = Modifier.focusRequester(first),
                 ) { ink ->
-                    ActionLabel(if (isAiringNow) "Record now" else "Record this show", ink)
+                    ActionLabel(
+                        if (isAiringNow) "Record now" else "Record this show",
+                        ink,
+                        PremiumLockIcon.takeIf { locked },
+                    )
                 }
-                SlateActionButton(
-                    onClick = {
-                        val idx = RECORD_PADDING_OPTIONS.indexOf(endPaddingMin)
-                        endPaddingMin = RECORD_PADDING_OPTIONS[(idx + 1) % RECORD_PADDING_OPTIONS.size]
-                    },
-                ) { ink ->
-                    ActionLabel(if (endPaddingMin == 0) "End: On time" else "End: +${endPaddingMin}m", ink)
-                }
-                SlateActionButton(
-                    onClick = {
-                        val all = DvrRepeatRule.entries
-                        repeatRule = all[(all.indexOf(repeatRule) + 1) % all.size]
-                    },
-                ) { ink ->
-                    ActionLabel("Repeat: ${repeatRule.label}", ink)
+                if (!locked) {
+                    SlateActionButton(
+                        onClick = {
+                            val idx = RECORD_PADDING_OPTIONS.indexOf(endPaddingMin)
+                            endPaddingMin = RECORD_PADDING_OPTIONS[(idx + 1) % RECORD_PADDING_OPTIONS.size]
+                        },
+                    ) { ink ->
+                        ActionLabel(if (endPaddingMin == 0) "End: On time" else "End: +${endPaddingMin}m", ink)
+                    }
+                    SlateActionButton(
+                        onClick = {
+                            val all = DvrRepeatRule.entries
+                            repeatRule = all[(all.indexOf(repeatRule) + 1) % all.size]
+                        },
+                    ) { ink ->
+                        ActionLabel("Repeat: ${repeatRule.label}", ink)
+                    }
                 }
             }
             SlateActionButton(onClick = onWatchChannel) { ink ->

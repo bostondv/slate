@@ -60,6 +60,7 @@ class TouchPlayerScreenTest {
         onFavoriteChanged = {},
         onWatchFromBeginningVod = {},
         isRecordingChannel = false,
+        recordLocked = false,
         onToggleRecord = null,
         isKidsProfile = false,
     )

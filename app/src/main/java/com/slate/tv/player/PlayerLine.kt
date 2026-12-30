@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.slate.tv.ui.components.LockableIcon
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
@@ -228,6 +229,7 @@ internal fun ControlsRow(
     paused: Boolean,
     favorite: Boolean,
     recording: Boolean = false,
+    recordLocked: Boolean = false,
     reserveEpisodeSlots: Boolean,
     label: (PlayerControl) -> String,
     onClick: (PlayerControl) -> Unit,
@@ -240,6 +242,7 @@ internal fun ControlsRow(
             label = label(control),
             focused = control == focused,
             iconTintOverride = if (control == PlayerControl.RECORD && recording) colors.stateLive else null,
+            locked = control == PlayerControl.RECORD && recordLocked,
             iconSize = if (control == PlayerControl.PLAY_PAUSE) 26.dp else 22.dp,
             labelAlignment = when (control) {
                 controls.first() -> Alignment.Start
@@ -272,6 +275,7 @@ private fun ControlButton(
     icon: ImageVector,
     label: String,
     focused: Boolean,
+    locked: Boolean,
     iconSize: Dp,
     labelAlignment: Alignment.Horizontal,
     onClick: () -> Unit,
@@ -288,8 +292,8 @@ private fun ControlButton(
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = icon,
+            LockableIcon(
+                icon = icon,
                 contentDescription = label,
                 tint = when {
                     focused && iconTintOverride != null -> iconTintOverride
@@ -297,7 +301,8 @@ private fun ControlButton(
                     iconTintOverride != null -> iconTintOverride
                     else -> colors.inkPrimary
                 },
-                modifier = Modifier.size(iconSize),
+                size = iconSize,
+                locked = locked,
             )
         }
         if (focused) {

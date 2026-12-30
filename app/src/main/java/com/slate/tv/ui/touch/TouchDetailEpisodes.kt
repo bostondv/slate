@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PriorityHigh
@@ -38,6 +37,7 @@ import com.slate.tv.data.download.downloadStatus
 import com.slate.tv.data.download.fraction
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.ui.components.DownloadsUi
+import com.slate.tv.ui.components.PremiumLockIcon
 import com.slate.tv.ui.components.progressLine
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
@@ -142,7 +142,7 @@ private fun EpisodeDownloadMark(
     when (download?.downloadState) {
         null -> if (downloads.premium || downloads.canOffer) {
             TouchIconButton(
-                if (downloads.premium) Icons.Rounded.ArrowDownward else Icons.Outlined.Lock,
+                if (downloads.premium) Icons.Rounded.ArrowDownward else PremiumLockIcon,
                 if (downloads.premium) "Download $name" else "Download $name, needs Premium",
                 { downloads.perform(DownloadChoice.DOWNLOAD, itemKey, episode, sourceIndex) },
                 tint = colors.inkSecondary,

@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Notifications
@@ -82,6 +81,7 @@ import com.slate.tv.ui.components.LocalDownloads
 import com.slate.tv.ui.components.LocalIsOnline
 import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.MenuAction
+import com.slate.tv.ui.components.PremiumLockIcon
 import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.cleanSynopsis
 import com.slate.tv.ui.screens.CastFace
@@ -275,7 +275,7 @@ fun TouchDetailScreen(env: TouchEnv, itemKey: String, onBack: () -> Unit, modifi
                 MenuAction("Thumbs down", checked = model.vote < 0, onChoose = then { actions.vote(if (model.vote < 0) 0 else -1) }),
                 MenuAction("Remove from Continue Watching", onChoose = then(actions.removeFromContinue))
                     .takeIf { model.inContinueWatching },
-                MenuAction("Download next 3 unwatched", onChoose = then {
+                MenuAction("Download next 3 unwatched", locked = downloads?.premium == false, onChoose = then {
                     downloads?.download(card.itemKey, nextUnwatched(model.seasons, model.resumeEpisodeId), source)
                 }).takeIf { tablet && model.seasons.isNotEmpty() && downloads != null && (downloads.premium || downloads.canOffer) },
             ),
@@ -287,7 +287,7 @@ fun TouchDetailScreen(env: TouchEnv, itemKey: String, onBack: () -> Unit, modifi
         TouchMenuSheet(
             title = card.title,
             actions = downloads.choices(downloads.row(card.itemKey)).map { choice ->
-                MenuAction(choice.label) {
+                MenuAction(choice.label, locked = downloads.locked(choice)) {
                     downloadMenu = false
                     downloads.perform(choice, card.itemKey, sourceIndex = source)
                 }
@@ -301,11 +301,11 @@ fun TouchDetailScreen(env: TouchEnv, itemKey: String, onBack: () -> Unit, modifi
         TouchMenuSheet(
             title = card.title,
             actions = listOf(
-                MenuAction(if (season == 0) "Download specials" else "Download season $season") {
+                MenuAction(if (season == 0) "Download specials" else "Download season $season", locked = !downloads.premium) {
                     seasonMenu = false
                     downloads.download(card.itemKey, episodes.filter { downloads.row(card.itemKey, it.episodeId) == null }, source)
                 },
-                MenuAction("Download next 3 unwatched") {
+                MenuAction("Download next 3 unwatched", locked = !downloads.premium) {
                     seasonMenu = false
                     downloads.download(card.itemKey, nextUnwatched(model.seasons, model.resumeEpisodeId), source)
                 },
@@ -330,7 +330,7 @@ fun TouchDetailScreen(env: TouchEnv, itemKey: String, onBack: () -> Unit, modifi
                 },
                 downloadActions = downloads?.let { ui ->
                     ui.choices(ui.row(card.itemKey, episode.episodeId)).map { choice ->
-                        MenuAction(choice.label) {
+                        MenuAction(choice.label, locked = ui.locked(choice)) {
                             menuEpisode = null
                             ui.perform(choice, card.itemKey, episode, source)
                         }
@@ -621,7 +621,7 @@ private fun DetailActions(
             )
             if (film != null && film.choices(filmRow).isNotEmpty()) {
                 val icon = when (filmRow?.downloadState) {
-                    null -> if (film.premium) Icons.Rounded.ArrowDownward else Icons.Outlined.Lock
+                    null -> if (film.premium) Icons.Rounded.ArrowDownward else PremiumLockIcon
                     DownloadState.DOWNLOADED -> Icons.Outlined.CheckCircle
                     DownloadState.FAILED -> Icons.Rounded.PriorityHigh
                     DownloadState.PAUSED -> Icons.Rounded.Pause
@@ -642,7 +642,7 @@ private fun DetailActions(
             }
             if (phone && isSeries && downloads != null && (downloads.premium || downloads.canOffer)) {
                 TouchIconAction(
-                    if (downloads.premium) Icons.Rounded.ArrowDownward else Icons.Outlined.Lock,
+                    if (downloads.premium) Icons.Rounded.ArrowDownward else PremiumLockIcon,
                     "Download",
                     actions.showSeasonMenu,
                     each,

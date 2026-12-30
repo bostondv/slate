@@ -11,6 +11,10 @@ enum class DownloadChoice(val label: String) {
     RETRY("Retry"),
     CANCEL("Cancel download"),
     DELETE("Delete download"),
+    ;
+
+    /** Fetching more of a file needs Premium; managing what is already here never does. */
+    val needsPremium: Boolean get() = this == DOWNLOAD || this == RESUME || this == RETRY
 }
 
 /** The mark on a tile. */

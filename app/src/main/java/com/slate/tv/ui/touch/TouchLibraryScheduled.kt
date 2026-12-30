@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -35,6 +36,7 @@ import com.slate.tv.data.dvr.canScheduleExactAlarms
 import com.slate.tv.data.dvr.exactAlarmSettingsIntent
 import com.slate.tv.domain.DvrRepeatRule
 import com.slate.tv.domain.DvrScheduleModel
+import com.slate.tv.ui.components.PremiumLockIcon
 import com.slate.tv.ui.components.SlateRgbBar
 import com.slate.tv.ui.screens.buildScheduleDetail
 import com.slate.tv.ui.screens.formatScheduleTime
@@ -181,13 +183,15 @@ internal fun TouchLibrarySheet(
     primary: Pair<String, () -> Unit>?,
     options: List<Pair<String, () -> Unit>>,
     onDismiss: () -> Unit,
+    /** Labels of the options that need Premium. */
+    locked: Set<String> = emptySet(),
 ) {
     val colors = SlateTheme.colors
     TouchSheet(onDismiss = onDismiss, title = title) {
         SheetText(info, colors.inkSecondary)
         if (error.isNotBlank()) SheetText(error, colors.stateLive)
         if (primary != null) SheetButton(primary.first, true) { onDismiss(); primary.second() }
-        options.forEach { (label, action) -> SheetButton(label, false) { onDismiss(); action() } }
+        options.forEach { (label, action) -> SheetButton(label, false, PremiumLockIcon.takeIf { label in locked }) { onDismiss(); action() } }
     }
 }
 
@@ -202,7 +206,7 @@ internal fun TouchLibraryConfirm(
     TouchSheet(onDismiss = onDismiss, title = title) {
         SheetText(message, SlateTheme.colors.inkSecondary)
         SheetButton(confirm, true) { onDismiss(); onConfirm() }
-        SheetButton("Keep", false, onDismiss)
+        SheetButton("Keep", false, onClick = onDismiss)
     }
 }
 
@@ -212,7 +216,7 @@ private fun SheetText(text: String, color: Color) {
 }
 
 @Composable
-private fun ColumnScope.SheetButton(label: String, main: Boolean, onClick: () -> Unit) {
+private fun ColumnScope.SheetButton(label: String, main: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
     val modifier = Modifier.fillMaxWidth().padding(horizontal = SlateSpace.s20, vertical = SlateSpace.s4)
-    if (main) TouchPrimaryButton(label, onClick, modifier) else TouchSecondaryButton(label, onClick, modifier)
+    if (main) TouchPrimaryButton(label, onClick, modifier) else TouchSecondaryButton(label, onClick, modifier, icon)
 }

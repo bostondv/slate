@@ -71,11 +71,10 @@ class DownloadsUi(
 
     /** What to offer for one film or episode. */
     fun choices(row: DownloadEntity?): List<DownloadChoice> =
-        downloadChoices(row).filter { premium || canOffer || it in LAPSED }
+        downloadChoices(row).filter { premium || canOffer || !it.needsPremium }
 
-    /** Downloading says it needs Premium, as recording does in the Live TV menu. */
-    fun label(choice: DownloadChoice): String =
-        if (choice == DownloadChoice.DOWNLOAD && !premium) "${choice.label} · Premium" else choice.label
+    /** Needs Premium: shown with a lock, and choosing it opens the Premium page. */
+    fun locked(choice: DownloadChoice): Boolean = !premium && choice.needsPremium
 
     suspend fun sizeOf(itemKey: String, sourceIndex: Int): Long? = repository.sizeOf(itemKey, sourceIndex)
 
@@ -120,11 +119,6 @@ class DownloadsUi(
     private fun resume(ids: List<Long>) {
         if (!premium) return onLocked()
         scope.launch { ids.forEach { repository.resume(it) } }
-    }
-
-    private companion object {
-        /** What stays possible after Premium lapses: managing what is already there. */
-        val LAPSED = setOf(DownloadChoice.PAUSE, DownloadChoice.CANCEL, DownloadChoice.DELETE)
     }
 }
 

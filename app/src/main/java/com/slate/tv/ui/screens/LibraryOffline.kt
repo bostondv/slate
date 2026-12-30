@@ -67,6 +67,7 @@ import com.slate.tv.ui.components.ChannelLogoBadge
 import com.slate.tv.ui.components.DownloadBadgeMark
 import com.slate.tv.ui.components.DownloadBar
 import com.slate.tv.ui.components.GroupHeading
+import com.slate.tv.ui.components.PremiumLockIcon
 import com.slate.tv.ui.components.RequestFocusOnce
 import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.SizedImage
@@ -414,6 +415,7 @@ internal fun LibraryOfflineTab(
                 DownloadActionPanel(
                     row = row,
                     canOfferResume = canRecord || canOfferUpgrade,
+                    locked = !canRecord,
                     onPlay = {
                         actionForDownload = null
                         onPlayDownload(row)
@@ -883,6 +885,8 @@ internal fun RecordingActionPanel(
 private fun DownloadActionPanel(
     row: DownloadEntity,
     canOfferResume: Boolean,
+    /** Without Premium, what fetches more of the file carries the lock. */
+    locked: Boolean,
     onPlay: () -> Unit,
     onOpenDetail: () -> Unit,
     onChoice: (DownloadChoice) -> Unit,
@@ -894,7 +898,7 @@ private fun DownloadActionPanel(
 
     val isDownloaded = row.downloadState == DownloadState.DOWNLOADED
     val choices = downloadChoices(row).filter {
-        canOfferResume || it == DownloadChoice.PAUSE || it == DownloadChoice.CANCEL || it == DownloadChoice.DELETE
+        canOfferResume || !it.needsPremium
     }
 
     SlateBottomPanel(onDismiss = onDismiss) {
@@ -937,7 +941,9 @@ private fun DownloadActionPanel(
                 SlateActionButton(
                     onClick = { onChoice(choice) },
                     modifier = if (!focusedAssigned) Modifier.focusRequester(first) else Modifier,
-                ) { ink -> ActionLabel(choice.label, ink) }
+                ) { ink ->
+                    ActionLabel(choice.label, ink, PremiumLockIcon.takeIf { locked && choice.needsPremium })
+                }
                 focusedAssigned = true
             }
         }

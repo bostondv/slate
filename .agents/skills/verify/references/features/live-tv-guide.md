@@ -4,7 +4,7 @@
 - **Top sub-nav tabs:** `Guide`, `All`, `Channels`, and `Favorites`, with right-aligned channel count.
 - **`Guide` (2D EPG):** Time ruler aligned cleanly above channel rows, top detail header for the focused program, sticky-pinned program titles for in-progress shows, and focusable watch-live fallback cells when guide metadata is unavailable. Opens at the current time and scrolls back as far as the channel's catch-up window and the stored guide allow; midnight on the time ruler shows the weekday. The same guide opens over live playback.
 - **`Channels` tab:** Category filter chip strip: the profile's own groups first (names as typed), then playlist groups. Playlists that reuse a category id stay separate. An empty own group offers `Add channels`.
-- **Held OK on a channel** (not Kids): panel with `Watch`, `Move` (Favorites and own groups), `Add to group…`, `Add to favorites`/`Remove from favorites`, `Remove from group` (own groups). `Add to group…` lists own groups with checks and `New group`.
+- **Held OK on a channel** (not Kids): panel with `Watch`, `Record now` and `Schedule recording…` (a lock on both without Premium; they open the Premium page), `Move` (Favorites and own groups), `Add to group…`, `Add to favorites`/`Remove from favorites`, `Remove from group` (own groups). `Add to group…` lists own groups with checks and `New group`.
 - **Move:** the lifted row shows an up/down mark and the others dim; `UP`/`DOWN` carry it, `OK` drops and saves, `BACK` puts it back. A new favorite goes last once an order exists.
 - **Split-pane list (`All` / `Channels` / `Favorites`):** Scrollable numbered channel list on the left paired with a live detail panel on the right (`LIVE` indicator + progress bar, `UP NEXT` program, `Watch Fullscreen`, `Move` (in Favorites and own groups), `Add/Remove Favorite`, `Add to group…` (elsewhere), and conditional `Start from Beginning in VOD` when the airing title exists in VOD).
 - **Kids Mode:** Live TV shows only parent-allowed channels and categories. With none allowed, a `No Channels Yet` empty state says a parent can add them, with `Add Channels` when a PIN can unlock the editor (see [profiles-kids-pin.md](profiles-kids-pin.md)).
@@ -14,7 +14,7 @@
 - **Phone `Guide`:** channel list for one time, with a time strip and a go-to-day-and-time button; each row shows now, progress and next.
 - **Tablet `Guide`:** grid that pans both ways, channel column and time ruler pinned, now marker and `Now` button. Details show in a side panel when wide, in a sheet otherwise.
 - **Touch:** tap a channel or current programme to watch; tap another programme for details; hold for the channel menu (not Kids). `Move` reorders by drag handle; Back cancels.
-- **Recording:** same actions as TV, with a padlock when locked; none for Kids.
+- **Recording:** same actions as TV, with a lock when they need Premium; none for Kids.
 
 ## Entry points
 - Sidebar → `Live TV`.

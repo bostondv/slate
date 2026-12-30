@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.slate.tv.player.LiveProgrammes
 import com.slate.tv.player.LiveSegment
 import com.slate.tv.player.formatTimecode
+import com.slate.tv.ui.components.LockableIcon
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -79,6 +80,7 @@ internal fun PlayerControlButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     picked: Boolean = false,
+    locked: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     val ink = if (picked) colors.ctaPrimaryInk else colors.inkPrimary
@@ -93,7 +95,7 @@ internal fun PlayerControlButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(SlateSpace.s8),
     ) {
-        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
+        LockableIcon(icon, contentDescription = null, tint = ink, size = 20.dp, locked = locked)
         Text(label, style = TouchType.meta.copy(fontWeight = FontWeight.Bold), color = ink, maxLines = 1)
     }
 }

@@ -106,6 +106,8 @@ fun PlayerScreen(
     /** Plays the on-demand copy of what is on, for channels without catch-up. */
     onWatchFromBeginningVod: (String) -> Unit = {},
     isRecordingChannel: Boolean = false,
+    /** Recording needs Premium: its button shows the lock. */
+    recordLocked: Boolean = false,
     onToggleRecord: ((channel: LiveCardModel, currentProgramme: GuideProgrammeModel?) -> Unit)? = null,
     isKidsProfile: Boolean = false,
     modifier: Modifier = Modifier,
@@ -739,6 +741,7 @@ fun PlayerScreen(
                 paused = uiState.isPaused,
                 favorite = favorite,
                 recording = isRecordingChannel,
+                recordLocked = recordLocked,
                 reserveEpisodeSlots = kind == PlayerKind.SERIES && seasons.isNotEmpty(),
                 label = { control ->
                     when (control) {

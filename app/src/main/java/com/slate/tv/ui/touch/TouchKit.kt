@@ -95,7 +95,9 @@ import com.slate.tv.ui.components.CardShelf
 import com.slate.tv.ui.components.DownloadBadgeMark
 import com.slate.tv.ui.components.KidsAvatarArt
 import com.slate.tv.ui.components.LocalCardMenu
+import com.slate.tv.ui.components.LockableIcon
 import com.slate.tv.ui.components.MenuAction
+import com.slate.tv.ui.components.PremiumLock
 import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.SlateRgbBar
 import com.slate.tv.ui.components.SlateRgbMark
@@ -283,6 +285,7 @@ fun TouchIconAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     on: Boolean? = null,
+    locked: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -295,7 +298,7 @@ fun TouchIconAction(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(SlateSpace.s6),
     ) {
-        Icon(icon, contentDescription = null, tint = SlateTheme.colors.inkPrimary, modifier = Modifier.size(24.dp))
+        LockableIcon(icon, contentDescription = null, tint = SlateTheme.colors.inkPrimary, size = 24.dp, locked = locked)
         Text(label, style = TouchType.caption, color = SlateTheme.colors.inkSecondary)
     }
 }
@@ -787,7 +790,8 @@ fun TouchMenuSheet(title: String, actions: List<MenuAction>, onDismiss: () -> Un
                         if (action.checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.inkPrimary)
                     }
                 }
-                Text(action.label, style = TouchType.button, color = colors.inkPrimary)
+                Text(action.label, style = TouchType.button, color = colors.inkPrimary, modifier = Modifier.weight(1f))
+                if (action.locked) PremiumLock(colors.inkSecondary)
             }
         }
     }

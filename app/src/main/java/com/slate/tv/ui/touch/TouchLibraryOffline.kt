@@ -231,7 +231,7 @@ fun TouchLibraryOffline(
         val done = row.downloadState == DownloadState.DOWNLOADED
         // As on TV: without Premium or an offer of it, only what manages what's there
         val choices = downloadChoices(row).filter {
-            canRecord || canOfferUpgrade || it in setOf(DownloadChoice.PAUSE, DownloadChoice.CANCEL, DownloadChoice.DELETE)
+            canRecord || canOfferUpgrade || !it.needsPremium
         }
         TouchLibrarySheet(
             title = formatDownloadTitle(row),
@@ -247,6 +247,7 @@ fun TouchLibraryOffline(
                 choices.forEach { choice -> add(choice.label to { choose(row, choice) }) }
             },
             onDismiss = close,
+            locked = if (canRecord) emptySet() else choices.filter { it.needsPremium }.map { it.label }.toSet(),
         )
     }
     recordings.firstOrNull { it.id == recordingSheet }?.let { rec ->

@@ -112,6 +112,8 @@ private data class SettingRow(
     val label: String,
     val value: String = "",
     val help: String = "",
+    /** Needs Premium: a lock, and it opens the Premium page. */
+    val locked: Boolean = false,
     val onClick: () -> Unit = {},
 )
 
@@ -337,7 +339,7 @@ fun SettingsScreen(
             rows += SettingRow(
                 key = "add",
                 label = "Add a source",
-                value = if (atPlaylistLimit && canOfferPremium) "Premium" else "",
+                locked = atPlaylistLimit && canOfferPremium,
                 help = if (atPlaylistLimit && canOfferPremium) {
                     val max = plan.maxPlaylists
                     "Your plan allows $max ${if (max == 1) "source" else "sources"}. Upgrade to Premium for unlimited sources."
@@ -370,7 +372,7 @@ fun SettingsScreen(
                         key = "get_premium",
                         label = "Get Premium",
                         value = plan.price?.yearly.orEmpty(),
-                        help = "Up to 10 devices, unlimited sources, and encrypted sync between devices.",
+                        help = "Downloads, recording, up to 10 devices, unlimited sources, and encrypted sync.",
                     ) {
                         returnKey = "get_premium"
                         onOpenPremium(PremiumFeature.GENERAL)
@@ -414,6 +416,7 @@ fun SettingsScreen(
                     key = "sync",
                     label = "Sync now",
                     value = syncStatus?.let(::syncLabel).orEmpty(),
+                    locked = syncPaused && canOfferPremium,
                     help = if (syncPaused && canOfferPremium) {
                         "Upgrade to Premium to sync playlists, profiles, progress, and favorites across devices."
                     } else {
@@ -440,7 +443,7 @@ fun SettingsScreen(
                 rows += SettingRow(
                     key = "add_tv",
                     label = "Add another TV",
-                    value = if (atTvLimit && canOfferPremium) "Premium" else "",
+                    locked = atTvLimit && canOfferPremium,
                     help = if (atTvLimit && canOfferPremium) {
                         "The free plan covers 1 device. Upgrade to Premium for up to 10 devices."
                     } else {
@@ -859,9 +862,10 @@ fun SettingsScreen(
                                     detailTint = when {
                                         row.key == "install_update" -> colors.rgbGreen
                                         row.key == "get_premium" -> colors.rgbBlue
-                                        row.value == "Premium" || row.value == "Free · Upgrade" -> colors.rgbBlue
+                                        row.value == "Free · Upgrade" -> colors.rgbBlue
                                         else -> null
                                     },
+                                    locked = row.locked,
                                     onClick = row.onClick,
                                     onFocused = { focusedKey = row.key },
                                     modifier = Modifier.focusRequester(

@@ -39,8 +39,13 @@ import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.launch
 
-/** One row of an [ActionMenu]. [checked] ticks a choice that is on. */
-data class MenuAction(val label: String, val checked: Boolean = false, val onChoose: () -> Unit)
+/** One row of an [ActionMenu]. [checked] ticks a choice that is on; [locked] marks one that needs Premium. */
+data class MenuAction(
+    val label: String,
+    val checked: Boolean = false,
+    val locked: Boolean = false,
+    val onChoose: () -> Unit,
+)
 
 /**
  * The held-OK menu: the name of the thing over plain rows, in the bottom panel. It opens while OK is still
@@ -76,6 +81,7 @@ fun ActionMenu(title: String, actions: List<MenuAction>, onDismiss: () -> Unit) 
                     SlateRow(
                         label = action.label,
                         checked = action.checked.takeIf { ticks },
+                        locked = action.locked,
                         onClick = action.onChoose,
                         modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                     )
@@ -185,11 +191,11 @@ fun CardMenuHost(
         emptyList()
     } else if (title.mediaType == MediaType.MOVIE) {
         downloads.choices(downloadRows.firstOrNull()).map { choice ->
-            MenuAction(choice.label) { close(leaves = false) { downloads.perform(choice, key) } }
+            MenuAction(choice.label, locked = downloads.locked(choice)) { close(leaves = false) { downloads.perform(choice, key) } }
         }
     } else {
         // A series tile manages its episodes together, and can take the next few
-        val next = MenuAction("Download next 3 unwatched") {
+        val next = MenuAction("Download next 3 unwatched", locked = !downloads.premium) {
             close(leaves = false) {
                 val episodes = nextUnwatched(repository.getSeriesEpisodes(key), title.resumeEpisode?.episodeId.orEmpty())
                 downloads.download(key, episodes)
@@ -198,7 +204,11 @@ fun CardMenuHost(
         listOfNotNull(next) + downloadRows.flatMap { downloads.choices(it) }.distinct()
             .filter { it != DownloadChoice.DOWNLOAD }
             .sortedBy { it.ordinal }
-            .map { choice -> MenuAction(choice.label) { close(leaves = false) { downloads.performOnAll(choice, key) } } }
+            .map { choice ->
+                MenuAction(choice.label, locked = downloads.locked(choice)) {
+                    close(leaves = false) { downloads.performOnAll(choice, key) }
+                }
+            }
     }
     menu(target.card.title, actions + downloadActions) { close(leaves = false) }
 }

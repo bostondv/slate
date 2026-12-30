@@ -85,6 +85,8 @@ fun SlateRow(
     tint: Color? = null,
     detailTint: Color? = tint,
     leading: (@Composable () -> Unit)? = null,
+    /** Needs Premium: a lock at the end of the row. */
+    locked: Boolean = false,
     onFocused: (() -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
@@ -137,6 +139,7 @@ fun SlateRow(
                 modifier = Modifier.widthIn(max = 220.dp),
             )
         }
+        if (locked) PremiumLock(if (focused) colors.ctaPrimaryInk else colors.inkSecondary)
     }
 }
 

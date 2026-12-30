@@ -543,7 +543,7 @@ fun LiveTvScreen(
                             )
                         } else {
                             add(
-                                ChannelMenuItem(if (canRecordDvr) "Record now" else "Record now · Premium") {
+                                ChannelMenuItem("Record now", locked = !canRecordDvr) {
                                     menuFor = null
                                     if (!canRecordDvr) {
                                         onRequireDvrPremium()
@@ -553,7 +553,7 @@ fun LiveTvScreen(
                                 },
                             )
                             add(
-                                ChannelMenuItem(if (canRecordDvr) "Schedule recording…" else "Schedule recording · Premium") {
+                                ChannelMenuItem("Schedule recording…", locked = !canRecordDvr) {
                                     menuFor = null
                                     if (!canRecordDvr) {
                                         onRequireDvrPremium()
@@ -652,6 +652,7 @@ fun LiveTvScreen(
                 defaultEndPaddingMin = dvrSettings?.endPaddingMin ?: 5,
                 alreadyScheduled = existingSchedule != null,
                 isAiringNow = prog.startMs <= nowMs && prog.endMs > nowMs,
+                locked = !canRecordDvr,
                 onConfirmRecord = { endPad, repeat ->
                     guideRecordTarget = null
                     if (!canRecordDvr) {

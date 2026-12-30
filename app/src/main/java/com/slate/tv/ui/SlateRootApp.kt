@@ -731,6 +731,7 @@ fun SlateRootApp(
                 onFavoriteChanged = actions.onFavoriteChanged,
                 onWatchFromBeginningVod = actions.onWatchFromBeginningVod,
                 isRecordingChannel = actions.isRecordingChannel,
+                recordLocked = actions.recordLocked,
                 onToggleRecord = actions.onToggleRecord,
                 isKidsProfile = actions.isKidsProfile,
                 onLiveChannelDead = actions.onLiveChannelDead,

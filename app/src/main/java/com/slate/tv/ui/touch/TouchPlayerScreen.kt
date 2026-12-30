@@ -158,6 +158,7 @@ private class Control(
     val icon: ImageVector,
     val label: String,
     val picked: Boolean = false,
+    val locked: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -581,6 +582,7 @@ internal fun TouchPlayer(
             PlayerControl.RECORD -> Control(
                 Icons.Outlined.FiberManualRecord,
                 if (actions.isRecordingChannel) "Stop recording" else "Record",
+                locked = actions.recordLocked,
             ) { channel?.let { latestActions.onToggleRecord?.invoke(it, programmes.current) } }
             PlayerControl.LAST_CHANNEL -> Control(Icons.AutoMirrored.Rounded.Undo, "Last channel") {
                 lastChannel?.let { tune(it.channelKey) }
@@ -801,7 +803,7 @@ internal fun TouchPlayer(
                     val buttons: @Composable (List<PlayerControl>) -> Unit = { wanted ->
                         FlowRow {
                             wanted.filter { it in controls }.mapNotNull { control(it, inFull = true) }.forEach {
-                                PlayerControlButton(it.icon, it.label, it.onClick, picked = it.picked)
+                                PlayerControlButton(it.icon, it.label, it.onClick, picked = it.picked, locked = it.locked)
                             }
                         }
                     }
@@ -839,7 +841,13 @@ internal fun TouchPlayer(
                     horizontalArrangement = Arrangement.SpaceAround,
                 ) {
                     order.filter { it in controls }.mapNotNull { control(it, inFull = false) }.forEach {
-                        TouchIconAction(it.icon, it.label, it.onClick, on = if (it.label == "Favorite") favorite else null)
+                        TouchIconAction(
+                            it.icon,
+                            it.label,
+                            it.onClick,
+                            on = if (it.label == "Favorite") favorite else null,
+                            locked = it.locked,
+                        )
                     }
                 }
             }

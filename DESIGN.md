@@ -112,6 +112,7 @@ All UI surfaces read exclusively from `SlateTheme.colors` (`app/src/main/java/co
 | Shelf and its caption line | `ShelfFeed.kt` | One line names the focused card, starting at that card's left edge; its space is always there. Cards carry no text or badges, except the download mark; the caption names the download state |
 | Cards | `MediaCards.kt` | Poster `112dp` `2:3`; channel card `208dp` `16:9` with logo tile, number and `3dp` red progress; `SizedImage` decodes at card size |
 | Download mark and line | `Downloads.kt` | The one thing drawn on a poster: a small round mark bottom right (queued, downloading, paused, failed, downloaded) and, while unfinished, a progress line in place of the watched line. Failed uses `stateLive` |
+| Premium lock | `PremiumLock.kt` | The one mark for something the plan doesn't include, on TV and touch. The action keeps its plain name (no "Premium" text): a button swaps its icon for the lock, a row carries it at its end, and a player control keeps its icon with a small lock beside it (a bare lock in the player is the touch-only screen lock). Choosing it opens the Premium page for that feature. Never dimmed, disabled or hidden, except from Kids, who are never sold to |
 | Picture with words | `HeroStage.kt` | `heroScrim` draws left and bottom scrims in one pass |
 | Rail | `SlateSidebar.kt` | Icons on bare canvas; opens to `216dp` over a scrim |
 | Words for data | `Format.kt` | "2h 46m", "S1 E5", sentence-case row titles |

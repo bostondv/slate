@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.slate.tv.ui.components.MenuAction
+import com.slate.tv.ui.components.PremiumLock
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
@@ -43,6 +44,8 @@ internal fun SettingsRow(
     help: String = "",
     selected: Boolean = false,
     valueTint: Color? = null,
+    /** Needs Premium: a lock at the end, and a tap opens the Premium page. */
+    locked: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     Row(
@@ -71,6 +74,7 @@ internal fun SettingsRow(
                 modifier = Modifier.widthIn(max = 160.dp),
             )
         }
+        if (locked) PremiumLock(colors.inkSecondary)
     }
 }
 

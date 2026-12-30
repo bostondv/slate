@@ -86,8 +86,7 @@ internal fun SourcesSection(env: TouchEnv) {
     val atLimit = plan != null && plan.maxPlaylists > 0 && playlists.count { it.lastSyncEpochMs > 0 } >= plan.maxPlaylists
     SettingsRow(
         label = "Add a source",
-        value = if (atLimit && env.canOfferPremium) "Premium" else "",
-        valueTint = SlateTheme.colors.rgbBlue,
+        locked = atLimit && env.canOfferPremium,
         help = if (atLimit && env.canOfferPremium) {
             val max = plan!!.maxPlaylists
             "Your plan allows $max ${if (max == 1) "source" else "sources"}. Upgrade to Premium for unlimited sources."
@@ -203,7 +202,7 @@ internal fun AccountSection(env: TouchEnv, onAddDevice: () -> Unit) {
             SettingsRow(
                 label = "Get Premium",
                 value = plan.price?.yearly.orEmpty(),
-                help = "Up to 10 devices, unlimited sources, and encrypted sync between them.",
+                help = "Downloads, recording, up to 10 devices, unlimited sources, and encrypted sync.",
                 valueTint = blue,
                 onClick = { viewModel.openPremium(PremiumFeature.GENERAL) },
             )
@@ -243,6 +242,7 @@ internal fun AccountSection(env: TouchEnv, onAddDevice: () -> Unit) {
     SettingsRow(
         label = "Sync now",
         value = syncLabel(syncStatus),
+        locked = paused && env.canOfferPremium,
         help = if (paused && env.canOfferPremium) {
             "Premium syncs playlists, profiles, progress and favorites across your devices."
         } else {
@@ -267,8 +267,7 @@ internal fun AccountSection(env: TouchEnv, onAddDevice: () -> Unit) {
     val atLimit = !plan.premium && plan.limitsEnforced && devices.size.coerceAtLeast(1) >= (plan.maxDevices ?: 1)
     SettingsRow(
         label = "Add another device",
-        value = if (atLimit && env.canOfferPremium) "Premium" else "",
-        valueTint = blue,
+        locked = atLimit && env.canOfferPremium,
         help = if (atLimit && env.canOfferPremium) {
             "The free plan covers one device. Premium covers up to 10."
         } else {

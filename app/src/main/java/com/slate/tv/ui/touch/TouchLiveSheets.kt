@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.RadioButtonChecked
@@ -63,6 +62,8 @@ import com.slate.tv.domain.MAX_GROUP_CHANNELS
 import com.slate.tv.domain.MAX_GROUP_NAME
 import com.slate.tv.domain.OwnGroupModel
 import com.slate.tv.domain.SlateRepositoryContract
+import com.slate.tv.ui.components.PremiumLock
+import com.slate.tv.ui.components.PremiumLockIcon
 import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.formatCount
 import com.slate.tv.ui.screens.RECORD_DELAY_OPTIONS_MIN
@@ -412,7 +413,7 @@ private fun ProgrammeDetails(
                 airing && active != null -> "Stop recording"
                 else -> "Record"
             }
-            val recordIcon = if (recording?.allowed == false) Icons.Outlined.Lock else Icons.Outlined.RadioButtonChecked
+            val recordIcon = if (recording?.allowed == false) PremiumLockIcon else Icons.Outlined.RadioButtonChecked
             when {
                 recordPrimary && cancelOrRecord != null -> TouchPrimaryButton(recordLabel, cancelOrRecord, wide, recordIcon)
                 replay -> TouchPrimaryButton("Replay", { onDone(); onReplay(timed) }, wide, Icons.Outlined.Replay)
@@ -442,7 +443,7 @@ private fun LiveSheetRow(icon: ImageVector, label: String, locked: Boolean = fal
     ) {
         Icon(icon, contentDescription = null, tint = colors.inkPrimary, modifier = Modifier.size(22.dp))
         Text(label, style = TouchType.button, color = colors.inkPrimary, modifier = Modifier.weight(1f))
-        if (locked) Icon(Icons.Outlined.Lock, contentDescription = "Premium", tint = colors.inkSecondary, modifier = Modifier.size(20.dp))
+        if (locked) PremiumLock(colors.inkSecondary)
     }
 }
 
