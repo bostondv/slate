@@ -1,8 +1,5 @@
 package com.slate.tv.ui.touch
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -179,12 +176,6 @@ fun TouchPremiumScreen(env: TouchEnv, feature: PremiumFeature, onClose: () -> Un
         SlateRgbBar(Modifier.fillMaxWidth().height(5.dp))
         TouchIconButton(Icons.Rounded.Close, "Close", ::back, Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(SlateSpace.s8))
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 @Composable

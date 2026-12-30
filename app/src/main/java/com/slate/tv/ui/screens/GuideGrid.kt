@@ -61,7 +61,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -82,7 +81,6 @@ import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -94,8 +92,6 @@ import kotlin.math.abs
 
 private const val SLOT_MS = 30L * 60_000L
 private const val HOUR_MS = 60L * 60_000L
-private const val FUTURE_HOURS = 12L
-private const val PREFETCH_ROWS = 20
 private val CHANNEL_COLUMN_WIDTH = 200.dp
 private val DP_PER_HOUR = 360.dp
 private val ROW_HEIGHT = 64.dp
@@ -163,7 +159,7 @@ fun GuideGrid(
 
     val nowMs = remember(refreshNonce) { System.currentTimeMillis() }
     val nowSlotMs = remember(nowMs) { nowMs - nowMs % SLOT_MS }
-    val windowEndMs = nowMs + FUTURE_HOURS * HOUR_MS
+    val windowEndMs = nowMs + GUIDE_FUTURE_HOURS * HOUR_MS
     val list = selection?.channels ?: channels
     // The picker only chooses channels, so it has no past to show
     val pastMs = remember(list, selection != null) {
@@ -219,30 +215,18 @@ fun GuideGrid(
     LaunchedEffect(list, windowStartMs, refreshNonce) {
         if (list == null) return@LaunchedEffect
         // Reloaded rows are replaced in place: emptying them first would drop the focused cell
-        val fresh = mutableSetOf<String>()
-        snapshotFlow { listState.firstVisibleItemIndex / PREFETCH_ROWS }
-            .distinctUntilChanged()
-            .collect { page ->
-                // The page in view, then the ones either side of it
-                for (wanted in listOf(page, page + 1, page - 1)) {
-                    if (wanted < 0) continue
-                    val ids = list.asSequence().drop(wanted * PREFETCH_ROWS).take(PREFETCH_ROWS)
-                        .map { it.epgChannelId }.filter { it !in fresh }.toList()
-                    if (ids.isEmpty()) continue
-                    val loaded = repository.getGuideProgrammes(ids, windowStartMs, windowEndMs)
-                    programmes.putAll(ids.associateWith { loaded[it].orEmpty() })
-                    fresh.addAll(ids)
-                    if (focused == null) {
-                        val firstChan = list.firstOrNull()
-                        val firstProgs = firstChan?.let { programmes[it.epgChannelId] }.orEmpty()
-                        val initialProg = firstProgs.firstOrNull { it.startMs <= nowMs && it.endMs > nowMs }
-                            ?: firstProgs.firstOrNull()
-                        if (firstChan != null && initialProg != null) {
-                            focused = firstChan to initialProg
-                        }
-                    }
+        loadGuideRows(repository, list, { listState.firstVisibleItemIndex }, windowStartMs, windowEndMs) { loaded ->
+            programmes.putAll(loaded)
+            if (focused == null) {
+                val firstChan = list.firstOrNull()
+                val firstProgs = firstChan?.let { programmes[it.epgChannelId] }.orEmpty()
+                val initialProg = firstProgs.firstOrNull { it.startMs <= nowMs && it.endMs > nowMs }
+                    ?: firstProgs.firstOrNull()
+                if (firstChan != null && initialProg != null) {
+                    focused = firstChan to initialProg
                 }
             }
+        }
     }
 
     if (overlay != null) {
@@ -555,12 +539,6 @@ private class RowKeys {
     var horizontal = false
 }
 
-private data class GuideSlot(
-    val prog: GuideProgrammeModel,
-    val startMs: Long,
-    val endMs: Long,
-)
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GuideRow(
@@ -596,21 +574,7 @@ private fun GuideRow(
     var exitingLeftToRail by remember { mutableStateOf(false) }
 
     val slots = remember(programmes, windowStartMs, windowEndMs) {
-        if (programmes == null) {
-            emptyList()
-        } else {
-            buildList {
-                var cursor = windowStartMs
-                for (prog in programmes) {
-                    if (!inChannelPast(prog, channel.catchUpDays, nowMs)) continue
-                    val start = maxOf(prog.startMs, windowStartMs, cursor)
-                    val end = minOf(prog.endMs, windowEndMs)
-                    if (end <= start) continue
-                    add(GuideSlot(prog = prog, startMs = start, endMs = end))
-                    cursor = end
-                }
-            }
-        }
+        guideSlots(programmes, windowStartMs, windowEndMs, channel.catchUpDays, nowMs)
     }
     Row(
         modifier = Modifier
@@ -924,34 +888,10 @@ private fun ProgrammeCell(
     ) { isFocused ->
         val inverted = compact && isFocused
         if (inverted) Box(Modifier.matchParentSize().background(colors.ctaPrimaryBg))
-        // The title and time stay at the visible left edge when the cell starts before it. Derived, so that a
-        // scroll touches only the cells crossing that edge. While it moves, their text keeps its width and the
-        // cell clips it: laying out every row's title again on each frame is what made sideways moves stutter.
         val widthPx = with(LocalDensity.current) { width.roundToPx() }
-        val inset = remember(hScroll, cellStartPx, widthPx) {
-            derivedStateOf { (hScroll.value - cellStartPx).coerceIn(0, widthPx) }
-        }
-        val measureInset = remember(inset) {
-            var settled = inset.value
-            derivedStateOf {
-                if (!hScroll.isScrollInProgress && !HeldScroll.active) settled = inset.value
-                settled
-            }
-        }
         Column(
             modifier = Modifier
-                .layout { measurable, constraints ->
-                    val maxInset = (constraints.maxWidth - 32.dp.roundToPx()).coerceAtLeast(0)
-                    val placeable = measurable.measure(
-                        constraints.copy(
-                            minWidth = 0,
-                            maxWidth = constraints.maxWidth - measureInset.value.coerceAtMost(maxInset),
-                        ),
-                    )
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.placeRelative(inset.value.coerceAtMost(maxInset), 0)
-                    }
-                }
+                .stickyCellStart(hScroll, cellStartPx, widthPx)
                 .padding(horizontal = SlateSpace.s10, vertical = SlateSpace.s6),
         ) {
             Text(

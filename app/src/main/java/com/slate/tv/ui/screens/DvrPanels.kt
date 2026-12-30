@@ -31,10 +31,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val PaddingOptions = listOf(0, 5, 15, 30)
-private val DurationOptionsMin = listOf(30, 60, 120, 180)
-private val StartDelayOptionsMin = listOf(0, 30, 60, 120)
-
 /**
  * Bottom panel shown when clicking a future (or current) programme in the TV Guide to schedule a recording,
  * choose overtime padding, and set a recurring rule (Once / Every day / Mon-Fri / Every week / Same show).
@@ -53,7 +49,7 @@ fun GuideRecordPanel(
 ) {
     val colors = SlateTheme.colors
     var endPaddingMin by remember(programme.startMs) {
-        mutableIntStateOf(PaddingOptions.firstOrNull { it == defaultEndPaddingMin } ?: 5)
+        mutableIntStateOf(RECORD_PADDING_OPTIONS.firstOrNull { it == defaultEndPaddingMin } ?: 5)
     }
     var repeatRule by remember(programme.startMs) { mutableStateOf(DvrRepeatRule.ONCE) }
     val first = remember { FocusRequester() }
@@ -102,8 +98,8 @@ fun GuideRecordPanel(
                 }
                 SlateActionButton(
                     onClick = {
-                        val idx = PaddingOptions.indexOf(endPaddingMin)
-                        endPaddingMin = PaddingOptions[(idx + 1) % PaddingOptions.size]
+                        val idx = RECORD_PADDING_OPTIONS.indexOf(endPaddingMin)
+                        endPaddingMin = RECORD_PADDING_OPTIONS[(idx + 1) % RECORD_PADDING_OPTIONS.size]
                     },
                 ) { ink ->
                     ActionLabel(if (endPaddingMin == 0) "End: On time" else "End: +${endPaddingMin}m", ink)
@@ -164,16 +160,16 @@ fun ManualSchedulePanel(
             }
             SlateActionButton(
                 onClick = {
-                    val idx = StartDelayOptionsMin.indexOf(delayMin)
-                    delayMin = StartDelayOptionsMin[(idx + 1) % StartDelayOptionsMin.size]
+                    val idx = RECORD_DELAY_OPTIONS_MIN.indexOf(delayMin)
+                    delayMin = RECORD_DELAY_OPTIONS_MIN[(idx + 1) % RECORD_DELAY_OPTIONS_MIN.size]
                 },
             ) { ink ->
                 ActionLabel(if (delayMin == 0) "Start: Now" else "Start: +${delayMin}m", ink)
             }
             SlateActionButton(
                 onClick = {
-                    val idx = DurationOptionsMin.indexOf(durationMin)
-                    durationMin = DurationOptionsMin[(idx + 1) % DurationOptionsMin.size]
+                    val idx = RECORD_LENGTH_OPTIONS_MIN.indexOf(durationMin)
+                    durationMin = RECORD_LENGTH_OPTIONS_MIN[(idx + 1) % RECORD_LENGTH_OPTIONS_MIN.size]
                 },
             ) { ink ->
                 val label = if (durationMin >= 60) "${durationMin / 60}h" else "${durationMin}m"

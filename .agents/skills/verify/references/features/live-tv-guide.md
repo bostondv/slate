@@ -9,6 +9,13 @@
 - **Split-pane list (`All` / `Channels` / `Favorites`):** Scrollable numbered channel list on the left paired with a live detail panel on the right (`LIVE` indicator + progress bar, `UP NEXT` program, `Watch Fullscreen`, `Move` (in Favorites and own groups), `Add/Remove Favorite`, `Add to group…` (elsewhere), and conditional `Start from Beginning in VOD` when the airing title exists in VOD).
 - **Kids Mode:** Live TV shows only parent-allowed channels and categories. With none allowed, a `No Channels Yet` empty state says a parent can add them, with `Add Channels` when a PIN can unlock the editor (see [profiles-kids-pin.md](profiles-kids-pin.md)).
 
+## Phones and tablets
+- **Tabs:** `Guide`, `Favorites`, `Categories`, `All`; a header button manages channel groups.
+- **Phone `Guide`:** channel list for one time, with a time strip and a go-to-day-and-time button; each row shows now, progress and next.
+- **Tablet `Guide`:** grid that pans both ways, channel column and time ruler pinned, now marker and `Now` button. Details show in a side panel when wide, in a sheet otherwise.
+- **Touch:** tap a channel or current programme to watch; tap another programme for details; hold for the channel menu (not Kids). `Move` reorders by drag handle; Back cancels.
+- **Recording:** same actions as TV, with a padlock when locked; none for Kids.
+
 ## Entry points
 - Sidebar → `Live TV`.
 - Home `On TV Right Now` shelf → Live playback → `BACK`.

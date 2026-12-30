@@ -51,7 +51,6 @@ import com.slate.tv.ui.components.LocalOpenDownloads
 import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.playerActions
 import com.slate.tv.ui.rememberDownloadsUi
-import com.slate.tv.ui.screens.KidsLiveEditorScreen
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -163,7 +162,7 @@ fun TouchRootApp(
                 uiState.kidsLiveEditor?.let { kid ->
                     TouchLayer {
                         BackHandler { viewModel.closeKidsLiveEditor() }
-                        KidsLiveEditorScreen(
+                        TouchKidsLiveEditor(
                             profile = kid,
                             repository = repository,
                             onDone = viewModel::closeKidsLiveEditor,
@@ -226,7 +225,12 @@ fun TouchRootApp(
                 if (playback == null) {
                     TouchLayer {
                         BackHandler { env.tuneConflict = null }
-                        TuneConflictHost(conflict, dvr, viewModel) { env.tuneConflict = null }
+                        TuneConflictHost(
+                            conflict, dvr, viewModel,
+                            panel = { recording, onWatch, onStop, onAnyway, onDismiss ->
+                                TouchTuneConflictSheet(recording, onWatch, onStop, onAnyway, onDismiss)
+                            },
+                        ) { env.tuneConflict = null }
                     }
                 }
             }
