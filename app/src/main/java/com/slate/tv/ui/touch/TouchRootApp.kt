@@ -108,6 +108,7 @@ fun TouchRootApp(
     env.canRecordDvr = canRecord(isKids, plan)
 
     RootEffects(viewModel, playerManager, playbackSettings, uiState.bannerMessage)
+    TouchLibraryPermissions(dvr, downloads, viewModel::showBanner)
     LaunchedEffect(uiState.showQrSetup) {
         // Joining from first-run setup ends when the account's playlist arrives
         if (!uiState.showQrSetup && account.linking.value == LinkingState.Linked) account.cancelLinking()

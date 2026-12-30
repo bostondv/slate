@@ -3,11 +3,13 @@ package com.slate.tv.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.cloud.PlanState
 import com.slate.tv.data.cloud.allowsFeature
 import com.slate.tv.data.download.DownloadRepository
 import com.slate.tv.data.dvr.DvrRepository
+import com.slate.tv.data.dvr.canScheduleExactAlarms
 import com.slate.tv.domain.ChannelListRef
 import com.slate.tv.domain.DvrRecordingModel
 import com.slate.tv.domain.EpisodeModel
@@ -27,6 +29,7 @@ import kotlinx.coroutines.launch
  */
 
 private const val BANNER_MS = 3_500L
+private const val AFTER_SCREEN_BANNER_MS = 300L
 
 /** Player settings follow the profile's, and a banner goes away by itself. */
 @Composable
@@ -49,6 +52,21 @@ internal fun RootEffects(
 
 internal fun canRecord(isKids: Boolean, plan: PlanState?): Boolean =
     !isKids && (plan == null || plan.allowsFeature(PremiumFeature.DVR_RECORDING))
+
+/** Without exact alarms a later recording needs the app open; says so as one is set. */
+@Composable
+internal fun RecordingTimingNotice(dvr: DvrRepository?, viewModel: SlateViewModel) {
+    val context = LocalContext.current
+    LaunchedEffect(dvr) {
+        dvr?.scheduleAdded?.collect {
+            if (!canScheduleExactAlarms(context)) {
+                // After the screen's own "scheduled" banner, which this replaces
+                delay(AFTER_SCREEN_BANNER_MS)
+                viewModel.showBanner("Scheduled. Keep Slate open when it's due to start.")
+            }
+        }
+    }
+}
 
 /** The downloads as screens see them, or null in builds that don't save streams. */
 @Composable

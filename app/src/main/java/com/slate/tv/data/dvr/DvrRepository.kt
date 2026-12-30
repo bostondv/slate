@@ -25,6 +25,14 @@ import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.enumOr
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -82,7 +90,7 @@ class DvrRepository(
     }
 
     fun start() {
-        scope.launch(Dispatchers.IO) {
+        startup = scope.launch(Dispatchers.IO) {
             // Any row left as RECORDING from a hard power loss becomes COMPLETED (if bytes exist) or FAILED
             dao.getActiveRecordings().forEach { stale ->
                 val status = if (stale.bytesWritten > 0L) DvrRecordingStatus.COMPLETED else DvrRecordingStatus.FAILED
@@ -97,6 +105,66 @@ class DvrRepository(
             }
             rescheduleAllPending()
             refreshStorageVolumes()
+        }
+        // Not before the recovery above, which would close off a recording this had just started
+        scope.launch(Dispatchers.IO) {
+            startup?.join()
+            startOnTimeWhileOpen()
+        }
+    }
+
+    @Volatile
+    private var startup: Job? = null
+
+    private val _scheduleAdded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** A recording was set for later, so its timing matters. */
+    val scheduleAdded: SharedFlow<Unit> = _scheduleAdded.asSharedFlow()
+
+    /** Without exact alarms the alarm can run late, so while the app is up it keeps time itself. */
+    private suspend fun startOnTimeWhileOpen() {
+        val tried = HashSet<Pair<Long, Long>>()
+        dao.observeSchedules().collectLatest { rows ->
+            while (!canScheduleExactAlarms(context)) {
+                startDueSchedules(rows) { tried.add(it.id to it.startMs) }
+                val next = nextScheduledStart(rows, clock()) ?: break
+                delay(next - clock())
+            }
+        }
+    }
+
+    /** The app came to the front, where it may start a recording the alarm could not. */
+    fun onForeground() {
+        if (canScheduleExactAlarms(context)) return
+        scope.launch(Dispatchers.IO) {
+            startup?.join()
+            startDueSchedules(dao.getEnabledSchedules()) { true }
+        }
+    }
+
+    private suspend fun startDueSchedules(rows: List<DvrScheduleEntity>, wanted: (DvrScheduleEntity) -> Boolean) {
+        val recording = dao.getActiveRecordings().mapNotNullTo(HashSet()) { it.scheduleId }
+        dueSchedules(rows, clock(), recording).filter(wanted)
+            .forEach { DvrRecordingService.startScheduled(context, it.id) }
+    }
+
+    /** Android would not let a scheduled recording start: say so, so it can still be started by opening Slate. */
+    suspend fun reportMissedStart(scheduleId: Long) {
+        val sched = dao.getSchedule(scheduleId)?.takeIf { it.enabled } ?: return
+        DvrRecordingService.notifyMissed(context, sched.title, scheduleId)
+    }
+
+    /** The service never got going for this recording; don't leave it looking as if it runs. */
+    fun failStart(recordingId: Long) {
+        scope.launch(Dispatchers.IO) {
+            dao.finishRecording(
+                id = recordingId,
+                status = DvrRecordingStatus.FAILED.name,
+                actualEndMs = clock(),
+                bytesWritten = 0L,
+                durationMs = 0L,
+                errorMessage = "Android didn't let Slate start recording.",
+            )
         }
     }
 
@@ -158,7 +226,7 @@ class DvrRepository(
                 status = DvrRecordingStatus.RECORDING.name,
             ),
         )
-        DvrRecordingService.startInstant(context, id, channel.streamUrl, paddedEnd)
+        if (!DvrRecordingService.startInstant(context, id, channel.streamUrl, paddedEnd)) failStart(id)
         id
     }
 
@@ -197,11 +265,13 @@ class DvrRepository(
         val id = dao.insertSchedule(entity)
         val saved = entity.copy(id = id)
         val triggerAt = saved.startMs - saved.startPaddingMin * 60_000L
-        if (triggerAt <= now && saved.endMs + saved.endPaddingMin * 60_000L > now) {
+        val startsNow = triggerAt <= now && saved.endMs + saved.endPaddingMin * 60_000L > now
+        if (startsNow) {
             DvrRecordingService.startScheduled(context, id)
         } else {
             scheduler.schedule(saved, now)
         }
+        if (!startsNow || repeatRule != DvrRepeatRule.ONCE) _scheduleAdded.tryEmit(Unit)
         id
     }
 
@@ -226,19 +296,27 @@ class DvrRepository(
         dao.deleteSchedule(scheduleId)
     }
 
+    /** One at a time: the alarm and the app can both ask for the same show. */
+    private val preparing = Mutex()
+
     suspend fun prepareScheduledRecording(scheduleId: Long): PreparedScheduledRun? = withContext(Dispatchers.IO) {
-        val sched = dao.getSchedule(scheduleId) ?: return@withContext null
-        if (!sched.enabled) return@withContext null
+        preparing.withLock { prepare(scheduleId) }
+    }
+
+    private suspend fun prepare(scheduleId: Long): PreparedScheduledRun? {
+        val sched = dao.getSchedule(scheduleId) ?: return null
+        if (!sched.enabled) return null
         val now = clock()
         val endAt = sched.endMs + sched.endPaddingMin * 60_000L
         if (endAt <= now) {
             advanceScheduleAfterRun(scheduleId)
-            return@withContext null
+            return null
         }
-        // Respect maxConnections: don't start an overlapping scheduled recording if already at cap
         val active = dao.getActiveRecordings()
+        if (active.any { it.scheduleId == scheduleId }) return null
+        // Respect maxConnections: don't start an overlapping scheduled recording if already at cap
         if (active.size >= _settings.value.maxConnections.coerceAtLeast(1)) {
-            return@withContext null
+            return null
         }
         val vol = activeVolume()
         val storageId = vol?.id ?: DvrSettings.INTERNAL_STORAGE_ID
@@ -260,7 +338,7 @@ class DvrRepository(
                 status = DvrRecordingStatus.RECORDING.name,
             ),
         )
-        PreparedScheduledRun(recId, sched.streamUrl, endAt)
+        return PreparedScheduledRun(recId, sched.streamUrl, endAt)
     }
 
     suspend fun advanceScheduleAfterRun(scheduleId: Long) = withContext(Dispatchers.IO) {

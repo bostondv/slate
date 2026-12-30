@@ -139,6 +139,14 @@ fun GridCaption(card: MediaCardModel, cellLeft: Int, gridWidth: Int, modifier: M
     )
 }
 
+/** Which menu a card on [row] gets; [resumes] is whether a tap on a Continue card plays it. */
+internal fun cardShelfOf(row: ShelfRowModel, resumes: Boolean): CardShelf = when {
+    row.cardStyle == ShelfCardStyle.CONTINUE_16_9 -> if (resumes) CardShelf.CONTINUE else CardShelf.HISTORY
+    row.id.startsWith("reminded_") -> CardShelf.REMINDED
+    row.id.startsWith("lib_saved") || row.id.startsWith("saved_") || row.id.startsWith("lib_waiting_") -> CardShelf.SAVED
+    else -> CardShelf.OTHER
+}
+
 /** One type-pure shelf: heading, row, and the line that names the focused poster. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -197,7 +205,7 @@ fun ShelfRowSection(
     }
 
     val menu = LocalCardMenu.current
-    val cardShelf = cardShelfFor(row, canContinue = onContinueClick != null)
+    val cardShelf = cardShelfOf(row, resumes = onContinueClick != null)
     val onCardClick = onContinueClick.takeIf { row.cardStyle == ShelfCardStyle.CONTINUE_16_9 } ?: onVodClick
     fun openMenu(card: MediaCardModel): (() -> Unit)? =
         menu?.let { { it.open(card, cardShelf, onlyCard = row.vodItems.size == 1) } }
@@ -294,13 +302,6 @@ fun ShelfRowSection(
     }
 }
 
-/** Which menu a shelf's cards open. [canContinue]: its Continue cards resume on click. */
-internal fun cardShelfFor(row: ShelfRowModel, canContinue: Boolean): CardShelf = when {
-    row.cardStyle == ShelfCardStyle.CONTINUE_16_9 -> if (canContinue) CardShelf.CONTINUE else CardShelf.HISTORY
-    row.id.startsWith("reminded_") -> CardShelf.REMINDED
-    row.id.startsWith("lib_saved") || row.id.startsWith("saved_") || row.id.startsWith("lib_waiting_") -> CardShelf.SAVED
-    else -> CardShelf.OTHER
-}
 
 internal fun updateProblem(error: String?): String =
     error.orEmpty().let { if (it.startsWith("Couldn't")) it else "Couldn't update: $it" }

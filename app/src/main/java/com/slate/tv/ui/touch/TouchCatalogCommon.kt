@@ -43,7 +43,7 @@ import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.ui.components.SizedImage
-import com.slate.tv.ui.components.cardShelfFor
+import com.slate.tv.ui.components.cardShelfOf
 import com.slate.tv.ui.components.cleanEpisodeLabel
 import com.slate.tv.ui.components.displayLength
 import com.slate.tv.ui.components.displayPlayLabel
@@ -232,7 +232,7 @@ internal fun TouchFeedShelf(
     val live = row.cardStyle == ShelfCardStyle.LIVE_16_9
     if (if (live) row.liveItems.isEmpty() else row.vodItems.isEmpty()) return
     val resumes = row.cardStyle == ShelfCardStyle.CONTINUE_16_9
-    val shelf = cardShelfFor(row, canContinue = true)
+    val shelf = cardShelfOf(row, resumes = true)
     TouchShelf(displayRowTitle(row.title), modifier) {
         if (live) {
             items(row.liveItems.size, key = { row.liveItems[it].channelKey }) { index ->

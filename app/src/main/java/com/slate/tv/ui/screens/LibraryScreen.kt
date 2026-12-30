@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import com.slate.tv.data.db.DownloadEntity
 import com.slate.tv.data.download.DownloadChoice
 import com.slate.tv.data.download.DownloadRepository
 import com.slate.tv.data.dvr.DvrRepository
@@ -29,6 +30,7 @@ import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.CalmScroll
+import com.slate.tv.ui.components.DownloadsUi
 import com.slate.tv.ui.components.LocalDownloads
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateEmptyState
@@ -42,6 +44,7 @@ import com.slate.tv.ui.components.rememberTab
 import com.slate.tv.ui.components.stateFor
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -52,12 +55,30 @@ enum class LibraryTab(val label: String) {
 }
 
 /** The order of the Library's Saved groups. */
-private val LibraryGroups = listOf(
+internal val LibraryGroups = listOf(
     LibrarySubTab.CONTINUE,
     LibrarySubTab.SAVED,
     LibrarySubTab.FAV_CHANNELS,
     LibrarySubTab.HISTORY,
 )
+
+/** A choice made on a queued or saved download. Starting one again needs Premium. */
+internal fun applyDownloadChoice(
+    scope: CoroutineScope,
+    downloads: DownloadRepository,
+    ui: DownloadsUi?,
+    row: DownloadEntity,
+    choice: DownloadChoice,
+) {
+    when (choice) {
+        DownloadChoice.PAUSE -> scope.launch { downloads.pause(row.id) }
+        DownloadChoice.RESUME, DownloadChoice.RETRY -> {
+            if (ui != null && !ui.premium) ui.onLocked() else scope.launch { downloads.resume(row.id) }
+        }
+        DownloadChoice.CANCEL, DownloadChoice.DELETE -> scope.launch { downloads.delete(row.id) }
+        DownloadChoice.DOWNLOAD -> Unit
+    }
+}
 
 private data class LibraryShelf(val group: LibrarySubTab, val row: ShelfRowModel)
 
@@ -257,19 +278,7 @@ fun LibraryScreen(
                             }
                         },
                         onDownloadChoice = { row, choice ->
-                            val repo = downloads ?: return@LibraryOfflineTab
-                            when (choice) {
-                                DownloadChoice.PAUSE -> scope.launch { repo.pause(row.id) }
-                                DownloadChoice.RESUME, DownloadChoice.RETRY -> {
-                                    if (downloadsUi != null && !downloadsUi.premium) {
-                                        downloadsUi.onLocked()
-                                    } else {
-                                        scope.launch { repo.resume(row.id) }
-                                    }
-                                }
-                                DownloadChoice.CANCEL, DownloadChoice.DELETE -> scope.launch { repo.delete(row.id) }
-                                DownloadChoice.DOWNLOAD -> Unit
-                            }
+                            downloads?.let { applyDownloadChoice(scope, it, downloadsUi, row, choice) }
                         },
                         onPlayRecording = { rec ->
                             dvr?.buildPlaybackRequest(rec)?.let(onPlayRequest)

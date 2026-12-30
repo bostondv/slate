@@ -127,10 +127,10 @@ internal fun buildOfflineStorageSummary(
 }
 
 /** What the "Ready to watch" shelf holds. */
-private fun List<DvrRecordingModel>.finished() = filter { !it.isRecording }
+internal fun List<DvrRecordingModel>.finished() = filter { !it.isRecording }
 
 @JvmName("finishedDownloads")
-private fun List<DownloadEntity>.finished() = filter { it.downloadState == DownloadState.DOWNLOADED }
+internal fun List<DownloadEntity>.finished() = filter { it.downloadState == DownloadState.DOWNLOADED }
 
 internal fun buildReadySummary(
     recordings: List<DvrRecordingModel>,
@@ -150,7 +150,7 @@ internal fun buildReadySummary(
     ).joinToString(" · ")
 }
 
-private fun downloadQueueOrder(row: DownloadEntity): Int = when (row.downloadState) {
+internal fun downloadQueueOrder(row: DownloadEntity): Int = when (row.downloadState) {
     DownloadState.DOWNLOADING -> 0
     DownloadState.FAILED -> 1
     DownloadState.PAUSED -> 2
@@ -944,20 +944,20 @@ private fun DownloadActionPanel(
     }
 }
 
-private fun localOrRemoteUrl(localPath: String, remoteUrl: String): String =
+internal fun localOrRemoteUrl(localPath: String, remoteUrl: String): String =
     if (localPath.isNotBlank() && File(localPath).isFile) File(localPath).toURI().toString() else remoteUrl
 
-private fun formatDownloadTitle(row: DownloadEntity): String =
+internal fun formatDownloadTitle(row: DownloadEntity): String =
     if (row.episodeId.isNotBlank() && row.seasonNumber > 0 && row.episodeNumber > 0) {
         "${row.title} · S${row.seasonNumber} E${row.episodeNumber}"
     } else {
         row.title
     }
 
-private fun formatDownloadSubtitle(row: DownloadEntity): String =
+internal fun formatDownloadSubtitle(row: DownloadEntity): String =
     row.subtitle.ifBlank { if (row.mediaType == MediaType.MOVIE.name) "Film" else "Episode" }
 
-private fun buildDownloadCaption(row: DownloadEntity): String =
+internal fun buildDownloadCaption(row: DownloadEntity): String =
     listOfNotNull(
         formatDownloadSubtitle(row).takeIf { it.isNotBlank() },
         row.bytesDownloaded.takeIf { it > 0L }?.let { DvrFormatting.formatBytes(it) },
@@ -968,7 +968,7 @@ private fun buildRecordingStatus(rec: DvrRecordingModel): String = buildString {
     if (rec.bytesWritten > 0L) append(" · ${DvrFormatting.formatBytes(rec.bytesWritten)}")
 }
 
-private fun buildRecordingCaption(rec: DvrRecordingModel): String = buildString {
+internal fun buildRecordingCaption(rec: DvrRecordingModel): String = buildString {
     when (rec.status) {
         DvrRecordingStatus.RECORDING -> append("Recording")
         DvrRecordingStatus.STOPPED_LOW_SPACE -> append("Stopped (low space)")
@@ -985,7 +985,7 @@ private fun buildRecordingCaption(rec: DvrRecordingModel): String = buildString 
     if (rec.watched) append(" · Watched")
 }
 
-private fun buildScheduleDetail(sched: DvrScheduleModel): String = buildString {
+internal fun buildScheduleDetail(sched: DvrScheduleModel): String = buildString {
     append(sched.channelName)
     append(" · ")
     append(formatScheduleTime(sched.startMs, sched.endMs))
@@ -995,10 +995,10 @@ private fun buildScheduleDetail(sched: DvrScheduleModel): String = buildString {
     }
 }
 
-private fun formatDateLabel(epochMs: Long): String =
+internal fun formatDateLabel(epochMs: Long): String =
     SimpleDateFormat("MMM d", Locale.US).format(Date(epochMs))
 
-private fun formatScheduleTime(startMs: Long, endMs: Long): String {
+internal fun formatScheduleTime(startMs: Long, endMs: Long): String {
     val day = SimpleDateFormat("EEE MMM d", Locale.US).format(Date(startMs))
     val time = SimpleDateFormat("h:mm a", Locale.US)
     return "$day, ${time.format(Date(startMs))}–${time.format(Date(endMs))}"

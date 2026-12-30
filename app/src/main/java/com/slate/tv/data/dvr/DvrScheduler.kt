@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.slate.tv.SlateApp
 import com.slate.tv.data.db.DvrScheduleEntity
 import kotlinx.coroutines.CoroutineScope
@@ -31,14 +30,15 @@ class DvrScheduler(
         val triggerAt = (entity.startMs - entity.startPaddingMin * 60_000L).coerceAtLeast(nowMs + 1_000L)
         val pending = pendingIntentFor(entity.id)
         val manager = alarmManager ?: return
-        runCatching {
-            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()
-            if (canExact) {
+        // The permission can be taken back between the check and the call
+        val exact = canScheduleExactAlarms(context) &&
+            try {
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
-            } else {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending)
+                true
+            } catch (_: SecurityException) {
+                false
             }
-        }
+        if (!exact) runCatching { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pending) }
     }
 
     fun cancel(scheduleId: Long) {
@@ -69,13 +69,28 @@ class DvrAlarmReceiver : BroadcastReceiver() {
         if (intent.action != DvrScheduler.ACTION_START_SCHEDULED) return
         val scheduleId = intent.getLongExtra(DvrScheduler.EXTRA_SCHEDULE_ID, -1L)
         if (scheduleId <= 0L) return
-        DvrRecordingService.startScheduled(context, scheduleId)
+        // Refused when the alarm couldn't be exact and Slate isn't open
+        if (DvrRecordingService.startScheduled(context, scheduleId)) return
+        val app = context.applicationContext as? SlateApp ?: return
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                app.dvrRepository.reportMissedStart(scheduleId)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }
 
+/** Arms the alarms again after a restart, and once exact alarms are allowed. */
 class DvrBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        ) {
+            return
+        }
         val app = context.applicationContext as? SlateApp ?: return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

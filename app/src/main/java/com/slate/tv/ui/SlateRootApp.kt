@@ -116,6 +116,7 @@ fun SlateRootApp(
     val contentFocusRequester = remember { FocusRequester() }
 
     RootEffects(viewModel, playerManager, playbackSettings, uiState.bannerMessage)
+    RecordingTimingNotice(dvr, viewModel)
 
     val activePlayback = uiState.activePlayback
     val activeDetailKey = uiState.detailStack.lastOrNull()

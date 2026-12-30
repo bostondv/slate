@@ -3,6 +3,7 @@ package com.slate.tv.data.dvr
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.slate.tv.R
 import com.slate.tv.SlateApp
 import com.slate.tv.data.db.DvrRecordingEntity
+import com.slate.tv.data.download.openAppIntent
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.DvrRecordingStatus
 import com.slate.tv.domain.DvrSettings
@@ -28,7 +30,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Foreground service that owns live IPTV recording jobs, holds partial WakeLock + WifiLock
@@ -37,7 +43,10 @@ import java.util.concurrent.ConcurrentHashMap
 class DvrRecordingService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val jobs = ConcurrentHashMap<Long, Job>()
+    internal val jobs = ConcurrentHashMap<Long, Job>()
+    private val titles = ConcurrentHashMap<Long, DvrRecordingEntity>()
+    /** Scheduled starts still reading their row; the service must not stop under them. */
+    private val starting = AtomicInteger()
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -48,7 +57,13 @@ class DvrRecordingService : Service() {
         val app = applicationContext as? SlateApp ?: return START_NOT_STICKY
         ensureNotificationChannel()
         // Android 15 refuses once the day's six hours of data-sync time are used up
-        runCatching { startInForeground("Preparing recording…") }.onFailure {
+        runCatching { startInForeground(buildNotification()) }.onFailure {
+            val recordingId = intent.getLongExtra(EXTRA_RECORDING_ID, -1L)
+            val scheduleId = intent.getLongExtra(EXTRA_SCHEDULE_ID, -1L)
+            if (action == ACTION_START_INSTANT && recordingId > 0L) app.dvrRepository.failStart(recordingId)
+            if (action == ACTION_START_SCHEDULED && scheduleId > 0L) {
+                notifyMissed(this, "A scheduled show", scheduleId)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -67,13 +82,16 @@ class DvrRecordingService : Service() {
             ACTION_START_SCHEDULED -> {
                 val scheduleId = intent.getLongExtra(EXTRA_SCHEDULE_ID, -1L)
                 if (scheduleId > 0L) {
+                    starting.incrementAndGet()
                     serviceScope.launch {
-                        val started = app.dvrRepository.prepareScheduledRecording(scheduleId)
-                        if (started != null) {
-                            launchCapture(app, started.recordingId, started.streamUrl, started.endAtMs, scheduleId)
-                        } else {
-                            stopIfIdle()
+                        val started = try {
+                            app.dvrRepository.prepareScheduledRecording(scheduleId)?.also {
+                                launchCapture(app, it.recordingId, it.streamUrl, it.endAtMs, scheduleId)
+                            }
+                        } finally {
+                            starting.decrementAndGet()
                         }
+                        if (started == null) stopIfIdle()
                     }
                 } else {
                     stopIfIdle()
@@ -82,6 +100,10 @@ class DvrRecordingService : Service() {
             ACTION_STOP_RECORDING -> {
                 val recordingId = intent.getLongExtra(EXTRA_RECORDING_ID, -1L)
                 jobs.remove(recordingId)?.cancel()
+                stopIfIdle()
+            }
+            ACTION_STOP_ALL -> {
+                jobs.values.forEach { it.cancel() }
                 stopIfIdle()
             }
         }
@@ -103,7 +125,9 @@ class DvrRecordingService : Service() {
             val capturer = DvrStreamCapturer(app.okHttpClient)
             val entity = dao.getRecording(recordingId) ?: return@launch
             val startedMs = System.currentTimeMillis()
-            updateNotification("Recording ${entity.title} (${entity.channelName})")
+            titles[recordingId] = entity.copy(endMs = endAtMs, actualStartMs = startedMs)
+            updateNotification()
+            var shownAtMs = startedMs
 
             val settings = dvr.settings.value
             if (settings.autoDeleteOldestWatched) {
@@ -145,6 +169,11 @@ class DvrRecordingService : Service() {
                     onProgress = { bytes ->
                         val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
                         dao.updateRecordingProgressBytes(recordingId, bytes, elapsed)
+                        titles[recordingId]?.let { titles[recordingId] = it.copy(bytesWritten = bytes) }
+                        if (System.currentTimeMillis() - shownAtMs >= NOTIFY_EVERY_MS) {
+                            shownAtMs = System.currentTimeMillis()
+                            updateNotification()
+                        }
                     },
                 )
                 val finishedMs = System.currentTimeMillis()
@@ -197,6 +226,8 @@ class DvrRecordingService : Service() {
                         runCatching { dvr.advanceScheduleAfterRun(scheduleId) }
                     }
                     jobs.remove(recordingId)
+                    titles.remove(recordingId)
+                    if (jobs.isNotEmpty()) updateNotification()
                     dvr.refreshStorageVolumes()
                     stopIfIdle()
                 }
@@ -215,7 +246,7 @@ class DvrRecordingService : Service() {
     }
 
     private fun stopIfIdle() {
-        if (jobs.isEmpty()) {
+        if (jobs.isEmpty() && starting.get() == 0) {
             releaseLocks()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -265,17 +296,52 @@ class DvrRecordingService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(text: String): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("SLATE Recording")
-            .setContentText(text)
+    /** What is recording, how far through its time it is, and a way to stop it. */
+    private fun buildNotification(): Notification {
+        val running = titles.values.sortedBy { it.actualStartMs }
+        val one = running.singleOrNull()
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_slate)
+            .setContentTitle(
+                when {
+                    one != null -> "Recording ${one.title}"
+                    running.isEmpty() -> "Preparing recording"
+                    else -> "Recording ${running.size} shows"
+                },
+            )
+            .setContentText(
+                if (one != null) {
+                    listOfNotNull(
+                        one.channelName.takeIf { it.isNotBlank() },
+                        one.bytesWritten.takeIf { it > 0L }?.let(DvrFormatting::formatBytes),
+                        "ends ${SimpleDateFormat("h:mm a", Locale.US).format(Date(one.endMs))}",
+                    ).joinToString(" · ")
+                } else {
+                    running.joinToString(", ") { it.title }
+                },
+            )
+            .setContentIntent(openAppIntent(this))
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+        if (one != null) {
+            val total = (one.endMs - one.actualStartMs).coerceAtLeast(1L)
+            val done = (System.currentTimeMillis() - one.actualStartMs).coerceIn(0L, total)
+            builder.setProgress(100, (done * 100 / total).toInt(), false)
+        }
+        if (running.isNotEmpty()) {
+            val stop = PendingIntent.getService(
+                this,
+                0,
+                Intent(this, DvrRecordingService::class.java).setAction(ACTION_STOP_ALL),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, if (running.size == 1) "Stop recording" else "Stop all", stop)
+        }
+        return builder.build()
+    }
 
-    private fun startInForeground(text: String) {
-        val notification = buildNotification(text)
+    private fun startInForeground(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -283,9 +349,9 @@ class DvrRecordingService : Service() {
         }
     }
 
-    private fun updateNotification(text: String) {
+    private fun updateNotification() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        manager.notify(NOTIFICATION_ID, buildNotification(text))
+        manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     override fun onDestroy() {
@@ -296,6 +362,10 @@ class DvrRecordingService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "slate_dvr"
+        private const val ALERTS_CHANNEL_ID = "slate_dvr_alerts"
+        private const val MISSED_ID_BASE = 4300
+        private const val NOTIFY_EVERY_MS = 5_000L
+        private const val ACTION_STOP_ALL = "com.slate.tv.dvr.ACTION_STOP_ALL"
         private const val NOTIFICATION_ID = 4102
         private const val ACTION_START_INSTANT = "com.slate.tv.dvr.ACTION_START_INSTANT"
         private const val ACTION_START_SCHEDULED = "com.slate.tv.dvr.ACTION_START_SCHEDULED"
@@ -305,30 +375,56 @@ class DvrRecordingService : Service() {
         private const val EXTRA_STREAM_URL = "stream_url"
         private const val EXTRA_END_AT_MS = "end_at_ms"
 
-        fun startInstant(context: Context, recordingId: Long, streamUrl: String, endAtMs: Long) {
+        /** False when Android refused, which it does to an app that isn't open (Android 12+). */
+        fun startInstant(context: Context, recordingId: Long, streamUrl: String, endAtMs: Long): Boolean {
             val intent = Intent(context, DvrRecordingService::class.java).apply {
                 action = ACTION_START_INSTANT
                 putExtra(EXTRA_RECORDING_ID, recordingId)
                 putExtra(EXTRA_STREAM_URL, streamUrl)
                 putExtra(EXTRA_END_AT_MS, endAtMs)
             }
-            ContextCompat.startForegroundService(context, intent)
+            return start(context, intent)
         }
 
-        fun startScheduled(context: Context, scheduleId: Long) {
+        /** As [startInstant]. */
+        fun startScheduled(context: Context, scheduleId: Long): Boolean {
             val intent = Intent(context, DvrRecordingService::class.java).apply {
                 action = ACTION_START_SCHEDULED
                 putExtra(EXTRA_SCHEDULE_ID, scheduleId)
             }
-            ContextCompat.startForegroundService(context, intent)
+            return start(context, intent)
         }
+
+        private fun start(context: Context, intent: Intent): Boolean =
+            runCatching { ContextCompat.startForegroundService(context, intent) }.isSuccess
 
         fun stopRecording(context: Context, recordingId: Long) {
             val intent = Intent(context, DvrRecordingService::class.java).apply {
                 action = ACTION_STOP_RECORDING
                 putExtra(EXTRA_RECORDING_ID, recordingId)
             }
-            context.startService(intent)
+            // Refused only when the app is out of sight and nothing is recording
+            runCatching { context.startService(intent) }
+        }
+
+        /** A scheduled recording could not start. Silent where notifications are off. */
+        fun notifyMissed(context: Context, title: String, scheduleId: Long) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            manager.createNotificationChannel(
+                NotificationChannel(ALERTS_CHANNEL_ID, "Missed recordings", NotificationManager.IMPORTANCE_DEFAULT),
+            )
+            val text = "Slate needs to be open when a recording starts. Open it to record now."
+            manager.notify(
+                MISSED_ID_BASE + scheduleId.toInt(),
+                NotificationCompat.Builder(context, ALERTS_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_slate)
+                    .setContentTitle("$title isn't recording")
+                    .setContentText(text)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                    .setContentIntent(openAppIntent(context))
+                    .setAutoCancel(true)
+                    .build(),
+            )
         }
     }
 }
