@@ -142,6 +142,7 @@ class SlateApp : Application(), ImageLoaderFactory {
                 ),
             ),
             isOnline = { networkMonitor.isOnline.value },
+            seedDevPlaylist = true,
         )
 
         val secrets = KeystoreSecretStore(this)

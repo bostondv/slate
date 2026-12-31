@@ -129,6 +129,8 @@ android {
     // Robolectric runs the Room-backed repository tests on the JVM
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        // Room and Robolectric tests mostly wait on their own database: run test classes side by side
+        unitTests.all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4) }
     }
 
     signingConfigs {

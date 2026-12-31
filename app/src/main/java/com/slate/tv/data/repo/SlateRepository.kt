@@ -123,6 +123,8 @@ class SlateRepository(
     private val extrasClient: OkHttpClient? = null,
     val sources: MediaSourceRegistry = MediaSourceRegistry(),
     private val isOnline: () -> Boolean = { true },
+    /** Only the app's own instance adds the developer's playlist from .env; tests must never reach a real provider. */
+    private val seedDevPlaylist: Boolean = false,
 ) : SlateRepositoryContract {
 
     constructor(
@@ -131,6 +133,7 @@ class SlateRepository(
         httpClient: OkHttpClient,
         sources: MediaSourceRegistry = MediaSourceRegistry(),
         isOnline: () -> Boolean = { true },
+        seedDevPlaylist: Boolean = false,
     ) : this(
         context = context,
         database = db,
@@ -142,6 +145,7 @@ class SlateRepository(
         extrasClient = httpClient,
         sources = sources,
         isOnline = isOnline,
+        seedDevPlaylist = seedDevPlaylist,
     )
 
     private val playlistDao = database.playlistDao()
@@ -291,6 +295,7 @@ class SlateRepository(
                 playlistDao.insertOrReplace(enabled)
                 activePlaylists = listOf(enabled)
             } else if (
+                seedDevPlaylist &&
                 BuildConfig.DEV_XTREAM_HOST.isNotBlank() &&
                 BuildConfig.DEV_XTREAM_USER.isNotBlank() &&
                 BuildConfig.DEV_XTREAM_PASS.isNotBlank()
