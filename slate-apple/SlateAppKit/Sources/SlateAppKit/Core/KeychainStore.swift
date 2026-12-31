@@ -2,9 +2,9 @@ import Foundation
 import Security
 
 /// Thread-safe Keychain wrapper for storing SLATE credentials and cloud sync secrets
-/// under service `"fyi.getslate.ios"`.
+/// under service `"com.slate.tv"`.
 public final class KeychainStore: Sendable {
-    public static let defaultService = "fyi.getslate.ios"
+    public static let defaultService = "com.slate.tv"
     public static let shared = KeychainStore(service: defaultService)
 
     public enum Key {
