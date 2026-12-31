@@ -18,13 +18,19 @@ dist/
 *.ap_
 *.dex
 
-# Xcode & SwiftPM build artifacts
+# Xcode & SwiftPM build artifacts & local signing
+slate-apple/LocalSigning.xcconfig
 slate-apple/.build/
 slate-apple/SlateAppKit/.build/
 slate-apple/SlateAppKit/.swiftpm/
 slate-apple/Slate.xcodeproj/xcuserdata/
 slate-apple/Slate.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/
 *.xcresult
+*.mobileprovision
+*.p12
+*.cer
+*.ipa
 
 # Generated local snapshot outputs (published via GitHub Releases, not git)
 snapshot-builder/out/

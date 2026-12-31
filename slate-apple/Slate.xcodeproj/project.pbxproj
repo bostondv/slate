@@ -50,6 +50,7 @@
 		BB0000020000000000000003 /* SlateWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlateWidgetsBundle.swift; sourceTree = "<group>"; };
 		BB0000020000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000030000000000000001 /* Slate.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = Slate.storekit; sourceTree = "<group>"; };
+		BB0000030000000000000002 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		CC0000010000000000000001 /* Slate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Slate.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CC0000020000000000000001 /* SlateWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SlateWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -359,6 +360,7 @@
 		};
 		II0000020000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB0000030000000000000002 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -372,7 +374,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = fyi.getslate.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLATE_BUNDLE_ID_PREFIX)";
 				PRODUCT_NAME = Slate;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -382,6 +384,7 @@
 		};
 		II0000020000000000000002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB0000030000000000000002 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
@@ -395,7 +398,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = fyi.getslate.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLATE_BUNDLE_ID_PREFIX)";
 				PRODUCT_NAME = Slate;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -405,6 +408,7 @@
 		};
 		II0000030000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB0000030000000000000002 /* Signing.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -418,7 +422,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = fyi.getslate.ios.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLATE_BUNDLE_ID_PREFIX).widgets";
 				PRODUCT_NAME = SlateWidgets;
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -429,6 +433,7 @@
 		};
 		II0000030000000000000002 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = BB0000030000000000000002 /* Signing.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
@@ -442,7 +447,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = fyi.getslate.ios.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLATE_BUNDLE_ID_PREFIX).widgets";
 				PRODUCT_NAME = SlateWidgets;
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;

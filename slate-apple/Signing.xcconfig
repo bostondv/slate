@@ -1,0 +1,7 @@
+// Optional untracked local signing overrides (gitignored).
+// Create slate-apple/LocalSigning.xcconfig with:
+//   DEVELOPMENT_TEAM = YOUR_TEAM_ID
+//   SLATE_BUNDLE_ID_PREFIX = com.yourname.slate
+// so Xcode signs for your device without modifying Slate.xcodeproj/project.pbxproj.
+SLATE_BUNDLE_ID_PREFIX = fyi.getslate.ios
+#include? "LocalSigning.xcconfig"
