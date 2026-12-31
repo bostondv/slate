@@ -86,6 +86,8 @@ class JSONObject() {
     override fun toString(): String = StringBuilder().also { write(it, this) }.toString()
 
     companion object {
+        @OptIn(kotlin.experimental.ExperimentalObjCRefinement::class)
+        @kotlin.native.HiddenFromObjC
         val NULL: Any = object {
             override fun toString() = "null"
         }
