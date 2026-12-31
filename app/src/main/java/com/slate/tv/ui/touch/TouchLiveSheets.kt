@@ -25,12 +25,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PlaylistRemove
-import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.Replay
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -40,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,21 +50,13 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.slate.tv.domain.DvrRecordingModel
-import com.slate.tv.domain.DvrRepeatRule
-import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MAX_GROUP_CHANNELS
 import com.slate.tv.domain.MAX_GROUP_NAME
 import com.slate.tv.domain.OwnGroupModel
 import com.slate.tv.domain.SlateRepositoryContract
-import com.slate.tv.ui.components.PremiumLock
-import com.slate.tv.ui.components.PremiumLockIcon
 import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.formatCount
-import com.slate.tv.ui.screens.RECORD_DELAY_OPTIONS_MIN
-import com.slate.tv.ui.screens.RECORD_LENGTH_OPTIONS_MIN
-import com.slate.tv.ui.screens.RECORD_PADDING_OPTIONS
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
@@ -82,7 +70,6 @@ internal fun TouchLiveSheets(
     sheet: LiveSheet?,
     onSheet: (LiveSheet?) -> Unit,
     actions: LiveActions,
-    recording: LiveRecording?,
     nowMs: Long,
     span: GuideSpan,
     card: (String) -> LiveCardModel?,
@@ -119,30 +106,6 @@ internal fun TouchLiveSheets(
                 }
                 LiveSheetRow(Icons.Outlined.Info, "Programme details") { done { onDetails(target) } }
                 if (channel != null) {
-                    if (recording != null) {
-                        val active = recording.recordingOn(channel.channelKey)
-                        if (active != null) {
-                            LiveSheetRow(Icons.Outlined.StopCircle, "Stop recording") {
-                                done {
-                                    recording.recorder.stop(active.id)
-                                    actions.banner("Stopped recording ${channel.channelName}")
-                                }
-                            }
-                        } else {
-                            LiveSheetRow(Icons.Outlined.RadioButtonChecked, "Record now", locked = !recording.allowed) {
-                                done {
-                                    if (!recording.allowed) {
-                                        actions.requireRecording()
-                                    } else {
-                                        scope.launch { actions.banner(recording.recorder.recordNow(channel)) }
-                                    }
-                                }
-                            }
-                            LiveSheetRow(Icons.Outlined.Schedule, "Schedule recording…", locked = !recording.allowed) {
-                                if (!recording.allowed) done(actions.requireRecording) else onSheet(LiveSheet.RecordChannel(channel))
-                            }
-                        }
-                    }
                     if (inList && canMove) LiveSheetRow(Icons.Rounded.UnfoldMore, "Move") { done(onMove) }
                     if (!(inList && inOwnList && ownGroup != null)) {
                         LiveSheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to group…") {
@@ -167,46 +130,11 @@ internal fun TouchLiveSheets(
                 repository = repository,
                 target = sheet.target,
                 card = card(sheet.target.channelKey),
-                recording = recording,
                 nowMs = nowMs,
                 actions = actions,
                 onReplay = onReplay,
-                onSheet = onSheet,
                 onDone = close,
                 modifier = Modifier.padding(horizontal = SlateSpace.s20),
-            )
-        }
-
-        is LiveSheet.RecordShow -> {
-            val programme = sheet.target.programme
-            if (programme != null && recording != null) {
-                ProgrammeRecordSheet(
-                    target = sheet.target,
-                    programme = programme,
-                    defaultEndPaddingMin = recording.endPaddingMin,
-                    nowMs = nowMs,
-                    onConfirm = { padding, repeat ->
-                        close()
-                        scope.launch {
-                            recording.recorder.scheduleProgramme(sheet.target.channelKey, programme, padding, repeat)
-                                ?.let(actions.banner)
-                        }
-                    },
-                    onDismiss = close,
-                )
-            }
-        }
-
-        is LiveSheet.RecordChannel -> if (recording != null) {
-            ChannelRecordSheet(
-                channel = sheet.channel,
-                onConfirm = { delayMin, durationMin, repeat ->
-                    close()
-                    scope.launch {
-                        actions.banner(recording.recorder.scheduleChannel(sheet.channel, delayMin, durationMin, repeat))
-                    }
-                },
-                onDismiss = close,
             )
         }
 
@@ -270,11 +198,9 @@ internal fun TouchProgrammePanel(
     repository: SlateRepositoryContract,
     target: LiveTarget,
     card: LiveCardModel?,
-    recording: LiveRecording?,
     nowMs: Long,
     actions: LiveActions,
     onReplay: (LiveTarget) -> Unit,
-    onSheet: (LiveSheet?) -> Unit,
     onClose: () -> Unit,
 ) {
     Column(
@@ -291,11 +217,9 @@ internal fun TouchProgrammePanel(
             repository = repository,
             target = target,
             card = card,
-            recording = recording,
             nowMs = nowMs,
             actions = actions,
             onReplay = onReplay,
-            onSheet = onSheet,
             onDone = {},
         )
     }
@@ -306,17 +230,14 @@ private fun ProgrammeDetails(
     repository: SlateRepositoryContract,
     target: LiveTarget,
     card: LiveCardModel?,
-    recording: LiveRecording?,
     nowMs: Long,
     actions: LiveActions,
     onReplay: (LiveTarget) -> Unit,
-    onSheet: (LiveSheet?) -> Unit,
     /** Closes the sheet these are in; does nothing in the panel. */
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val scope = rememberCoroutineScope()
     // A row of the channel lists carries no times: read what is on now
     var programme by remember(target) { mutableStateOf(target.programme) }
     LaunchedEffect(target) {
@@ -328,7 +249,6 @@ private fun ProgrammeDetails(
     val shown = programme
     val timed = target.copy(programme = shown)
     val airing = shown == null || shown.airsAt(nowMs)
-    val upcoming = shown != null && shown.startMs > nowMs
     val replay = replayable(timed, nowMs)
     val movie = card?.matchedVodItemKey?.takeIf { airing && it.isNotBlank() }
 
@@ -373,64 +293,21 @@ private fun ProgrammeDetails(
 
         Column(Modifier.fillMaxWidth().padding(top = SlateSpace.s14), verticalArrangement = Arrangement.spacedBy(SlateSpace.s6)) {
             val wide = Modifier.fillMaxWidth()
-            val booked = shown?.let { recording?.scheduleFor(target.channelKey, it.startMs) }
-            val active = recording?.recordingOn(target.channelKey)
-            val recordPrimary = upcoming && recording != null
-            val cancelOrRecord: (() -> Unit)? = when {
-                recording == null -> null
-                booked != null -> {
-                    {
-                        onDone()
-                        scope.launch {
-                            recording.recorder.cancel(booked.id)
-                            actions.banner("Cancelled ${booked.title}")
-                        }
-                    }
-                }
-                airing && active != null -> {
-                    {
-                        onDone()
-                        recording.recorder.stop(active.id)
-                        actions.banner("Stopped recording ${target.name}")
-                    }
-                }
-                upcoming || (airing && (shown != null || card != null)) -> {
-                    {
-                        when {
-                            !recording.allowed -> {
-                                onDone()
-                                actions.requireRecording()
-                            }
-                            shown != null -> onSheet(LiveSheet.RecordShow(timed))
-                            else -> onSheet(LiveSheet.RecordChannel(card!!))
-                        }
-                    }
-                }
-                else -> null
-            }
-            val recordLabel = when {
-                booked != null -> "Cancel recording"
-                airing && active != null -> "Stop recording"
-                else -> "Record"
-            }
-            val recordIcon = if (recording?.allowed == false) PremiumLockIcon else Icons.Outlined.RadioButtonChecked
             when {
-                recordPrimary && cancelOrRecord != null -> TouchPrimaryButton(recordLabel, cancelOrRecord, wide, recordIcon)
                 replay -> TouchPrimaryButton("Replay", { onDone(); onReplay(timed) }, wide, Icons.Outlined.Replay)
                 airing -> TouchPrimaryButton("Watch ${target.name}", ::watch, wide, Icons.Rounded.PlayArrow)
                 else -> TouchPrimaryButton("Watch ${target.name}", ::watch, wide, Icons.Outlined.LiveTv)
             }
-            if (!recordPrimary && cancelOrRecord != null) TouchSecondaryButton(recordLabel, cancelOrRecord, wide, recordIcon)
             if (movie != null) {
                 TouchSecondaryButton("Watch the movie now", { onDone(); actions.openTitle(movie) }, wide, Icons.Outlined.Movie)
             }
-            if (recordPrimary || replay) TouchSecondaryButton("Watch ${target.name}", ::watch, wide, Icons.Outlined.LiveTv)
+            if (replay) TouchSecondaryButton("Watch ${target.name}", ::watch, wide, Icons.Outlined.LiveTv)
         }
     }
 }
 
 @Composable
-private fun LiveSheetRow(icon: ImageVector, label: String, locked: Boolean = false, onClick: () -> Unit) {
+private fun LiveSheetRow(icon: ImageVector, label: String, onClick: () -> Unit) {
     val colors = SlateTheme.colors
     Row(
         modifier = Modifier
@@ -443,7 +320,6 @@ private fun LiveSheetRow(icon: ImageVector, label: String, locked: Boolean = fal
     ) {
         Icon(icon, contentDescription = null, tint = colors.inkPrimary, modifier = Modifier.size(22.dp))
         Text(label, style = TouchType.button, color = colors.inkPrimary, modifier = Modifier.weight(1f))
-        if (locked) PremiumLock(colors.inkSecondary)
     }
 }
 
@@ -499,88 +375,6 @@ private fun <T> Choices(title: String, options: List<T>, selected: T, label: (T)
                 TouchChip(label(option), selected = option == selected, onClick = { onPick(option) })
             }
         }
-    }
-}
-
-private fun minutes(value: Int) = if (value >= 60) "${value / 60}h" else "${value}m"
-
-@Composable
-private fun ProgrammeRecordSheet(
-    target: LiveTarget,
-    programme: GuideProgrammeModel,
-    defaultEndPaddingMin: Int,
-    nowMs: Long,
-    onConfirm: (endPaddingMin: Int, repeat: DvrRepeatRule) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var padding by remember(programme.startMs) {
-        mutableIntStateOf(RECORD_PADDING_OPTIONS.firstOrNull { it == defaultEndPaddingMin } ?: 5)
-    }
-    var repeat by remember(programme.startMs) { mutableStateOf(DvrRepeatRule.ONCE) }
-    TouchSheet(onDismiss = onDismiss, title = programme.title) {
-        Text(
-            "${target.name} · ${whenLabel(programme.startMs, programme.endMs, nowMs)}",
-            style = TouchType.body,
-            color = SlateTheme.colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = SlateSpace.s20),
-        )
-        Choices("Keep recording after", RECORD_PADDING_OPTIONS, padding, { if (it == 0) "On time" else "+${it}m" }) { padding = it }
-        Choices("Repeat", DvrRepeatRule.entries.toList(), repeat, { it.label }) { repeat = it }
-        TouchPrimaryButton(
-            label = if (programme.airsAt(nowMs)) "Record now" else "Record this show",
-            onClick = { onConfirm(padding, repeat) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = SlateSpace.s20, vertical = SlateSpace.s12),
-        )
-    }
-}
-
-@Composable
-private fun ChannelRecordSheet(
-    channel: LiveCardModel,
-    onConfirm: (delayMin: Int, durationMin: Int, repeat: DvrRepeatRule) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var delayMin by remember(channel.channelKey) { mutableIntStateOf(0) }
-    var durationMin by remember(channel.channelKey) { mutableIntStateOf(60) }
-    var repeat by remember(channel.channelKey) { mutableStateOf(DvrRepeatRule.ONCE) }
-    TouchSheet(onDismiss = onDismiss, title = "Schedule ${channel.channelName}") {
-        Text(
-            "Record this channel for a fixed length, with or without guide listings.",
-            style = TouchType.body,
-            color = SlateTheme.colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = SlateSpace.s20),
-        )
-        Choices("Start", RECORD_DELAY_OPTIONS_MIN, delayMin, { if (it == 0) "Now" else "In ${minutes(it)}" }) { delayMin = it }
-        Choices("Length", RECORD_LENGTH_OPTIONS_MIN, durationMin, ::minutes) { durationMin = it }
-        Choices("Repeat", DvrRepeatRule.entries.filter { it != DvrRepeatRule.SERIES }, repeat, { it.label }) { repeat = it }
-        TouchPrimaryButton(
-            label = if (delayMin == 0) "Start recording" else "Schedule recording",
-            onClick = { onConfirm(delayMin, durationMin, repeat) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = SlateSpace.s20, vertical = SlateSpace.s12),
-        )
-    }
-}
-
-/** A recording holds the source's last connection and another channel was asked for. */
-@Composable
-internal fun TouchTuneConflictSheet(
-    recording: DvrRecordingModel,
-    onWatchRecording: () -> Unit,
-    onStopAndWatch: () -> Unit,
-    onWatchAnyway: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    TouchSheet(onDismiss = onDismiss, title = "Recording ${recording.channelName}") {
-        Text(
-            "Watching another channel while recording uses a second provider connection. Most plans allow one stream at a time.",
-            style = TouchType.body,
-            color = SlateTheme.colors.inkSecondary,
-            modifier = Modifier.padding(horizontal = SlateSpace.s20),
-        )
-        val wide = Modifier.fillMaxWidth().padding(horizontal = SlateSpace.s20)
-        TouchPrimaryButton("Watch recording", onWatchRecording, wide.padding(top = SlateSpace.s14))
-        TouchSecondaryButton("Stop recording and watch", onStopAndWatch, wide)
-        TouchSecondaryButton("Use a second connection", onWatchAnyway, wide)
     }
 }
 

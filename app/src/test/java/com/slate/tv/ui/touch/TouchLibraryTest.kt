@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -73,17 +75,28 @@ class TouchLibraryTest {
 
     private lateinit var view: android.view.View
 
-    private fun show(form: FormFactor) = compose.setContent {
+    private val played = mutableListOf<Long>()
+    private val deleted = mutableListOf<Long>()
+
+    private fun show(
+        form: FormFactor,
+        downloads: List<DownloadEntity> = rows,
+        recordings: List<DvrRecordingModel> = listOf(recording),
+    ) = compose.setContent {
         view = androidx.compose.ui.platform.LocalView.current
         SlateTheme {
             CompositionLocalProvider(LocalFormFactor provides form, LocalTouchChrome provides null) {
                 Column(Modifier.fillMaxSize().background(SlateTheme.colors.canvas)) {
                     TouchPageHeader("Library")
-                    TouchTabs(listOf("Saved", "Offline", "Scheduled"), 1, {})
+                    TouchTabs(listOf("Saved", "Offline"), 1, {})
                     TouchLibraryOffline(
-                        downloads = rows, recordings = listOf(recording), volume = volume,
-                        canRecord = true, canOfferUpgrade = false,
-                        actions = OfflineActions(onDownloadChoice = { row, choice -> chosen += row.id to choice }),
+                        downloads = downloads, recordings = recordings, volume = volume,
+                        canDownload = true, canOfferUpgrade = false,
+                        actions = OfflineActions(
+                            onDownloadChoice = { row, choice -> chosen += row.id to choice },
+                            onPlayRecording = { played += it.id },
+                            onDeleteRecording = { deleted += it.id },
+                        ),
                     )
                 }
             }
@@ -118,6 +131,30 @@ class TouchLibraryTest {
         show(FormFactor.TABLET)
         capture("library-tablet")
         compose.onNodeWithText("Ready to watch").assertExists()
+    }
+
+    @Test
+    fun `a recording made in the beta plays and deletes`() {
+        show(FormFactor.PHONE, downloads = emptyList())
+        compose.onNodeWithContentDescription("Play Harbour Cup").performClick()
+        assertEquals(listOf(1L), played)
+        compose.onNodeWithText("Harbour Cup").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf(1L), deleted)
+    }
+
+    @Test
+    fun `without recordings the word never appears`() {
+        show(FormFactor.PHONE, recordings = emptyList())
+        compose.onAllNodesWithText("record", substring = true, ignoreCase = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `an empty Offline speaks of downloads only`() {
+        show(FormFactor.PHONE, downloads = emptyList(), recordings = emptyList())
+        compose.onNodeWithText("Browse movies").assertExists()
+        compose.onAllNodesWithText("record", substring = true, ignoreCase = true).assertCountEquals(0)
     }
 
     @Test

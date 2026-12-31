@@ -202,7 +202,7 @@ internal fun AccountSection(env: TouchEnv, onAddDevice: () -> Unit) {
             SettingsRow(
                 label = "Get Premium",
                 value = plan.price?.yearly.orEmpty(),
-                help = "Downloads, recording, up to 10 devices, unlimited sources, and encrypted sync.",
+                help = "Downloads, up to 10 devices, unlimited sources, and encrypted sync.",
                 valueTint = blue,
                 onClick = { viewModel.openPremium(PremiumFeature.GENERAL) },
             )
@@ -230,7 +230,7 @@ internal fun AccountSection(env: TouchEnv, onAddDevice: () -> Unit) {
         },
         valueTint = if (upgrade) blue else null,
         help = if (upgrade) {
-            "The free plan covers one device. Premium covers up to 10, with downloads, recording, unlimited sources and sync."
+            "The free plan covers one device. Premium covers up to 10, with downloads, unlimited sources and sync."
         } else {
             accountLink?.let { "Manage your plan at $it." }
                 ?: "Manage a Google Play subscription at play.google.com/store/account/subscriptions."
@@ -367,13 +367,14 @@ internal fun SubtitlesSection(env: TouchEnv) {
 }
 
 @Composable
-internal fun RecordingSection(env: TouchEnv) {
+internal fun DownloadsSection(env: TouchEnv) {
     val dvr = env.dvr ?: return
     val device = rememberDeviceWord()
     val scope = rememberCoroutineScope()
     val settings by dvr.settings.collectAsState()
     val volumes by dvr.storageVolumes.collectAsState()
     val recordings = dvr.recordings.collectAsState().value
+    val kept = if (recordings.isEmpty()) "" else "Recordings are kept."
     val downloads = env.downloads
     val downloadSettings = downloads?.settings?.collectAsState()?.value
     val downloadRows = downloads?.downloads?.collectAsState(initial = emptyList())?.value.orEmpty()
@@ -411,7 +412,7 @@ internal fun RecordingSection(env: TouchEnv) {
         }.ifEmpty { listOf(DvrSettings.INTERNAL_STORAGE_ID to internal) },
         settings.storageId,
         { dvr.updateSettings(settings.copy(storageId = it)) },
-        "Where new downloads and recordings go: this $device, a memory card or drive, or a network folder.",
+        "Where new downloads go: this $device, a memory card or drive, or a network folder.",
     )
     StorageBar(
         downloads = downloads?.let { downloadBytes },
@@ -422,7 +423,7 @@ internal fun RecordingSection(env: TouchEnv) {
         SettingsRow(
             label = "Delete all downloads",
             value = DvrFormatting.formatBytes(downloadBytes),
-            help = if (downloadRows.isEmpty()) "Nothing is downloaded." else "Recordings are kept.",
+            help = if (downloadRows.isEmpty()) "Nothing is downloaded." else kept.ifEmpty { "Frees the space they take." },
             onClick = { if (downloadRows.isNotEmpty()) deleting = true },
         )
     }
@@ -440,28 +441,14 @@ internal fun RecordingSection(env: TouchEnv) {
         )
     }
     SettingsChoice(
-        "Start early", listOf(0 to "On time", 1 to "1 minute", 2 to "2 minutes", 5 to "5 minutes"), settings.startPaddingMin,
-        { dvr.updateSettings(settings.copy(startPaddingMin = it)) }, "Starts scheduled recordings ahead of the guide time.",
-    )
-    SettingsChoice(
-        "End late", listOf(0 to "On time", 5 to "5 minutes", 15 to "15 minutes", 30 to "30 minutes"), settings.endPaddingMin,
-        { dvr.updateSettings(settings.copy(endPaddingMin = it)) },
-        "Runs scheduled recordings past the guide end, for live shows and sports.",
-    )
-    SettingsChoice(
         "Provider connections", listOf(1 to "1 (safe default)", 2 to "2 connections", 3 to "3 connections"), settings.maxConnections,
         { dvr.updateSettings(settings.copy(maxConnections = it)) },
-        "Keep 1 unless your plan allows watching and recording at once.",
-    )
-    SettingsSwitch(
-        "Delete oldest watched", settings.autoDeleteOldestWatched,
-        { dvr.updateSettings(settings.copy(autoDeleteOldestWatched = it)) },
-        "Frees space when storage runs low by removing your oldest watched recording.",
+        "Keep 1 unless your plan allows watching and downloading at once.",
     )
     if (deleting && downloads != null) {
         TouchConfirmSheet(
             title = "Delete all downloads?",
-            message = "Every downloaded film and episode leaves this $device. Recordings are kept.",
+            message = "Every downloaded film and episode leaves this $device. $kept".trim(),
             confirmLabel = "Delete",
             onConfirm = {
                 deleting = false
@@ -475,7 +462,7 @@ internal fun RecordingSection(env: TouchEnv) {
     }
 }
 
-/** What downloads and recordings take, against what is free where new ones go. */
+/** What downloads take, and recordings where there are any, against what is free where new ones go. */
 @Composable
 private fun StorageBar(downloads: Long?, recordings: Long, free: Long?) {
     val colors = SlateTheme.colors
@@ -499,7 +486,7 @@ private fun StorageBar(downloads: Long?, recordings: Long, free: Long?) {
         Text(
             listOfNotNull(
                 downloads?.let { "Downloads ${DvrFormatting.formatBytes(it)}" },
-                "Recordings ${DvrFormatting.formatBytes(recordings)}",
+                "Recordings ${DvrFormatting.formatBytes(recordings)}".takeIf { recordings > 0L },
                 free?.let { "${DvrFormatting.formatBytes(it)} free" },
             ).joinToString(" · "),
             style = TouchType.meta,

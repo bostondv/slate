@@ -39,8 +39,7 @@ import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.player.SlatePlayerManager
 import com.slate.tv.ui.RootEffects
 import com.slate.tv.ui.SlateViewModel
-import com.slate.tv.ui.TuneConflictHost
-import com.slate.tv.ui.canRecord
+import com.slate.tv.ui.canDownload
 import com.slate.tv.ui.components.CardMenuController
 import com.slate.tv.ui.components.CardMenuHost
 import com.slate.tv.ui.components.FocusMemory
@@ -89,7 +88,6 @@ fun TouchRootApp(
     val linking by account.linking.collectAsState()
     val plan by account.plan.collectAsState()
     val limitPrompt by account.limitPrompt.collectAsState()
-    val recordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
     // A store's plans arrive after the first frame
     billingProvider.changes.collectAsState().value
     val isKids = activeProfile?.isKids == true
@@ -100,10 +98,10 @@ fun TouchRootApp(
     env.setupUrl = setupUrl
     env.plan = plan
     env.canOfferPremium = billingProvider.canOfferUpgrade(plan, isKids = isKids)
-    env.canRecordDvr = canRecord(isKids, plan)
+    env.canDownload = canDownload(isKids, plan)
 
     RootEffects(viewModel, playerManager, playbackSettings, uiState.bannerMessage)
-    TouchLibraryPermissions(dvr, downloads, viewModel::showBanner)
+    TouchLibraryPermissions(downloads, viewModel::showBanner)
     LaunchedEffect(uiState.showQrSetup) {
         // Joining from first-run setup ends when the account's playlist arrives
         if (!uiState.showQrSetup && account.linking.value == LinkingState.Linked) account.cancelLinking()
@@ -221,29 +219,15 @@ fun TouchRootApp(
                 TouchLimitSheet(account, env.canOfferPremium, viewModel::openPremium)
             }
 
-            env.tuneConflict?.let { conflict ->
-                if (playback == null) {
-                    TouchLayer {
-                        BackHandler { env.tuneConflict = null }
-                        TuneConflictHost(
-                            conflict, dvr, viewModel,
-                            panel = { recording, onWatch, onStop, onAnyway, onDismiss ->
-                                TouchTuneConflictSheet(recording, onWatch, onStop, onAnyway, onDismiss)
-                            },
-                        ) { env.tuneConflict = null }
-                    }
-                }
-            }
-
             if (playback != null) {
                 val actions = playerActions(
                     request = playback,
                     viewModel = viewModel,
                     dvr = dvr,
                     downloads = downloads,
-                    recordings = recordings,
+                    recordings = emptyList(),
                     isKids = isKids,
-                    canRecordDvr = env.canRecordDvr,
+                    canRecordDvr = false,
                     canOfferPremium = env.canOfferPremium,
                     scope = appScope,
                 )

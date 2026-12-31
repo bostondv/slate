@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -17,7 +18,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import com.slate.tv.data.db.LiveCategoryEntity
 import com.slate.tv.data.repo.RepoHarness
-import com.slate.tv.domain.DvrRepeatRule
 import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.LiveCardModel
@@ -91,7 +91,7 @@ class TouchLiveScreenTest {
     @After
     fun tearDown() = harness.close()
 
-    private fun show(form: FormFactor, kids: Boolean = false, recording: LiveRecording? = null, onLocked: () -> Unit = {}) {
+    private fun show(form: FormFactor, kids: Boolean = false) {
         val actions = LiveActions(
             playLive = { played += it },
             openTitle = {},
@@ -100,12 +100,11 @@ class TouchLiveScreenTest {
             banner = {},
             groupsChanged = {},
             manageKids = null,
-            requireRecording = onLocked,
         )
         compose.setContent {
             SlateTheme {
                 CompositionLocalProvider(LocalFormFactor provides form) {
-                    TouchLiveContent(repository, actions, recording, kids, syncKey = 1, clock = { now })
+                    TouchLiveContent(repository, actions, kids, syncKey = 1, clock = { now })
                 }
             }
         }
@@ -156,32 +155,31 @@ class TouchLiveScreenTest {
         compose.onNodeWithText("Remove from favorites").assertExists()
     }
 
+    private fun assertNoRecording() = listOf("record", "schedule").forEach {
+        compose.onAllNodesWithText(it, substring = true, ignoreCase = true).assertCountEquals(0)
+    }
+
     @Test
-    fun aLockedRecordButtonCarriesAPadlockAndAsksToUnlock() {
-        var asked = 0
-        val never = object : LiveRecorder {
-            override suspend fun recordNow(channel: LiveCardModel): String = error("locked")
-            override fun stop(recordingId: Long) = error("locked")
-            override suspend fun scheduleChannel(channel: LiveCardModel, delayMin: Int, durationMin: Int, repeat: DvrRepeatRule): String =
-                error("locked")
-            override suspend fun scheduleProgramme(
-                channelKey: String,
-                programme: GuideProgrammeModel,
-                endPaddingMin: Int,
-                repeat: DvrRepeatRule,
-            ): String? = error("locked")
-            override suspend fun cancel(scheduleId: Long) = error("locked")
-        }
-        val locked = LiveRecording(allowed = false, emptyList(), emptyList(), endPaddingMin = 5, recorder = never)
-        show(FormFactor.PHONE, recording = locked, onLocked = { asked++ })
-        compose.onNodeWithText("9:30").performClick()
+    fun aPhoneOffersNoRecording() {
+        show(FormFactor.PHONE)
+        hold("The Late Table")
         compose.waitForIdle()
-        compose.onNodeWithText("Winter Index 1").performClick()
+        compose.onNodeWithText("Add to group…").assertExists()
+        assertNoRecording()
+        compose.onNodeWithText("Programme details").performClick()
         compose.waitForIdle()
-        capture("phone-details-locked")
-        compose.onNodeWithText("Record").performClick()
+        compose.onNodeWithText("Watch Meridian One").assertExists()
+        assertNoRecording()
+    }
+
+    @Test
+    fun aTabletOffersNoRecordingOfALaterShow() {
+        RuntimeEnvironment.setQualifiers("w1280dp-h800dp-land-mdpi")
+        show(FormFactor.TABLET)
+        compose.onNodeWithText("Winter Index 8").performClick()
         compose.waitForIdle()
-        assertEquals(1, asked)
+        compose.onNodeWithText("Watch Cinema Nocturne").assertExists()
+        assertNoRecording()
     }
 
     @Test

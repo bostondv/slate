@@ -137,13 +137,16 @@ internal fun TouchBackupScreen(env: TouchEnv, onClose: () -> Unit, modifier: Mod
     }
 }
 
-/** A shared folder on the home network for recordings and downloads: tried before it is saved. */
+/** Skipped when a shared folder is scanned for movies (SmbMediaScanner). */
+private const val DOWNLOADS_FOLDER = "SLATE Downloads"
+
+/** A shared folder on the home network for downloads: tried before it is saved. */
 @Composable
 internal fun TouchSmbFolderScreen(env: TouchEnv, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val device = rememberDeviceWord()
     val scope = rememberCoroutineScope()
-    val values = remember { mutableStateMapOf("smb_folder" to "SLATE Recordings") }
+    val values = remember { mutableStateMapOf("smb_folder" to DOWNLOADS_FOLDER) }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -157,7 +160,7 @@ internal fun TouchSmbFolderScreen(env: TouchEnv, onClose: () -> Unit, modifier: 
         fun field(key: String, label: String, kind: FieldKind = FieldKind.PLAIN, placeholder: String = "") =
             TouchFormField(label, values[key].orEmpty(), { values[key] = it }, Modifier.fillMaxWidth(), kind, placeholder)
         field("smb_host", "Server address", FieldKind.ADDRESS, "192.168.1.50")
-        field("smb_share", "Shared folder name", placeholder = "Recordings")
+        field("smb_share", "Shared folder name", placeholder = "Media")
         field("smb_folder", "Subfolder (optional)")
         field("smb_user", "Username (leave empty for guest)")
         field("smb_pass", "Password", FieldKind.SECRET)
@@ -165,7 +168,7 @@ internal fun TouchSmbFolderScreen(env: TouchEnv, onClose: () -> Unit, modifier: 
         TouchPrimaryButton(
             if (busy) "Testing…" else "Test and save",
             onClick = {
-                val folder = smbFolderFrom(values::get)
+                val folder = smbFolderFrom(values::get)?.copy(folder = values["smb_folder"].orEmpty().trim().ifEmpty { DOWNLOADS_FOLDER })
                 val app = context.applicationContext as? SlateApp
                 if (folder == null || app == null) {
                     message = SMB_MISSING
@@ -174,7 +177,7 @@ internal fun TouchSmbFolderScreen(env: TouchEnv, onClose: () -> Unit, modifier: 
                     message = "Testing…"
                     scope.launch {
                         message = app.saveSmbFolder(folder).fold(
-                            { "Saved. Recordings can go to $it." },
+                            { "Saved. Downloads can go to $it." },
                             { touchWords(it.message ?: "Could not connect to that network folder.", device) },
                         )
                         busy = false

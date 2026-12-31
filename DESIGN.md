@@ -145,6 +145,7 @@ Same app and same tokens; the layout, sizes and input differ. `FormFactor` picks
 - **Sheets and panels:** choices open in a bottom sheet on a phone and a side panel on a tablet.
 - **Guide:** a list by time on a phone; the grid with details beside it on a tablet.
 - **Player:** picture on top with actions and channels below in portrait; full screen in landscape. The padlock ignores every touch, and Back, until it is held.
+- **No recording:** only TVs record. Touch has no record actions, marks, locks or `Scheduled` tab, and its Premium pages offer downloads.
 - **Words:** messages shared with the TV pass through `touchWords`, so "this TV" becomes "this phone" or "this tablet".
 
 The colour, brand, type-pure row, artwork, scrim and reduced-motion rules above apply unchanged.

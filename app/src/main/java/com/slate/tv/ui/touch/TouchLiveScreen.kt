@@ -32,13 +32,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.db.LiveCategoryEntity
-import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.domain.ChannelListRef
-import com.slate.tv.domain.DvrRecordingModel
-import com.slate.tv.domain.DvrRepeatRule
-import com.slate.tv.domain.DvrScheduleModel
 import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
 import com.slate.tv.domain.KidsLiveGate
@@ -57,10 +52,6 @@ import com.slate.tv.ui.components.formatCount
 import com.slate.tv.ui.screens.canReplay
 import com.slate.tv.ui.screens.guidePastMs
 import com.slate.tv.ui.screens.loadGuideRows
-import com.slate.tv.ui.screens.recordChannelNow
-import com.slate.tv.ui.screens.scheduleChannelRecording
-import com.slate.tv.ui.screens.scheduleGuideProgramme
-import com.slate.tv.ui.screens.scheduledProgrammeKeys
 import com.slate.tv.ui.screens.selectedCategory
 import com.slate.tv.ui.theme.SlateSpace
 import kotlinx.coroutines.CancellationException
@@ -78,50 +69,7 @@ internal class LiveActions(
     val groupsChanged: () -> Unit,
     /** Opens the parent's channel picker behind the PIN; null when nobody can unlock it from here. */
     val manageKids: (() -> Unit)?,
-    val requireRecording: () -> Unit,
 )
-
-internal interface LiveRecorder {
-    suspend fun recordNow(channel: LiveCardModel): String
-    fun stop(recordingId: Long)
-    suspend fun scheduleChannel(channel: LiveCardModel, delayMin: Int, durationMin: Int, repeat: DvrRepeatRule): String
-    suspend fun scheduleProgramme(channelKey: String, programme: GuideProgrammeModel, endPaddingMin: Int, repeat: DvrRepeatRule): String?
-    suspend fun cancel(scheduleId: Long)
-}
-
-/** Recording as the page sees it. Null for Kids and in builds that don't record. */
-@Immutable
-internal class LiveRecording(
-    /** False shows the record actions with a padlock. */
-    val allowed: Boolean,
-    val schedules: List<DvrScheduleModel>,
-    val recordings: List<DvrRecordingModel>,
-    val endPaddingMin: Int,
-    val recorder: LiveRecorder,
-) {
-    val scheduledKeys: Set<String> = scheduledProgrammeKeys(schedules, recordings)
-    fun recordingOn(channelKey: String) = recordings.firstOrNull { it.isRecording && it.channelKey == channelKey }
-    fun scheduleFor(channelKey: String, startMs: Long) =
-        schedules.firstOrNull { it.channelKey == channelKey && it.startMs == startMs }
-}
-
-private class DvrRecorder(private val repository: SlateRepositoryContract, private val dvr: DvrRepository) : LiveRecorder {
-    override suspend fun recordNow(channel: LiveCardModel) = recordChannelNow(dvr, channel)
-
-    override fun stop(recordingId: Long) = dvr.stopRecording(recordingId)
-
-    override suspend fun scheduleChannel(channel: LiveCardModel, delayMin: Int, durationMin: Int, repeat: DvrRepeatRule) =
-        scheduleChannelRecording(dvr, channel, delayMin, durationMin, repeat, dvr.settings.value)
-
-    override suspend fun scheduleProgramme(
-        channelKey: String,
-        programme: GuideProgrammeModel,
-        endPaddingMin: Int,
-        repeat: DvrRepeatRule,
-    ) = scheduleGuideProgramme(repository, dvr, channelKey, programme, endPaddingMin, repeat)
-
-    override suspend fun cancel(scheduleId: Long) = dvr.cancelSchedule(scheduleId)
-}
 
 /** A channel, and the programme on it that was tapped or held, if any. */
 @Immutable
@@ -143,8 +91,6 @@ internal fun LiveCardModel.target() = LiveTarget(channelKey, channelName, logoUr
 internal sealed interface LiveSheet {
     data class Menu(val target: LiveTarget) : LiveSheet
     data class Details(val target: LiveTarget) : LiveSheet
-    data class RecordShow(val target: LiveTarget) : LiveSheet
-    data class RecordChannel(val channel: LiveCardModel) : LiveSheet
     data class AddToGroup(val channel: LiveCardModel) : LiveSheet
     data class NewGroup(val channel: LiveCardModel) : LiveSheet
     data object Jump : LiveSheet
@@ -161,34 +107,21 @@ fun TouchLiveScreen(env: TouchEnv, modifier: Modifier = Modifier) {
     val activeProfile by viewModel.activeProfile.collectAsState()
     val allProfiles by viewModel.allProfiles.collectAsState()
     val isKids = activeProfile?.isKids == true
-    val dvr = env.dvr
-    val recordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
-    val schedules = dvr?.schedules?.collectAsState()?.value.orEmpty()
-    val endPadding = dvr?.settings?.collectAsState()?.value?.endPaddingMin ?: 5
-    val recorder = remember(env) { dvr?.let { DvrRecorder(env.repository, it) } }
-    val allowed = env.canRecordDvr
-    val recording = remember(recorder, isKids, allowed, schedules, recordings, endPadding) {
-        recorder?.takeIf { !isKids }?.let { LiveRecording(allowed, schedules, recordings, endPadding, it) }
-    }
     val kid = activeProfile?.takeIf { it.isKids && KidsLiveGate.resolve(it, it, allProfiles) != KidsLiveGate.Blocked }
     val actions = remember(env, kid) {
         LiveActions(
-            playLive = env::playLive,
+            playLive = viewModel::playLive,
             openTitle = viewModel::openDetail,
             playRequest = viewModel::playRequest,
             channelsUpdated = viewModel::updateCachedLiveChannels,
             banner = viewModel::showBanner,
             groupsChanged = viewModel::forgetChannelOrder,
             manageKids = kid?.let { { viewModel.requestEditKidsLive(it) } },
-            requireRecording = {
-                env.requirePremium(PremiumFeature.DVR_RECORDING, "Recording requires Slate Premium.")
-            },
         )
     }
     TouchLiveContent(
         repository = env.repository,
         actions = actions,
-        recording = recording,
         isKids = isKids,
         syncKey = uiState.refreshNonce to syncProgress.lastSyncMs,
         modifier = modifier,
@@ -199,7 +132,6 @@ fun TouchLiveScreen(env: TouchEnv, modifier: Modifier = Modifier) {
 internal fun TouchLiveContent(
     repository: SlateRepositoryContract,
     actions: LiveActions,
-    recording: LiveRecording?,
     isKids: Boolean,
     syncKey: Any,
     modifier: Modifier = Modifier,
@@ -489,7 +421,6 @@ internal fun TouchLiveContent(
                             nowMs = nowMs,
                             listState = guideList,
                             selected = panel.takeIf { sidePanel },
-                            scheduled = recording?.scheduledKeys.orEmpty(),
                             jumpTo = chosenMs,
                             onJumped = { chosenMs = null },
                             onJump = { sheet = LiveSheet.Jump },
@@ -570,11 +501,9 @@ internal fun TouchLiveContent(
                     repository = repository,
                     target = open,
                     card = card(open.channelKey),
-                    recording = recording,
                     nowMs = nowMs,
                     actions = actions,
                     onReplay = ::replay,
-                    onSheet = { sheet = it },
                     onClose = { panel = null },
                 )
             }
@@ -585,7 +514,6 @@ internal fun TouchLiveContent(
             sheet = sheet,
             onSheet = { sheet = it },
             actions = actions,
-            recording = recording,
             nowMs = nowMs,
             span = span,
             card = ::card,

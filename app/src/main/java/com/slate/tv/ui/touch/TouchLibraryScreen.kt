@@ -24,8 +24,8 @@ import com.slate.tv.ui.theme.SlateSpace
 import kotlinx.coroutines.launch
 
 /**
- * Saved, Offline and Scheduled, over the same data and actions as the TV Library. Starts on Offline when
- * uiState.openLibraryOffline is set (offline start, "Open downloads").
+ * Saved and Offline, over the same data and actions as the TV Library; nothing is recorded here, so there is no
+ * Scheduled. Starts on Offline when uiState.openLibraryOffline is set (offline start, "Open downloads").
  */
 @Composable
 fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
@@ -45,19 +45,15 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
             viewModel.consumeOpenLibraryOffline()
         }
     }
-    val tabs = when {
-        !showSavingTabs -> emptyList()
-        dvr == null -> listOf(LibraryTab.SAVED, LibraryTab.OFFLINE)
-        else -> LibraryTab.entries.toList()
-    }
+    val tabs = if (showSavingTabs) listOf(LibraryTab.SAVED, LibraryTab.OFFLINE) else emptyList()
     val tab = when {
         !showSavingTabs -> LibraryTab.SAVED
-        savedTab == LibraryTab.SCHEDULED && dvr == null -> LibraryTab.OFFLINE
+        // Kept from a version that had it
+        savedTab == LibraryTab.SCHEDULED -> LibraryTab.OFFLINE
         else -> savedTab
     }
 
     val recordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
-    val schedules = dvr?.schedules?.collectAsState()?.value.orEmpty()
     val volumes = dvr?.storageVolumes?.collectAsState()?.value.orEmpty()
     val storageId = dvr?.settings?.collectAsState()?.value?.storageId
     val rows = remember(downloads) { downloads?.downloads }?.collectAsState(emptyList())?.value.orEmpty()
@@ -75,10 +71,8 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
     }
 
     // Nothing here to show someone without Premium who never saved anything
-    val preview = !env.canRecordDvr && recordings.isEmpty() && schedules.isEmpty() && rows.isEmpty()
-    val upgrade = { viewModel.openPremium(PremiumFeature.DVR_RECORDING) }
-    val openGuide = { viewModel.selectDestination(NavDestination.LIVE_TV) }
-    val openSettings = { env.openSettings(SettingsSection.RECORDING) }
+    val preview = !env.canDownload && recordings.isEmpty() && rows.isEmpty()
+    val upgrade = { viewModel.openPremium(PremiumFeature.DOWNLOADS) }
 
     Column(modifier.fillMaxSize()) {
         TouchPageHeader("Library")
@@ -96,16 +90,16 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
                 modifier = body,
             )
             preview -> TouchLibraryPreview(env.canOfferPremium, upgrade, body)
-            tab == LibraryTab.OFFLINE -> TouchLibraryOffline(
+            else -> TouchLibraryOffline(
                 downloads = rows,
                 recordings = recordings,
                 volume = volume,
-                canRecord = env.canRecordDvr,
+                canDownload = env.canDownload,
                 canOfferUpgrade = env.canOfferPremium,
                 actions = OfflineActions(
                     onUpgrade = upgrade,
-                    onOpenGuide = openGuide,
-                    onOpenSettings = openSettings,
+                    onBrowse = { viewModel.selectDestination(NavDestination.MOVIES) },
+                    onOpenSettings = { env.openSettings(SettingsSection.DOWNLOADS) },
                     onOpenDetail = viewModel::openDetail,
                     onPlayDownload = { row ->
                         scope.launch { downloads?.playbackRequest(row.id)?.let(viewModel::playRequest) }
@@ -114,19 +108,8 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
                         downloads?.let { applyDownloadChoice(scope, it, downloadsUi, row, choice) }
                     },
                     onPlayRecording = { dvr?.buildPlaybackRequest(it)?.let(viewModel::playRequest) },
-                    onStopRecording = { dvr?.stopRecording(it.id) },
                     onDeleteRecording = { rec -> scope.launch { dvr?.deleteRecording(rec.id) } },
                 ),
-                modifier = body,
-            )
-            else -> TouchLibraryScheduled(
-                schedules = schedules,
-                canRecord = env.canRecordDvr,
-                canOfferUpgrade = env.canOfferPremium,
-                onUpgrade = upgrade,
-                onOpenGuide = openGuide,
-                onOpenSettings = openSettings,
-                onCancel = { scope.launch { dvr?.cancelSchedule(it.id) } },
                 modifier = body,
             )
         }

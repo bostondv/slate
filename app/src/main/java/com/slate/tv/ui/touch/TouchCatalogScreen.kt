@@ -153,7 +153,7 @@ private fun Discover(env: TouchEnv, mediaType: MediaType, hasTitles: Boolean, re
                     row = row,
                     onOpen = env.viewModel::openDetail,
                     onPlayVod = { env.viewModel.playVod(it) },
-                    onPlayLive = env::playLive,
+                    onPlayLive = env.viewModel::playLive,
                 )
             }
         }
@@ -400,7 +400,7 @@ private fun Service(
                 row = row,
                 onOpen = env.viewModel::openDetail,
                 onPlayVod = { env.viewModel.playVod(it) },
-                onPlayLive = env::playLive,
+                onPlayLive = env.viewModel::playLive,
             )
         }
         if (current.all.isNotEmpty()) {

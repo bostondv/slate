@@ -70,26 +70,25 @@ import com.slate.tv.ui.theme.SlateTheme
 /** What the Offline tab can ask for. */
 class OfflineActions(
     val onUpgrade: () -> Unit = {},
-    val onOpenGuide: () -> Unit = {},
+    val onBrowse: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onOpenDetail: (String) -> Unit = {},
     val onPlayDownload: (DownloadEntity) -> Unit = {},
     val onDownloadChoice: (DownloadEntity, DownloadChoice) -> Unit = { _, _ -> },
     val onPlayRecording: (DvrRecordingModel) -> Unit = {},
-    val onStopRecording: (DvrRecordingModel) -> Unit = {},
     val onDeleteRecording: (DvrRecordingModel) -> Unit = {},
 )
 
 /** Wide enough for the queue and what's ready side by side. */
 private val TWO_PANES = 840.dp
 
-/** Storage, what is saving now, and what is ready to watch: downloads and recordings together. */
+/** Storage, what is saving now, and what is ready to watch, with any recordings an earlier version made. */
 @Composable
 fun TouchLibraryOffline(
     downloads: List<DownloadEntity>,
     recordings: List<DvrRecordingModel>,
     volume: DvrStorageVolume?,
-    canRecord: Boolean,
+    canDownload: Boolean,
     canOfferUpgrade: Boolean,
     actions: OfflineActions,
     modifier: Modifier = Modifier,
@@ -103,19 +102,18 @@ fun TouchLibraryOffline(
     val queue = remember(downloads) {
         downloads.filter { it.downloadState != DownloadState.DOWNLOADED }.sortedBy(::downloadQueueOrder)
     }
-    val recording = remember(recordings) { recordings.filter { it.isRecording } }
     val groups = remember(downloads) { readyGroups(downloads.finished()) }
     val recorded = remember(recordings) { recordings.finished() }
-    val lapsed = !canRecord && canOfferUpgrade
+    val lapsed = !canDownload && canOfferUpgrade
 
-    if (queue.isEmpty() && recording.isEmpty() && groups.isEmpty() && recorded.isEmpty()) {
+    if (queue.isEmpty() && groups.isEmpty() && recorded.isEmpty()) {
         TouchEmptyState(
             title = "Nothing offline yet",
-            body = "Download a movie or episode from its page, or record a show from the Live TV guide.",
+            body = "Download a movie or episode from its page.",
             modifier = modifier,
-            actionLabel = "Open Live TV",
-            onAction = actions.onOpenGuide,
-            secondaryLabel = "Recording settings",
+            actionLabel = "Browse movies",
+            onAction = actions.onBrowse,
+            secondaryLabel = "Download settings",
             onSecondary = actions.onOpenSettings,
         )
         return
@@ -131,27 +129,15 @@ fun TouchLibraryOffline(
         if (lapsed) {
             item(key = "lapsed") {
                 TouchLapsedNotice(
-                    "Your saved downloads and recordings stay playable. Renew Slate Premium to add new ones.",
+                    "What you saved stays playable. Renew Slate Premium to download more.",
                     actions.onUpgrade,
                 )
             }
         }
         item(key = "storage") { StorageSummary(downloads, recordings, volume) }
-        if (queue.isNotEmpty() || recording.isNotEmpty()) {
+        if (queue.isNotEmpty()) {
             item(key = "queue_heading") {
-                TouchSectionHeading(
-                    if (queue.isEmpty()) "Recording" else "Downloading",
-                    count = formatCount(queue.size + recording.size),
-                )
-            }
-            items(recording, key = { "rec:${it.id}" }) { rec ->
-                RecordingRow(
-                    rec,
-                    onClick = { recordingSheet = rec.id },
-                    icon = Icons.Rounded.Stop,
-                    action = "Stop recording ${rec.title}",
-                    onAction = { actions.onStopRecording(rec) },
-                )
+                TouchSectionHeading("Downloading", count = formatCount(queue.size))
             }
             items(queue, key = { "dl:${it.id}" }) { row ->
                 QueueRow(row, onClick = { downloadSheet = row.id }, onChoose = ::choose)
@@ -231,7 +217,7 @@ fun TouchLibraryOffline(
         val done = row.downloadState == DownloadState.DOWNLOADED
         // As on TV: without Premium or an offer of it, only what manages what's there
         val choices = downloadChoices(row).filter {
-            canRecord || canOfferUpgrade || !it.needsPremium
+            canDownload || canOfferUpgrade || !it.needsPremium
         }
         TouchLibrarySheet(
             title = formatDownloadTitle(row),
@@ -247,7 +233,7 @@ fun TouchLibraryOffline(
                 choices.forEach { choice -> add(choice.label to { choose(row, choice) }) }
             },
             onDismiss = close,
-            locked = if (canRecord) emptySet() else choices.filter { it.needsPremium }.map { it.label }.toSet(),
+            locked = if (canDownload) emptySet() else choices.filter { it.needsPremium }.map { it.label }.toSet(),
         )
     }
     recordings.firstOrNull { it.id == recordingSheet }?.let { rec ->
@@ -261,19 +247,11 @@ fun TouchLibraryOffline(
             ).joinToString(" · "),
             error = rec.errorMessage,
             primary = if (rec.bytesWritten > 0L) {
-                val label = when {
-                    rec.isRecording -> "Watch from start"
-                    rec.positionMs > 15_000L && !rec.watched -> "Resume"
-                    else -> "Play"
-                }
-                label to { actions.onPlayRecording(rec) }
+                (if (rec.positionMs > 15_000L && !rec.watched) "Resume" else "Play") to { actions.onPlayRecording(rec) }
             } else {
                 null
             },
-            options = buildList {
-                if (rec.isRecording) add("Stop recording" to { actions.onStopRecording(rec) })
-                add("Delete" to { removeRecording = rec.id })
-            },
+            options = listOf("Delete" to { removeRecording = rec.id }),
             onDismiss = { recordingSheet = null },
         )
     }
@@ -298,7 +276,7 @@ fun TouchLibraryOffline(
     }
 }
 
-/** Free space, what Slate uses of it, and the split between downloads and recordings. */
+/** Free space, what Slate uses of it, and the split with recordings where there are any. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StorageSummary(
@@ -341,7 +319,7 @@ private fun StorageSummary(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(SlateSpace.s16)) {
             Legend(colors.inkPrimary, "Downloads ${DvrFormatting.formatBytes(downloaded)}")
-            Legend(colors.rgbBlue, "Recordings ${DvrFormatting.formatBytes(recorded)}")
+            if (recorded > 0L) Legend(colors.rgbBlue, "Recordings ${DvrFormatting.formatBytes(recorded)}")
         }
     }
 }
@@ -441,6 +419,7 @@ private fun SeriesRow(group: ReadyGroup, open: Boolean, onToggle: () -> Unit, on
     )
 }
 
+/** One made by a version that recorded on phones and tablets; it plays and deletes. */
 @Composable
 private fun RecordingRow(
     rec: DvrRecordingModel,
@@ -452,24 +431,12 @@ private fun RecordingRow(
     val colors = SlateTheme.colors
     TouchListRow(
         title = rec.title,
-        subtitle = if (rec.isRecording) {
-            listOfNotNull(
-                "Recording",
-                rec.channelName,
-                rec.bytesWritten.takeIf { it > 0L }?.let { DvrFormatting.formatBytes(it) },
-            ).joinToString(" · ")
-        } else {
-            // "Recorded", so a finished one can't be read as still running
-            buildRecordingCaption(rec).replaceFirst(Regex("^Recording"), "Recorded ${formatDateLabel(rec.startMs)}")
-        },
+        subtitle = buildRecordingCaption(rec).replaceFirst(Regex("^Recording"), "Recorded ${formatDateLabel(rec.startMs)}"),
         onClick = onClick,
         onHold = onClick,
         leading = {
             Box(Modifier.width(52.dp).aspectRatio(2f / 3f).clip(SlateShapes.md).background(colors.cardElevated), Alignment.Center) {
                 TouchChannelLogo(rec.channelLogoUrl, rec.channelName, size = 44.dp)
-                if (rec.isRecording) {
-                    Box(Modifier.align(Alignment.TopStart).padding(SlateSpace.s4).size(8.dp).clip(SlateShapes.md).background(colors.stateLive))
-                }
             }
         },
         trailing = { RowButton(icon, action, onAction) },

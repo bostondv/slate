@@ -2,6 +2,7 @@ package com.slate.tv
 
 import com.slate.tv.data.dvr.RECORDING_SUPPORTED
 import com.slate.tv.data.dvr.SAVING_SUPPORTED
+import com.slate.tv.ui.touch.isTelevision
 import com.slate.tv.data.download.DownloadRepository
 import com.slate.tv.data.download.isDownloadUrl
 import com.slate.tv.data.download.playlistOfSource
@@ -151,6 +152,7 @@ class SlateApp : Application(), ImageLoaderFactory {
             secrets = secrets,
             scope = appScope,
             profile = repository.activeProfile,
+            canRecord = isTelevision(),
         )
         if (RECORDING_SUPPORTED) dvrRepository.start()
 

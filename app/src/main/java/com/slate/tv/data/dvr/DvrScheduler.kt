@@ -69,9 +69,11 @@ class DvrAlarmReceiver : BroadcastReceiver() {
         if (intent.action != DvrScheduler.ACTION_START_SCHEDULED) return
         val scheduleId = intent.getLongExtra(DvrScheduler.EXTRA_SCHEDULE_ID, -1L)
         if (scheduleId <= 0L) return
+        val app = context.applicationContext as? SlateApp ?: return
+        // An alarm set by a version that recorded on phones; starting Slate for it cancels the rest
+        if (!app.dvrRepository.canRecord) return
         // Refused when the alarm couldn't be exact and Slate isn't open
         if (DvrRecordingService.startScheduled(context, scheduleId)) return
-        val app = context.applicationContext as? SlateApp ?: return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
@@ -83,7 +85,7 @@ class DvrAlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/** Arms the alarms again after a restart, and once exact alarms are allowed. */
+/** Arms the alarms again after a restart, and once exact alarms are allowed. Cancels them on a phone or tablet. */
 class DvrBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED &&

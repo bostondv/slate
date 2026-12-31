@@ -32,12 +32,17 @@ import com.slate.tv.ui.theme.SlateTheme
 import com.slate.tv.ui.screens.SettingsSection as Section
 
 /** The sections this device shows, in order. */
-internal fun touchSettingsSections(showAccount: Boolean, hasRecording: Boolean): List<Section> =
+internal fun touchSettingsSections(showAccount: Boolean, hasSaving: Boolean): List<Section> =
     Section.entries
         .filter { it != Section.ACCOUNT || showAccount }
-        .filter { it != Section.RECORDING || hasRecording }
+        .filter { it != Section.RECORDING || hasSaving }
 
-internal fun Section.touchLabel(): String = if (this == Section.ACCOUNT) "Account and devices" else label
+internal fun Section.touchLabel(): String = when (this) {
+    Section.ACCOUNT -> "Account and devices"
+    // The TV's also covers recording
+    Section.RECORDING -> "Downloads"
+    else -> label
+}
 
 /**
  * Settings, shown inside the shell: a list of sections then a page on a phone, both side by side on a tablet.
@@ -157,7 +162,7 @@ private fun SectionPage(env: TouchEnv, section: Section, onAddDevice: () -> Unit
                     Section.PLAYBACK -> PlaybackSection(env)
                     Section.SUBTITLES -> SubtitlesSection(env)
                     Section.LIVE_TV -> LiveSection(env)
-                    Section.RECORDING -> RecordingSection(env)
+                    Section.RECORDING -> DownloadsSection(env)
                     Section.PROFILES -> ProfilesSection(env)
                     Section.BACKUP -> BackupSection(env)
                     Section.ABOUT -> AboutSection(env)

@@ -84,7 +84,6 @@ internal fun TouchGuideGrid(
     nowMs: Long,
     listState: LazyListState,
     selected: LiveTarget?,
-    scheduled: Set<String>,
     jumpTo: Long?,
     onJumped: () -> Unit,
     onJump: () -> Unit,
@@ -179,7 +178,6 @@ internal fun TouchGuideGrid(
                                     visible = visible,
                                     hScroll = hScroll,
                                     selectedStartMs = selected?.takeIf { it.channelKey == channel.channelKey }?.programme?.startMs,
-                                    scheduled = scheduled,
                                     onProgramme = onProgramme,
                                     onHold = onHold,
                                 )
@@ -284,7 +282,6 @@ private fun GuideCells(
     visible: State<Pair<Long, Long>>,
     hScroll: ScrollState,
     selectedStartMs: Long?,
-    scheduled: Set<String>,
     onProgramme: (GuideChannelModel, GuideProgrammeModel?) -> Unit,
     onHold: ((LiveTarget) -> Unit)?,
 ) {
@@ -321,18 +318,16 @@ private fun GuideCells(
             key(item.startMs) {
                 val past = prog.endMs <= nowMs
                 val replay = past && canReplay(channel, prog, nowMs)
-                val booked = "${channel.channelKey}:${prog.startMs}" in scheduled
                 GuideCell(
                     slot = item,
-                    title = (if (booked) "● " else "") + prog.title,
-                    detail = (if (booked) "REC · " else if (replay) "↺ " else "") + timeRange(prog.startMs, prog.endMs),
+                    title = prog.title,
+                    detail = (if (replay) "↺ " else "") + timeRange(prog.startMs, prog.endMs),
                     x = offsetOf(item.startMs, span),
                     width = offsetOf(item.endMs, span) - offsetOf(item.startMs, span),
                     hScroll = hScroll,
                     airedFraction = if (prog.airsAt(nowMs)) airedFraction(prog, nowMs) else null,
                     dimmed = past && !replay,
                     picked = prog.startMs == selectedStartMs,
-                    booked = booked,
                     onClick = { onProgramme(channel, prog) },
                     onHold = onHold?.let { hold -> { hold(channel.target(prog)) } },
                 )
@@ -354,7 +349,6 @@ private fun GuideCell(
     airedFraction: Float? = null,
     dimmed: Boolean = false,
     picked: Boolean = false,
-    booked: Boolean = false,
 ) {
     val colors = SlateTheme.colors
     val density = LocalDensity.current
@@ -398,11 +392,7 @@ private fun GuideCell(
             Text(
                 detail,
                 style = TouchType.caption,
-                color = when {
-                    picked -> ink
-                    booked -> colors.stateLive
-                    else -> colors.inkSecondary
-                },
+                color = if (picked) ink else colors.inkSecondary,
                 maxLines = 1,
             )
         }

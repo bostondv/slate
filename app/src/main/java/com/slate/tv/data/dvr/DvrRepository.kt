@@ -64,6 +64,11 @@ class DvrRepository(
     private val profile: StateFlow<ProfileModel?>,
     val storage: RecordingStorageProvider = LocalAndSmbRecordingStorage(context),
     private val scheduler: DvrScheduler = DvrScheduler(context),
+    /**
+     * Whether this device records. Phones and tablets don't: there, nothing starts or is scheduled, schedules
+     * left by an earlier version are cancelled, and recordings already made still play and delete.
+     */
+    val canRecord: Boolean = true,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val dao: DvrDao get() = database.dvrDao()
@@ -119,6 +124,7 @@ class DvrRepository(
             rescheduleAllPending()
             refreshStorageVolumes()
         }
+        if (!canRecord) return
         // Not before the recovery above, which would close off a recording this had just started
         scope.launch(Dispatchers.IO) {
             startup?.join()
@@ -148,7 +154,7 @@ class DvrRepository(
 
     /** The app came to the front, where it may start a recording the alarm could not. */
     fun onForeground() {
-        if (canScheduleExactAlarms(context)) return
+        if (!canRecord || canScheduleExactAlarms(context)) return
         scope.launch(Dispatchers.IO) {
             startup?.join()
             startDueSchedules(dao.getEnabledSchedules()) { true }
@@ -211,13 +217,14 @@ class DvrRepository(
         return if (active.size >= maxConn) active.first() else null
     }
 
-    /** Starts an instant recording of [channel] right now until [endAtMs] (plus end padding). */
+    /** Starts an instant recording of [channel] right now until [endAtMs] (plus end padding). -1 where [canRecord] is off. */
     suspend fun startInstantRecording(
         channel: LiveCardModel,
         title: String,
         description: String = "",
         endAtMs: Long,
     ): Long = withContext(Dispatchers.IO) {
+        if (!canRecord) return@withContext -1L
         val now = clock()
         val s = _settings.value
         val paddedEnd = (endAtMs + s.endPaddingMin * 60_000L).coerceAtLeast(now + 15 * 60_000L)
@@ -245,7 +252,7 @@ class DvrRepository(
         id
     }
 
-    /** Schedules an EPG programme (or starts immediately if already airing). */
+    /** Schedules an EPG programme (or starts immediately if already airing). -1 where [canRecord] is off. */
     suspend fun scheduleProgramme(
         channelKey: String,
         channelName: String,
@@ -260,6 +267,7 @@ class DvrRepository(
         endPaddingMin: Int = _settings.value.endPaddingMin,
         repeatRule: DvrRepeatRule = DvrRepeatRule.ONCE,
     ): Long = withContext(Dispatchers.IO) {
+        if (!canRecord) return@withContext -1L
         val now = clock()
         val entity = DvrScheduleEntity(
             channelKey = channelKey,
@@ -320,6 +328,7 @@ class DvrRepository(
     }
 
     private suspend fun prepare(scheduleId: Long): PreparedScheduledRun? {
+        if (!canRecord) return null
         val sched = dao.getSchedule(scheduleId) ?: return null
         if (!sched.enabled) return null
         val now = clock()
@@ -405,7 +414,12 @@ class DvrRepository(
         }
     }
 
+    /** Arms every schedule's alarm again, or cancels them all where [canRecord] is off. */
     suspend fun rescheduleAllPending() = withContext(Dispatchers.IO) {
+        if (!canRecord) {
+            dao.getEnabledSchedules().forEach { cancelSchedule(it.id) }
+            return@withContext
+        }
         val now = clock()
         dao.getEnabledSchedules().forEach { sched ->
             val endAt = sched.endMs + sched.endPaddingMin * 60_000L

@@ -53,6 +53,9 @@ internal fun RootEffects(
 internal fun canRecord(isKids: Boolean, plan: PlanState?): Boolean =
     !isKids && (plan == null || plan.allowsFeature(PremiumFeature.DVR_RECORDING))
 
+internal fun canDownload(isKids: Boolean, plan: PlanState?): Boolean =
+    !isKids && (plan == null || plan.allowsFeature(PremiumFeature.DOWNLOADS))
+
 /** Without exact alarms a later recording needs the app open; says so as one is set. */
 @Composable
 internal fun RecordingTimingNotice(dvr: DvrRepository?, viewModel: SlateViewModel) {
@@ -159,7 +162,7 @@ internal fun playerActions(
         onWatchFromBeginningVod = { vodItemKey -> viewModel.playVodFromBeginning(vodItemKey) },
         isRecordingChannel = recordingNow,
         recordLocked = !canRecordDvr && !recordingNow,
-        onToggleRecord = if (dvr != null && !isKids) {
+        onToggleRecord = if (dvr != null && dvr.canRecord && !isKids) {
             { ch, prog ->
                 val existing = dvr.activeRecordingForChannel(ch.channelKey)
                 if (existing != null) {
@@ -218,13 +221,10 @@ internal fun TuneConflictHost(
     conflict: TuneConflict,
     dvr: DvrRepository?,
     viewModel: SlateViewModel,
-    panel: ConflictPanel = { recording, onWatch, onStop, onAnyway, onDismiss ->
-        RecordingConflictPanel(recording, onWatch, onStop, onAnyway, onDismiss)
-    },
     onDone: () -> Unit,
 ) {
     val (targetChannelKey, activeRec) = conflict
-    panel(
+    RecordingConflictPanel(
         activeRec,
         {
             onDone()
@@ -242,7 +242,3 @@ internal fun TuneConflictHost(
         onDone,
     )
 }
-
-/** What draws the choice: the recording, then watch it, stop it and tune, tune anyway, dismiss. */
-internal typealias ConflictPanel =
-    @Composable (DvrRecordingModel, () -> Unit, () -> Unit, () -> Unit, () -> Unit) -> Unit

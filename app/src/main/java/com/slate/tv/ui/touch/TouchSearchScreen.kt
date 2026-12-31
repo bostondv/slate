@@ -188,7 +188,7 @@ fun TouchSearchScreen(env: TouchEnv, onBack: () -> Unit, modifier: Modifier = Mo
             onPlayLive = {
                 focusManager.clearFocus()
                 record(query)
-                env.playLive(it)
+                env.viewModel.playLive(it)
             },
             onRun = ::run,
             onClearHistory = {

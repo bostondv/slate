@@ -162,7 +162,7 @@ fun TouchHomeScreen(env: TouchEnv, modifier: Modifier = Modifier) {
                     TouchHero(
                         hero = featured,
                         onPlay = {
-                            if (featured.isLive) env.playLive(featured.itemKey) else viewModel.playVod(featured.itemKey)
+                            if (featured.isLive) viewModel.playLive(featured.itemKey) else viewModel.playVod(featured.itemKey)
                         },
                         onDetails = { viewModel.openDetail(featured.itemKey) },
                     )
@@ -177,7 +177,7 @@ fun TouchHomeScreen(env: TouchEnv, modifier: Modifier = Modifier) {
                     row = row,
                     onOpen = viewModel::openDetail,
                     onPlayVod = { viewModel.playVod(it) },
-                    onPlayLive = env::playLive,
+                    onPlayLive = env.viewModel::playLive,
                 )
             }
         }

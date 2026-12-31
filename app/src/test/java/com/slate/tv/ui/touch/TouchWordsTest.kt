@@ -80,6 +80,18 @@ class TouchWordsTest {
     }
 
     @Test
+    fun nothingOffersRecording() {
+        PremiumFeature.entries.forEach {
+            val copy = premiumCopy(it)
+            assertFalse(it.name, (copy.headline + copy.lede).contains("record", ignoreCase = true))
+        }
+        assertEquals(premiumCopy(PremiumFeature.DOWNLOADS), premiumCopy(PremiumFeature.DVR_RECORDING))
+        touchSettingsSections(showAccount = true, hasSaving = true).forEach {
+            assertFalse(it.name, it.touchLabel().contains("record", ignoreCase = true))
+        }
+    }
+
+    @Test
     fun aPinIsSentOnceAtFourDigitsAndNotWhileLocked() {
         val entry = PinEntry()
         var locked = true

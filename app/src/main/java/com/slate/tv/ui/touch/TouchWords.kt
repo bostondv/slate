@@ -6,7 +6,7 @@ import com.slate.tv.data.cloud.LimitPrompt
 import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.data.cloud.PlanState
 import com.slate.tv.data.cloud.PremiumFeature
-import com.slate.tv.data.dvr.RECORDING_SUPPORTED
+import com.slate.tv.data.dvr.SAVING_SUPPORTED
 
 /* The words for plan limits, linking and Premium on a phone or tablet. */
 
@@ -90,7 +90,7 @@ fun premiumCopy(feature: PremiumFeature): PremiumCopy {
     return when (feature) {
         PremiumFeature.GENERAL -> PremiumCopy(
             "ONE HOME.\nEVERY SCREEN IN STEP.",
-            if (RECORDING_SUPPORTED) "Add downloads, Live TV recording, $rest." else "Add $rest.",
+            if (SAVING_SUPPORTED) "Add downloads, $rest." else "Add $rest.",
         )
         PremiumFeature.MULTIPLE_PLAYLISTS -> PremiumCopy(
             "ADD UNLIMITED\nSOURCES.",
@@ -104,11 +104,8 @@ fun premiumCopy(feature: PremiumFeature): PremiumCopy {
             "KEEP EVERY DEVICE\nIN STEP.",
             "Encrypted sync carries playlists, profiles, watch progress, favorites and channel groups between your devices.",
         )
-        PremiumFeature.DVR_RECORDING -> PremiumCopy(
-            "RECORD LIVE TV\nFOR LATER.",
-            "Premium adds recording, along with $rest.",
-        )
-        PremiumFeature.DOWNLOADS -> PremiumCopy(
+        // Only TVs record
+        PremiumFeature.DOWNLOADS, PremiumFeature.DVR_RECORDING -> PremiumCopy(
             "WATCH IT\nOFFLINE.",
             "Premium adds downloads of films and episodes, along with $rest.",
         )

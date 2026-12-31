@@ -36,7 +36,7 @@ import com.slate.tv.data.cloud.BillingOffer
 import com.slate.tv.data.cloud.BillingPlan
 import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.data.cloud.PremiumFeature
-import com.slate.tv.data.dvr.RECORDING_SUPPORTED
+import com.slate.tv.data.dvr.SAVING_SUPPORTED
 import com.slate.tv.ui.components.SlateRgbBar
 import com.slate.tv.ui.components.SlateRgbMark
 import com.slate.tv.ui.components.SlateSpinner
@@ -114,7 +114,7 @@ fun TouchPremiumScreen(env: TouchEnv, feature: PremiumFeature, onClose: () -> Un
                     SlateRgbMark(Modifier.size(48.dp))
                     TouchAccountTitle("You're on Slate Premium")
                     TouchAccountText(
-                        (if (RECORDING_SUPPORTED) "Downloads, Live TV recording, " else "") +
+                        (if (SAVING_SUPPORTED) "Downloads, " else "") +
                             "up to 10 devices, unlimited sources and encrypted sync are now unlocked on this $device.",
                     )
                     TouchPrimaryButton("Done", onClose, Modifier.fillMaxWidth())
@@ -141,7 +141,7 @@ fun TouchPremiumScreen(env: TouchEnv, feature: PremiumFeature, onClose: () -> Un
                     TouchAccountTitle(copy.headline)
                     TouchAccountText(copy.lede)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SlateSpace.s10)) {
-                        if (RECORDING_SUPPORTED) Perk("Downloads and Live TV recording", "Watch offline, record to this device or a network folder.")
+                        if (SAVING_SUPPORTED) Perk("Downloads", "Save movies and episodes and watch them offline.")
                         Perk("Up to 10 devices and unlimited sources", "The free plan covers one device.")
                         Perk("Encrypted sync between devices", "Progress, profiles, favorites and channel groups stay in step.")
                     }

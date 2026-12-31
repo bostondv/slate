@@ -57,7 +57,7 @@ Using adb, or want the checksum? See [the download page](https://www.getslate.fy
 | | Free | Premium |
 | --- | --- | --- |
 | Every player feature | Yes | Yes |
-| Live TV recording | No | Yes |
+| Live TV recording (on TV) | No | Yes |
 | Devices | One | Up to 10 |
 | Playlists | One | More than one |
 | Sync between devices | No | Yes |

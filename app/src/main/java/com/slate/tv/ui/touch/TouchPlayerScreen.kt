@@ -42,7 +42,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.FiberManualRecord
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
@@ -158,7 +157,6 @@ private class Control(
     val icon: ImageVector,
     val label: String,
     val picked: Boolean = false,
-    val locked: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -355,7 +353,6 @@ internal fun TouchPlayer(
         hasLastChannel = lastChannel != null,
         canStartOver = canReplayNow || onDemandCopy != null,
         canFavorite = channel != null && !actions.isKidsProfile,
-        canRecord = channel != null && !actions.isKidsProfile && actions.onToggleRecord != null,
         hasPrevious = previous != null,
         hasNext = next != null,
         hasEpisodes = seasons.isNotEmpty(),
@@ -579,11 +576,8 @@ internal fun TouchPlayer(
                 "Favorite",
                 onClick = ::toggleFavorite,
             )
-            PlayerControl.RECORD -> Control(
-                Icons.Outlined.FiberManualRecord,
-                if (actions.isRecordingChannel) "Stop recording" else "Record",
-                locked = actions.recordLocked,
-            ) { channel?.let { latestActions.onToggleRecord?.invoke(it, programmes.current) } }
+            // Phones and tablets don't record
+            PlayerControl.RECORD -> null
             PlayerControl.LAST_CHANNEL -> Control(Icons.AutoMirrored.Rounded.Undo, "Last channel") {
                 lastChannel?.let { tune(it.channelKey) }
             }
@@ -798,12 +792,12 @@ internal fun TouchPlayer(
                     timeline(Modifier.fillMaxWidth())
                     val left = listOf(
                         PlayerControl.START_OVER, PlayerControl.LIVE_START_OVER, PlayerControl.FAVORITE,
-                        PlayerControl.RECORD, PlayerControl.LAST_CHANNEL,
+                        PlayerControl.LAST_CHANNEL,
                     )
                     val buttons: @Composable (List<PlayerControl>) -> Unit = { wanted ->
                         FlowRow {
                             wanted.filter { it in controls }.mapNotNull { control(it, inFull = true) }.forEach {
-                                PlayerControlButton(it.icon, it.label, it.onClick, picked = it.picked, locked = it.locked)
+                                PlayerControlButton(it.icon, it.label, it.onClick, picked = it.picked)
                             }
                         }
                     }
@@ -833,7 +827,7 @@ internal fun TouchPlayer(
                 timeline(Modifier.fillMaxWidth().padding(horizontal = touchEdge()))
                 val order = listOf(
                     PlayerControl.START_OVER, PlayerControl.LIVE_START_OVER, PlayerControl.FAVORITE,
-                    PlayerControl.RECORD, PlayerControl.LAST_CHANNEL, PlayerControl.GUIDE,
+                    PlayerControl.LAST_CHANNEL, PlayerControl.GUIDE,
                     PlayerControl.SUBTITLES, PlayerControl.AUDIO, PlayerControl.SOURCE,
                 )
                 FlowRow(
@@ -846,7 +840,6 @@ internal fun TouchPlayer(
                             it.label,
                             it.onClick,
                             on = if (it.label == "Favorite") favorite else null,
-                            locked = it.locked,
                         )
                     }
                 }

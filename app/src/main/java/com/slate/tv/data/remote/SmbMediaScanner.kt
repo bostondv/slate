@@ -193,7 +193,7 @@ class SmbMediaScanner(private val files: SmbFiles = SmbjShares()) {
         private val FANART_NAMES = listOf("fanart.jpg", "backdrop.jpg")
         private val SKIPPED_FOLDERS = setOf(
             "system volume information", "sample", "samples", "extras", "featurettes", "trailers",
-            "behind the scenes", "deleted scenes", "slate recordings",
+            "behind the scenes", "deleted scenes", "slate recordings", "slate downloads",
         )
         private const val MAX_DEPTH = 8
 

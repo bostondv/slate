@@ -2,7 +2,7 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
-## v1.1.0-beta.2 - 2026-12-30
+## v1.1.0-beta.3 - 2026-12-30
 
 Slate now runs on Android phones and tablets, with its own touch layout, alongside your TV.
 
@@ -13,7 +13,7 @@ Slate now runs on Android phones and tablets, with its own touch layout, alongsi
 - Keep watching in a small window while you use other apps.
 - Add your source by typing it on your phone or tablet, and link it to your account in the browser.
 - Download films and episodes to watch without a connection, with Slate Premium.
-- Library now has Saved, Offline and Scheduled tabs, so downloads and recordings are in one place.
+- Library now has Saved and Offline tabs, plus Scheduled on TV, so downloads and recordings are in one place.
 - Slate opens without a connection and takes you to what you can watch offline.
 - Turn on Beta releases in Settings, About to get new versions early. It is off unless you choose it.
 
@@ -21,6 +21,7 @@ Slate now runs on Android phones and tablets, with its own touch layout, alongsi
 - Your plan counts devices of any kind. Free covers one device; Premium covers up to 10 and keeps them in sync.
 - A Kids profile only sees its own downloads and recordings.
 - Anything that needs Slate Premium now shows a small lock, on TV, phone and tablet. Choose it to see what Premium adds.
+- Recording is on TV only. If you recorded on a phone or tablet in an earlier beta, those recordings still play, and any still to come are cancelled.
 - On the free plan, TV now shows where downloads are, with that lock, instead of hiding them.
 
 **Fixed**

@@ -8,11 +8,11 @@
 - **`Reminded movies` / `Reminded series`:** titles with a reminder, ahead of `Saved`: `Now available`, `Season N is out`, `S2 E5 is out`, `Not added yet` or the date, each with a `Reminded` badge. They stay past the release date until watched or started, dismissed (hold OK, `Dismiss reminder`) or toggled off. Separate from `Saved`. Never shown to Kids.
 
 ## Phone and tablet
-- Same tabs and data in `ui/touch/TouchLibrary*.kt`. A tablet with room shows the queue and `Ready to watch` side by side; a series' saved episodes fold into one row that opens on tap.
-- A row's button does the usual thing (play, pause, resume, retry, stop); tap or hold the rest of the row for its sheet. Delete, and cancelling a partly saved download, ask first.
-- The download notification has `Pause all` and `Cancel`; the recording one has `Stop recording` (`Stop all` for several).
+- `Saved` and `Offline` only (`ui/touch/TouchLibrary*.kt`); phones and tablets don't record. Recordings made on one in the 1.1.0 betas stay in `Offline`, where they play and delete; with none, nothing there mentions recording. Schedules from those betas are cancelled, with their alarms, at the first start. A tablet with room shows the queue and `Ready to watch` side by side; a series' saved episodes fold into one row that opens on tap.
+- A row's button does the usual thing (play, pause, resume, retry); tap or hold the rest of the row for its sheet. Delete, and cancelling a partly saved download, ask first.
+- The download notification has `Pause all` and `Cancel`; the recording one (TV) has `Stop recording` (`Stop all` for several).
 - Notification permission is asked once, when something first saves (Android 13+).
-- `SCHEDULE_EXACT_ALARM` is asked when a recording is set for later (denied by default on Android 14+). Refused or unavailable (most TVs): the alarm is inexact, so Slate must be open at the start time; opening it during the show starts it, and a start Android refused posts a `Missed recordings` notification.
+- `SCHEDULE_EXACT_ALARM` is never asked for on a phone or tablet. On TV it is off by default on Android 14+; without it: the alarm is inexact, so Slate must be open at the start time; opening it during the show starts it, and a start Android refused posts a `Missed recordings` notification.
 
 ## Entry points
 - Sidebar → `Library`.

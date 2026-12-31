@@ -14,7 +14,7 @@
 - **Phone `Guide`:** channel list for one time, with a time strip and a go-to-day-and-time button; each row shows now, progress and next.
 - **Tablet `Guide`:** grid that pans both ways, channel column and time ruler pinned, now marker and `Now` button. Details show in a side panel when wide, in a sheet otherwise.
 - **Touch:** tap a channel or current programme to watch; tap another programme for details; hold for the channel menu (not Kids). `Move` reorders by drag handle; Back cancels.
-- **Recording:** same actions as TV, with a lock when they need Premium; none for Kids.
+- **Recording:** none. No record or schedule action, booked mark or lock in the menu, details, grid or player.
 
 ## Entry points
 - Sidebar → `Live TV`.
