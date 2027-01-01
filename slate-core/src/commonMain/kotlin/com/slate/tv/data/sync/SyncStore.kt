@@ -18,6 +18,7 @@ import com.slate.tv.data.db.TastePicksEntity
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.WatchHistoryEntity
+import com.slate.tv.data.drive.DriveCredentials
 import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.XtreamClient
 import com.slate.tv.data.repo.TitleLinks
@@ -115,6 +116,17 @@ class SyncStore(
         }
         for ((name, value) in actions.settings()) {
             records += LocalRecord(Collections.SETTING, name, name, JSONObject().put("value", value), null)
+        }
+        actions.driveConnection()?.takeIf { it.refreshToken.isNotBlank() }?.let { drive ->
+            records += LocalRecord(
+                Collections.DRIVE,
+                DRIVE_RECORD_KEY,
+                DRIVE_RECORD_KEY,
+                JSONObject()
+                    .put("refresh_token", drive.refreshToken)
+                    .put("email", drive.email),
+                null,
+            )
         }
 
         // A title the account already knows by a catalogue id keeps it, whatever this device's catalogue calls it now.
@@ -292,6 +304,7 @@ class SyncStore(
     /** Whether the row behind a record is still there, even if it can no longer be given a sync key. */
     override suspend fun exists(collection: String, localKey: String): Boolean {
         if (collection == Collections.SETTING) return true
+        if (collection == Collections.DRIVE) return actions.driveConnection()?.refreshToken?.isNotBlank() == true
         if (collection == Collections.PLAYLIST) return playlistDao.getById(localKey.toLong()) != null
         if (collection == Collections.PROFILE) return profileDao.get(localKey.toLong()) != null
         val profileId = localKey.substringBefore('|').toLong()
@@ -322,6 +335,17 @@ class SyncStore(
             Collections.SETTING -> {
                 if (!deleted) actions.applySetting(plainKey, content.getString("value"))
                 plainKey
+            }
+            Collections.DRIVE -> {
+                if (deleted) {
+                    actions.applyDriveConnection(null)
+                } else {
+                    val token = content.optString("refresh_token")
+                    if (token.isNotBlank()) {
+                        actions.applyDriveConnection(DriveCredentials(token, content.optString("email")))
+                    }
+                }
+                DRIVE_RECORD_KEY
             }
             Collections.PROGRESS, Collections.SAVED, Collections.VOTE, Collections.REMINDER, Collections.FAVORITE,
             Collections.KIDS,
@@ -659,5 +683,6 @@ class SyncStore(
 
     private companion object {
         const val SEPARATOR = '\u001f'
+        const val DRIVE_RECORD_KEY = "default"
     }
 }

@@ -21,6 +21,8 @@ import androidx.compose.ui.focus.FocusRequester
 import com.slate.tv.data.db.DownloadEntity
 import com.slate.tv.data.download.DownloadChoice
 import com.slate.tv.data.download.DownloadRepository
+import com.slate.tv.data.drive.DriveConnectionState
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.LiveCardModel
@@ -96,6 +98,7 @@ fun LibraryScreen(
     onPlayLive: (String) -> Unit,
     modifier: Modifier = Modifier,
     dvr: DvrRepository? = null,
+    drive: GoogleDriveRepository? = null,
     downloads: DownloadRepository? = null,
     canRecord: Boolean = false,
     canOfferUpgrade: Boolean = false,
@@ -262,6 +265,12 @@ fun LibraryScreen(
                         modifier = Modifier.weight(1f),
                     )
                 } else {
+                    val driveState = drive?.connection?.collectAsState()?.value
+                    val driveConnectLabel = when (driveState) {
+                        DriveConnectionState.Disconnected -> "Connect Google Drive"
+                        is DriveConnectionState.NeedsReconnect -> "Reconnect Google Drive"
+                        else -> null
+                    }.takeIf { canRecord && drive != null && drive.isConfigured }
                     LibraryOfflineTab(
                         downloads = downloadRows,
                         recordings = recordings,
@@ -271,6 +280,10 @@ fun LibraryScreen(
                         onUpgrade = onUpgrade,
                         onOpenGuide = onOpenGuide,
                         onOpenRecordingSettings = onOpenRecordingSettings,
+                        driveConnectLabel = driveConnectLabel,
+                        onConnectDrive = {
+                            if (canRecord) drive?.startConnect() else onUpgrade()
+                        },
                         onOpenDetail = onOpenDetail,
                         onPlayDownload = { row ->
                             scope.launch {

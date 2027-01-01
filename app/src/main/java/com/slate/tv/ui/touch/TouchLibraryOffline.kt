@@ -72,6 +72,7 @@ class OfflineActions(
     val onUpgrade: () -> Unit = {},
     val onBrowse: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
+    val onConnectDrive: () -> Unit = {},
     val onOpenDetail: (String) -> Unit = {},
     val onPlayDownload: (DownloadEntity) -> Unit = {},
     val onDownloadChoice: (DownloadEntity, DownloadChoice) -> Unit = { _, _ -> },
@@ -92,6 +93,7 @@ fun TouchLibraryOffline(
     canOfferUpgrade: Boolean,
     actions: OfflineActions,
     modifier: Modifier = Modifier,
+    driveConnectLabel: String? = null,
 ) {
     var downloadSheet by remember { mutableStateOf<Long?>(null) }
     var recordingSheet by remember { mutableStateOf<Long?>(null) }
@@ -113,8 +115,8 @@ fun TouchLibraryOffline(
             modifier = modifier,
             actionLabel = "Browse movies",
             onAction = actions.onBrowse,
-            secondaryLabel = "Download settings",
-            onSecondary = actions.onOpenSettings,
+            secondaryLabel = driveConnectLabel ?: "Download settings",
+            onSecondary = if (driveConnectLabel != null) actions.onConnectDrive else actions.onOpenSettings,
         )
         return
     }

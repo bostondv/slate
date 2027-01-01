@@ -20,6 +20,8 @@ import com.slate.tv.data.cloud.DefaultAccountRepository
 import com.slate.tv.data.cloud.KeystoreSecretStore
 import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
+import com.slate.tv.data.drive.DriveConfig
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.network.NetworkMonitor
 import com.slate.tv.data.remote.PlaylistSetupSubmission
@@ -72,6 +74,10 @@ class SlateApp : Application(), ImageLoaderFactory {
 
     /** Account, plan and sync, for the UI. */
     lateinit var accountRepository: DefaultAccountRepository
+        private set
+
+    /** Google Drive OAuth connection and token management. Hidden when client id/secret are absent. */
+    lateinit var driveRepository: GoogleDriveRepository
         private set
 
     /** Tracks connectivity synchronously from startup and signals reconnects. */
@@ -179,7 +185,19 @@ class SlateApp : Application(), ImageLoaderFactory {
             releaseStreamUrl = { repository.releaseStreamUrl(it) },
         )
 
-        accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)
+        driveRepository = GoogleDriveRepository(
+            config = DriveConfig(
+                clientId = BuildConfig.GOOGLE_CLIENT_ID,
+                clientSecret = BuildConfig.GOOGLE_CLIENT_SECRET,
+            ),
+            secrets = secrets,
+            scope = appScope,
+            httpClient = okHttpClient,
+            onChanged = { accountRepository.noteLocalChange() },
+        )
+        accountRepository = createAccountRepository(
+            this, database, repository, secrets, okHttpClient, appScope, driveRepository,
+        )
         repository.syncBeforeTasteRebuild = { accountRepository.syncForPicks() }
         accountRepository.start()
         downloads = DownloadRepository(

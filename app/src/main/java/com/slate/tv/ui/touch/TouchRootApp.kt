@@ -30,6 +30,8 @@ import com.slate.tv.data.cloud.AccountRepository
 import com.slate.tv.data.cloud.BillingProvider
 import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.data.download.DownloadRepository
+import com.slate.tv.data.drive.DriveConnectFlowState
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.domain.MediaType
@@ -76,6 +78,7 @@ fun TouchRootApp(
     isOnline: StateFlow<Boolean>,
     onRetryNetwork: () -> Unit,
     modifier: Modifier = Modifier,
+    drive: GoogleDriveRepository? = null,
 ) {
     val colors = SlateTheme.colors
     val online by isOnline.collectAsState()
@@ -92,8 +95,8 @@ fun TouchRootApp(
     billingProvider.changes.collectAsState().value
     val isKids = activeProfile?.isKids == true
 
-    val env = remember(viewModel) {
-        TouchEnv(viewModel, repository, playerManager, account, billingProvider, dvr, downloads, updateChecker)
+    val env = remember(viewModel, drive) {
+        TouchEnv(viewModel, repository, playerManager, account, billingProvider, dvr, downloads, updateChecker, drive)
     }
     env.setupUrl = setupUrl
     env.plan = plan
@@ -214,8 +217,15 @@ fun TouchRootApp(
                 }
             }
 
+            val driveFlow = drive?.connectFlow?.collectAsState()?.value ?: DriveConnectFlowState.Idle
+            if (drive != null && driveFlow != DriveConnectFlowState.Idle && playback == null) {
+                TouchLayer {
+                    TouchDriveConnectScreen(drive = drive, modifier = Modifier.safeDrawingPadding())
+                }
+            }
+
             // Never over playback
-            if (limitPrompt != null && playback == null && pinPrompt == null && !uiState.startLocked && uiState.premiumFeature == null) {
+            if (limitPrompt != null && playback == null && pinPrompt == null && !uiState.startLocked && uiState.premiumFeature == null && driveFlow == DriveConnectFlowState.Idle) {
                 TouchLimitSheet(account, env.canOfferPremium, viewModel::openPremium)
             }
 

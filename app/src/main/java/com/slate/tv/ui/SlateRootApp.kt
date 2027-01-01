@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.slate.tv.ui.screens.LimitPromptPanel
 import com.slate.tv.ui.screens.LinkingScreen
+import com.slate.tv.ui.screens.DriveConnectOverlay
 import com.slate.tv.ui.screens.tvName
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
@@ -33,6 +34,8 @@ import com.slate.tv.ui.components.LocalDownloads
 import com.slate.tv.data.cloud.AccountRepository
 import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.BillingProvider
+import com.slate.tv.data.drive.DriveConnectFlowState
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.cloud.LinkingState
 import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.cloud.DirectQrBillingProvider
@@ -99,6 +102,7 @@ fun SlateRootApp(
     account: AccountRepository? = null,
     billingProvider: BillingProvider = remember { DirectQrBillingProvider() },
     dvr: DvrRepository? = null,
+    drive: GoogleDriveRepository? = null,
     updateChecker: UpdateChecker? = null,
     downloads: DownloadRepository? = null,
     isOnline: StateFlow<Boolean> = remember { MutableStateFlow(true) },
@@ -398,6 +402,7 @@ fun SlateRootApp(
                                 ?.takeIf { it.isKids && KidsLiveGate.resolve(it, it, allProfiles) != KidsLiveGate.Blocked }
                                 ?.let { kid -> { viewModel.requestEditKidsLive(kid) } },
                             dvr = dvr,
+                            drive = drive,
                             canRecordDvr = canRecordDvr,
                             onRequireDvrPremium = {
                                 if (canOfferPremium) {
@@ -437,6 +442,7 @@ fun SlateRootApp(
                             onPlayVod = onPlayVod,
                             onPlayLive = viewModel::playFavorite,
                             dvr = dvr,
+                            drive = drive,
                             downloads = downloads,
                             canRecord = canRecordDvr,
                             canOfferUpgrade = canOfferPremium,
@@ -492,6 +498,7 @@ fun SlateRootApp(
                             onChannelGroupsChanged = viewModel::forgetChannelOrder,
                             account = account,
                             dvr = dvr,
+                            drive = drive,
                             canOfferPremium = canOfferPremium,
                             onOpenPremium = viewModel::openPremium,
                             suppressLinkingOverlay = premiumOpen,
@@ -704,6 +711,12 @@ fun SlateRootApp(
                     billingProvider = billingProvider,
                     onClose = viewModel::closePremium,
                 )
+            }
+
+            // Full-screen Google Drive QR connect overlay
+            val driveFlow = drive?.connectFlow?.collectAsState()?.value ?: DriveConnectFlowState.Idle
+            if (drive != null && driveFlow != DriveConnectFlowState.Idle) {
+                DriveConnectOverlay(drive = drive)
             }
         }
 

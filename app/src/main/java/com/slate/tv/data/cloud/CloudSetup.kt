@@ -5,6 +5,8 @@ import android.os.Build
 import android.provider.Settings
 import com.slate.tv.BuildConfig
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.drive.DriveCredentials
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.repo.SlateRepository
 import com.slate.tv.data.sync.SyncActions
 import com.slate.tv.domain.enumOr
@@ -20,6 +22,7 @@ private val STAGING_KEY = "slate-staging-1" to
 
 private class RepositorySyncActions(
     private val repository: SlateRepository,
+    private val drive: GoogleDriveRepository?,
     private val scope: CoroutineScope,
 ) : SyncActions {
     override suspend fun deletePlaylist(id: Long) = repository.deletePlaylist(id)
@@ -55,6 +58,12 @@ private class RepositorySyncActions(
         if (next != current) repository.updatePlaybackSettings(next)
     }
 
+    override fun driveConnection(): DriveCredentials? = drive?.storedCredentials()
+
+    override suspend fun applyDriveConnection(credentials: DriveCredentials?) {
+        drive?.applySyncedCredentials(credentials)
+    }
+
     override suspend fun onDataChanged(playlistsChanged: Boolean) {
         if (playlistsChanged) scope.launch { repository.syncAll(forceSnapshotRefresh = false) }
     }
@@ -67,6 +76,7 @@ fun createAccountRepository(
     secrets: SecretStore,
     httpClient: OkHttpClient,
     scope: CoroutineScope,
+    drive: GoogleDriveRepository? = null,
 ): DefaultAccountRepository {
     val config = CloudConfig(
         host = BuildConfig.CLOUD_HOST,
@@ -84,7 +94,8 @@ fun createAccountRepository(
         secrets = secrets,
         prefs = context.getSharedPreferences("slate_account", Context.MODE_PRIVATE),
         database = database,
-        actions = RepositorySyncActions(repository, scope),
+        actions = RepositorySyncActions(repository, drive, scope),
         scope = scope,
+        onSignOut = { drive?.clearLocal() },
     )
 }

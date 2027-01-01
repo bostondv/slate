@@ -20,6 +20,7 @@ import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.VodSourceEntity
 import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.db.openSlateDatabase
+import com.slate.tv.data.drive.DriveCredentials
 import com.slate.tv.domain.SavedTasteShelf
 import com.slate.tv.domain.TasteKind
 import com.slate.tv.domain.TastePicks
@@ -76,6 +77,7 @@ class SyncStoreCrossPlatformTest {
     private class Device(val name: String, val path: Path, server: FakeSyncServer) {
         val db: SlateDatabase = openSlateDatabase(path.toString())
         val settings = HashMap<String, String>()
+        var drive: DriveCredentials? = null
         var playlistsChangedNotified = false
         val actions = object : SyncActions {
             override suspend fun deletePlaylist(id: Long) = db.playlistDao().deleteById(id)
@@ -86,6 +88,10 @@ class SyncStoreCrossPlatformTest {
             override fun settings() = settings.toMap()
             override suspend fun applySetting(name: String, value: String) {
                 settings[name] = value
+            }
+            override fun driveConnection(): DriveCredentials? = drive
+            override suspend fun applyDriveConnection(credentials: DriveCredentials?) {
+                drive = credentials
             }
             override suspend fun onDataChanged(playlistsChanged: Boolean) {
                 if (playlistsChanged) playlistsChangedNotified = true
@@ -134,6 +140,7 @@ class SyncStoreCrossPlatformTest {
                 ),
             )
             android.settings["subtitle_lang"] = "en"
+            android.drive = DriveCredentials("refresh-token-android", "viewer@example.com")
 
             // Catalog item on both devices
             val movie = VodItemEntity(
@@ -261,6 +268,7 @@ class SyncStoreCrossPlatformTest {
             assertEquals(1, apple.db.playlistDao().getAll().size, "duplicate playlist should merge")
             assertEquals(2, apple.db.profileDao().getAll().size, "default + Kids profile")
             assertEquals("en", apple.settings["subtitle_lang"])
+            assertEquals(DriveCredentials("refresh-token-android", "viewer@example.com"), apple.drive)
 
             val appleHistory = apple.db.watchHistoryDao().getForItem(ProfileEntity.DEFAULT_ID, movie.itemKey)
             assertNotNull(appleHistory)
@@ -306,6 +314,13 @@ class SyncStoreCrossPlatformTest {
             assertNotNull(androidAfterReset)
             assertEquals(server.now, androidAfterReset.resetAtMs)
             assertEquals("", androidAfterReset.record)
+
+            // Android disconnects Drive; Apple must receive the tombstone and clear its credentials
+            server.now += 60_000
+            android.drive = null
+            assertEquals(SyncOutcome.Done, android.engine.sync("valid-token", keys))
+            assertEquals(SyncOutcome.Done, apple.engine.sync("valid-token", keys))
+            assertEquals(null, apple.drive)
         } finally {
             android.close()
             apple.close()

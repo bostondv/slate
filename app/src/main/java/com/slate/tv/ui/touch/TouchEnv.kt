@@ -9,6 +9,7 @@ import com.slate.tv.data.cloud.BillingProvider
 import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.cloud.PlanState
 import com.slate.tv.data.download.DownloadRepository
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.domain.NavDestination
@@ -39,6 +40,8 @@ class TouchEnv(
     /** Null in builds that don't save streams. Screens read marks and actions from LocalDownloads. */
     val downloads: DownloadRepository?,
     val updateChecker: UpdateChecker?,
+    /** Null when Google OAuth client id/secret are absent. */
+    val drive: GoogleDriveRepository? = null,
 ) {
     /** The address of this device's setup page on the local network. */
     var setupUrl by mutableStateOf("")

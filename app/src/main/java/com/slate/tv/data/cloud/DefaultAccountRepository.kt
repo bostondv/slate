@@ -46,6 +46,7 @@ class DefaultAccountRepository(
     actions: SyncActions,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onSignOut: suspend () -> Unit = {},
 ) : AccountRepository {
 
     private val engine = SyncEngine(database, transport, actions, clock)
@@ -343,9 +344,10 @@ class DefaultAccountRepository(
         clearAccount(removedRemotely = false)
     }
 
-    /** Signs out. Everything on the TV stays. */
+    /** Signs out. Everything on the TV stays, except local Google Drive credentials. */
     private suspend fun clearAccount(removedRemotely: Boolean) = accountLock.withLock {
         listOf(TOKEN, SECRET, DEVICE_ID, ENTITLEMENT, EMAIL).forEach { secrets.put(it, null) }
+        onSignOut()
         engine.reset()
         prefs.edit().putBoolean(REMOVED, removedRemotely).remove(ME_AT).apply()
         _devices.value = emptyList()

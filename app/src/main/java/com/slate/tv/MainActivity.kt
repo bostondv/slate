@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) { app.qrSetupServer.pinResets.collect(viewModel::onPinReset) }
             val dvr = app.dvrRepository.takeIf { RECORDING_SUPPORTED }
             val downloads = app.downloads.takeIf { SAVING_SUPPORTED }
+            val drive = app.driveRepository.takeIf { it.isConfigured }
             SlateTheme {
                 CompositionLocalProvider(LocalFormFactor provides formFactor) {
                     if (formFactor == FormFactor.TV) {
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
                             account = app.accountRepository,
                             billingProvider = app.billingProvider,
                             dvr = dvr,
+                            drive = drive,
                             updateChecker = app.updateChecker,
                             downloads = downloads,
                             isOnline = app.networkMonitor.isOnline,
@@ -129,6 +131,7 @@ class MainActivity : ComponentActivity() {
                             account = app.accountRepository,
                             billingProvider = app.billingProvider,
                             dvr = dvr,
+                            drive = drive,
                             updateChecker = app.updateChecker,
                             downloads = downloads,
                             isOnline = app.networkMonitor.isOnline,

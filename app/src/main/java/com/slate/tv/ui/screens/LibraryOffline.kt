@@ -176,6 +176,8 @@ internal fun LibraryOfflineTab(
     onStopRecording: (DvrRecordingModel) -> Unit,
     onDeleteRecording: (DvrRecordingModel) -> Unit,
     modifier: Modifier = Modifier,
+    driveConnectLabel: String? = null,
+    onConnectDrive: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     var actionForRecording by remember { mutableStateOf<DvrRecordingModel?>(null) }
@@ -222,8 +224,8 @@ internal fun LibraryOfflineTab(
             subtitle = "Download a movie or episode from its page, or open the Live TV Guide to record a show.",
             actionLabel = "Open Live TV Guide",
             onAction = onOpenGuide,
-            secondaryActionLabel = "Recording settings",
-            onSecondaryAction = onOpenRecordingSettings,
+            secondaryActionLabel = driveConnectLabel ?: "Recording settings",
+            onSecondaryAction = if (driveConnectLabel != null) onConnectDrive else onOpenRecordingSettings,
             modifier = modifier,
         )
         return

@@ -49,6 +49,9 @@ fun GuideRecordPanel(
     onCancelScheduled: () -> Unit,
     onWatchChannel: () -> Unit,
     onDismiss: () -> Unit,
+    /** Label for an inline Drive connect button when Drive is configured but not connected. */
+    driveConnectLabel: String? = null,
+    onConnectDrive: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     var endPaddingMin by remember(programme.startMs) {
@@ -120,6 +123,11 @@ fun GuideRecordPanel(
                     ) { ink ->
                         ActionLabel("Repeat: ${repeatRule.label}", ink)
                     }
+                }
+            }
+            if (driveConnectLabel != null && !alreadyScheduled && !locked) {
+                SlateActionButton(onClick = onConnectDrive) { ink ->
+                    ActionLabel(driveConnectLabel, ink)
                 }
             }
             SlateActionButton(onClick = onWatchChannel) { ink ->

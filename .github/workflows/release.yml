@@ -49,6 +49,8 @@ jobs:
       - name: Build
         env:
           OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          SLATE_GOOGLE_CLIENT_ID: ${{ secrets.SLATE_GOOGLE_CLIENT_ID }}
+          SLATE_GOOGLE_CLIENT_SECRET: ${{ secrets.SLATE_GOOGLE_CLIENT_SECRET }}
         run: ./gradlew --no-watch-fs :app:assembleRelease
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

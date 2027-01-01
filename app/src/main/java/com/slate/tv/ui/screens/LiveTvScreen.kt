@@ -75,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.slate.tv.data.db.LiveCategoryEntity
+import com.slate.tv.data.drive.DriveConnectionState
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.domain.GuideChannelModel
 import com.slate.tv.domain.GuideProgrammeModel
@@ -123,6 +125,7 @@ fun LiveTvScreen(
     /** Opens the parent channel picker (behind the PIN). Null when no one can unlock it from here. */
     onManageKidsChannels: (() -> Unit)? = null,
     dvr: DvrRepository? = null,
+    drive: GoogleDriveRepository? = null,
     canRecordDvr: Boolean = false,
     onRequireDvrPremium: () -> Unit = {},
     onShowBanner: (String) -> Unit = {},
@@ -646,6 +649,12 @@ fun LiveTvScreen(
                 it.channelKey == guideChannel.channelKey && it.startMs == prog.startMs
             }
             val nowMs = System.currentTimeMillis()
+            val driveState = drive?.connection?.collectAsState()?.value
+            val driveConnectLabel = when (driveState) {
+                DriveConnectionState.Disconnected -> "Connect Google Drive"
+                is DriveConnectionState.NeedsReconnect -> "Reconnect Google Drive"
+                else -> null
+            }
             GuideRecordPanel(
                 channel = guideChannel,
                 programme = prog,
@@ -653,6 +662,15 @@ fun LiveTvScreen(
                 alreadyScheduled = existingSchedule != null,
                 isAiringNow = prog.startMs <= nowMs && prog.endMs > nowMs,
                 locked = !canRecordDvr,
+                driveConnectLabel = driveConnectLabel,
+                onConnectDrive = {
+                    guideRecordTarget = null
+                    if (!canRecordDvr) {
+                        onRequireDvrPremium()
+                    } else {
+                        drive?.startConnect()
+                    }
+                },
                 onConfirmRecord = { endPad, repeat ->
                     guideRecordTarget = null
                     if (!canRecordDvr) {

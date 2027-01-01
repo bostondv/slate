@@ -31,6 +31,8 @@ import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.PremiumFeature
 import com.slate.tv.data.cloud.SyncStatus
 import com.slate.tv.data.cloud.allowsFeature
+import com.slate.tv.data.drive.DriveConnectionState
+import com.slate.tv.data.drive.DriveFormatting
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.DvrFormatting
@@ -381,8 +383,14 @@ internal fun DownloadsSection(env: TouchEnv) {
     val downloadSettings = downloads?.settings?.collectAsState()?.value
     val downloadRows = downloads?.downloads?.collectAsState(initial = emptyList())?.value.orEmpty()
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var disconnectingDrive by rememberSaveable { mutableStateOf(false) }
+    val drive = env.drive
+    val driveState = drive?.connection?.collectAsState()?.value
     val downloadBytes = downloadRows.sumOf { it.bytesDownloaded }
-    LaunchedEffect(dvr) { dvr.refreshStorageVolumes() }
+    LaunchedEffect(dvr, drive) {
+        dvr.refreshStorageVolumes()
+        drive?.refreshQuota()
+    }
 
     // The stored name for built-in storage was written for a TV
     val internal = "This $device"
@@ -442,6 +450,39 @@ internal fun DownloadsSection(env: TouchEnv) {
             help = "Stops saving to the network share. Files already on it stay untouched.",
         )
     }
+    if (drive != null && drive.isConfigured && driveState != null && driveState != DriveConnectionState.NotConfigured) {
+        val canUseDrive = env.plan == null || env.plan?.allowsFeature(PremiumFeature.DVR_RECORDING) == true
+        val help = when (driveState) {
+            is DriveConnectionState.Connected -> {
+                val quotaText = driveState.quota?.let { " · ${DriveFormatting.formatQuotaSummary(it)}" }.orEmpty()
+                "Shared with your TV and devices on this SLATE account$quotaText."
+            }
+            is DriveConnectionState.NeedsReconnect ->
+                "Access expired for ${driveState.email.ifBlank { "your account" }}. Reconnect to keep using Drive."
+            else -> "Connect once to share TV recordings across every device on your SLATE account."
+        }
+        SettingsRow(
+            label = "Google Drive",
+            value = DriveFormatting.formatConnectionValue(driveState),
+            help = help,
+            onClick = {
+                if (!canUseDrive) {
+                    env.requirePremium(PremiumFeature.DVR_RECORDING, "Google Drive requires Slate Premium.")
+                } else if (driveState is DriveConnectionState.Connected) {
+                    disconnectingDrive = true
+                } else {
+                    drive.startConnect()
+                }
+            },
+        )
+        if (driveState is DriveConnectionState.Connected) {
+            SettingsRow(
+                label = "Disconnect Google Drive",
+                help = "Revokes access and removes Drive from all devices on your SLATE account.",
+                onClick = { disconnectingDrive = true },
+            )
+        }
+    }
     SettingsChoice(
         "Provider connections", listOf(1 to "1 (safe default)", 2 to "2 connections", 3 to "3 connections"), settings.maxConnections,
         { dvr.updateSettings(settings.copy(maxConnections = it)) },
@@ -460,6 +501,18 @@ internal fun DownloadsSection(env: TouchEnv) {
                 }
             },
             onDismiss = { deleting = false },
+        )
+    }
+    if (disconnectingDrive && drive != null) {
+        TouchConfirmSheet(
+            title = "Disconnect Google Drive?",
+            message = "Google Drive access will be revoked and removed from all devices on your SLATE account. Existing files in Drive stay there.",
+            confirmLabel = "Disconnect",
+            onConfirm = {
+                disconnectingDrive = false
+                scope.launch { drive.disconnect() }
+            },
+            onDismiss = { disconnectingDrive = false },
         )
     }
 }

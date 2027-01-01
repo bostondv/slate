@@ -4,6 +4,7 @@ import com.slate.tv.core.JSONObject
 import com.slate.tv.data.cloud.CloudCrypto
 import com.slate.tv.data.db.SyncMetaEntity
 import com.slate.tv.data.db.SyncStateEntity
+import com.slate.tv.data.drive.DriveCredentials
 
 /** Starts a group row whose playlist this device doesn't have: it keeps the sync key so nothing is lost. */
 const val FOREIGN_KEY = "?"
@@ -45,6 +46,10 @@ interface SyncActions {
     /** Settings that make sense on every TV, by protocol setting name. */
     fun settings(): Map<String, String>
     suspend fun applySetting(name: String, value: String)
+    /** Connected Google Drive account to sync (refresh token + email), or null when disconnected. */
+    fun driveConnection(): DriveCredentials? = null
+    /** Applies a synced Google Drive connection (or null for a disconnect tombstone). */
+    suspend fun applyDriveConnection(credentials: DriveCredentials?) {}
     /** [playlistsChanged]: a playlist arrived or changed and its catalogue needs fetching. */
     suspend fun onDataChanged(playlistsChanged: Boolean)
 }
@@ -61,6 +66,7 @@ object Collections {
     const val VOTE = "vote"
     const val REMINDER = "reminder"
     const val PICKS = "picks"
+    const val DRIVE = "drive"
 
     /** Playlists and profiles first: the other records are keyed by them. */
     val IDENTITIES = setOf(PLAYLIST, PROFILE)

@@ -16,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.slate.tv.data.cloud.PremiumFeature
+import com.slate.tv.data.drive.DriveConnectionState
 import com.slate.tv.domain.NavDestination
 import com.slate.tv.ui.components.LocalDownloads
 import com.slate.tv.ui.screens.LibraryTab
@@ -90,28 +91,41 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
                 modifier = body,
             )
             preview -> TouchLibraryPreview(env.canOfferPremium, upgrade, body)
-            else -> TouchLibraryOffline(
-                downloads = rows,
-                recordings = recordings,
-                volume = volume,
-                canDownload = env.canDownload,
-                canOfferUpgrade = env.canOfferPremium,
-                actions = OfflineActions(
-                    onUpgrade = upgrade,
-                    onBrowse = { viewModel.selectDestination(NavDestination.MOVIES) },
-                    onOpenSettings = { env.openSettings(SettingsSection.DOWNLOADS) },
-                    onOpenDetail = viewModel::openDetail,
-                    onPlayDownload = { row ->
-                        scope.launch { downloads?.playbackRequest(row.id)?.let(viewModel::playRequest) }
-                    },
-                    onDownloadChoice = { row, choice ->
-                        downloads?.let { applyDownloadChoice(scope, it, downloadsUi, row, choice) }
-                    },
-                    onPlayRecording = { dvr?.buildPlaybackRequest(it)?.let(viewModel::playRequest) },
-                    onDeleteRecording = { rec -> scope.launch { dvr?.deleteRecording(rec.id) } },
-                ),
-                modifier = body,
-            )
+            else -> {
+                val drive = env.drive
+                val driveState = drive?.connection?.collectAsState()?.value
+                val driveConnectLabel = when (driveState) {
+                    DriveConnectionState.Disconnected -> "Connect Google Drive"
+                    is DriveConnectionState.NeedsReconnect -> "Reconnect Google Drive"
+                    else -> null
+                }.takeIf { env.canDownload && drive != null && drive.isConfigured }
+                TouchLibraryOffline(
+                    downloads = rows,
+                    recordings = recordings,
+                    volume = volume,
+                    canDownload = env.canDownload,
+                    canOfferUpgrade = env.canOfferPremium,
+                    driveConnectLabel = driveConnectLabel,
+                    actions = OfflineActions(
+                        onUpgrade = upgrade,
+                        onBrowse = { viewModel.selectDestination(NavDestination.MOVIES) },
+                        onOpenSettings = { env.openSettings(SettingsSection.DOWNLOADS) },
+                        onConnectDrive = {
+                            if (env.canDownload) drive?.startConnect() else upgrade()
+                        },
+                        onOpenDetail = viewModel::openDetail,
+                        onPlayDownload = { row ->
+                            scope.launch { downloads?.playbackRequest(row.id)?.let(viewModel::playRequest) }
+                        },
+                        onDownloadChoice = { row, choice ->
+                            downloads?.let { applyDownloadChoice(scope, it, downloadsUi, row, choice) }
+                        },
+                        onPlayRecording = { dvr?.buildPlaybackRequest(it)?.let(viewModel::playRequest) },
+                        onDeleteRecording = { rec -> scope.launch { dvr?.deleteRecording(rec.id) } },
+                    ),
+                    modifier = body,
+                )
+            }
         }
     }
 }

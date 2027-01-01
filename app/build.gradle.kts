@@ -23,12 +23,25 @@ val dotEnv = Properties().apply {
     }
 }
 
-fun envQuoted(key: String, default: String = ""): String {
-    val value = (dotEnv.getProperty(key) ?: System.getenv(key) ?: default)
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-    return "\"$value\""
+// Load optional local.properties for SDK paths and build-time secrets (never committed to git)
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
 }
+
+fun quoteBuildConfig(raw: String): String =
+    "\"" + raw.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+fun googleOAuthProp(propKey: String, envKey: String): String =
+    quoteBuildConfig(
+        localProperties.getProperty(propKey)
+            ?: providers.gradleProperty(propKey).orNull
+            ?: dotEnv.getProperty(envKey)
+            ?: System.getenv(envKey)
+            ?: "",
+    )
+
+fun envQuoted(key: String, default: String = ""): String =
+    quoteBuildConfig(dotEnv.getProperty(key) ?: System.getenv(key) ?: default)
 
 // Store the APK is built for: "direct" (default) or "play" (no prices or purchase links)
 val store = providers.gradleProperty("slate.store").orNull ?: "direct"
@@ -103,6 +116,8 @@ android {
         )
         // Optional dev-only prefill for internal dogfooding on Google TV (empty in release builds)
         buildConfigField("boolean", "SAVING", "${saving == "on"}")
+        buildConfigField("String", "GOOGLE_CLIENT_ID", googleOAuthProp("slate.googleClientId", "SLATE_GOOGLE_CLIENT_ID"))
+        buildConfigField("String", "GOOGLE_CLIENT_SECRET", googleOAuthProp("slate.googleClientSecret", "SLATE_GOOGLE_CLIENT_SECRET"))
         buildConfigField("String", "DEV_XTREAM_HOST", envQuoted("XTREME_HOST"))
         buildConfigField("String", "DEV_XTREAM_USER", envQuoted("XTREME_USER"))
         buildConfigField("String", "DEV_XTREAM_PASS", envQuoted("XTREME_PASSWORD"))

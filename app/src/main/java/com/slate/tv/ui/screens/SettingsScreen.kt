@@ -52,6 +52,9 @@ import com.slate.tv.data.cloud.SyncStatus
 import com.slate.tv.data.db.PlaylistConfigEntity
 import com.slate.tv.data.cloud.allowsFeature
 import com.slate.tv.data.download.DownloadRepository
+import com.slate.tv.data.drive.DriveConnectionState
+import com.slate.tv.data.drive.DriveFormatting
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.update.UpdateChecker
 import com.slate.tv.domain.CatalogSource
@@ -147,6 +150,7 @@ fun SettingsScreen(
     onChannelGroupsChanged: () -> Unit = {},
     account: AccountRepository? = null,
     dvr: DvrRepository? = null,
+    drive: GoogleDriveRepository? = null,
     canOfferPremium: Boolean = false,
     onOpenPremium: (PremiumFeature) -> Unit = {},
     suppressLinkingOverlay: Boolean = false,
@@ -189,6 +193,8 @@ fun SettingsScreen(
     val dvrSettings = dvr?.settings?.collectAsState()?.value
     val dvrVolumes = dvr?.storageVolumes?.collectAsState()?.value.orEmpty()
     val recordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
+    val driveState = drive?.connection?.collectAsState()?.value
+    var disconnectingDrive by remember { mutableStateOf(false) }
     val downloadSettings = downloads?.settings?.collectAsState()?.value
     val downloadRows = downloads?.downloads?.collectAsState(initial = emptyList())?.value.orEmpty()
     var deletingDownloads by remember { mutableStateOf(false) }
@@ -213,7 +219,10 @@ fun SettingsScreen(
 
     LaunchedEffect(section) {
         if (section == SettingsSection.ACCOUNT) account?.refresh()
-        if (section == SettingsSection.RECORDING) dvr?.refreshStorageVolumes()
+        if (section == SettingsSection.RECORDING) {
+            dvr?.refreshStorageVolumes()
+            drive?.refreshQuota()
+        }
         if (section == SettingsSection.ABOUT) updateChecker?.checkIfDue()
         if (section == SettingsSection.LIVE_TV) {
             groups = repository.getChannelGroups()
@@ -653,6 +662,45 @@ fun SettingsScreen(
                 ) { dvr.clearSmb() }
             }
 
+            if (drive != null && drive.isConfigured && driveState != null && driveState != DriveConnectionState.NotConfigured) {
+                val canUseDrive = plan == null || plan.allowsFeature(PremiumFeature.DVR_RECORDING)
+                val driveValue = DriveFormatting.formatConnectionValue(driveState)
+                val driveHelp = when (driveState) {
+                    is DriveConnectionState.Connected -> {
+                        val quotaText = driveState.quota?.let { " · ${DriveFormatting.formatQuotaSummary(it)}" }.orEmpty()
+                        "Recordings upload to SLATE Recordings on Google Drive$quotaText."
+                    }
+                    is DriveConnectionState.NeedsReconnect ->
+                        "Google Drive access expired for ${driveState.email.ifBlank { "your account" }}. Reconnect to resume uploads."
+                    else -> "Save live TV recordings to Google Drive and play them on any device in your SLATE account."
+                }
+                rows += SettingRow(
+                    key = "dvr_drive",
+                    label = "Google Drive",
+                    value = driveValue,
+                    help = driveHelp,
+                ) {
+                    if (!canUseDrive) {
+                        if (canOfferPremium) onOpenPremium(PremiumFeature.DVR_RECORDING)
+                    } else if (driveState is DriveConnectionState.Connected) {
+                        returnKey = "dvr_drive"
+                        disconnectingDrive = true
+                    } else {
+                        drive.startConnect()
+                    }
+                }
+                if (driveState is DriveConnectionState.Connected) {
+                    rows += SettingRow(
+                        key = "dvr_drive_disconnect",
+                        label = "Disconnect Google Drive",
+                        help = "Revokes access and disconnects Google Drive on all devices in your SLATE account.",
+                    ) {
+                        returnKey = "dvr_drive_disconnect"
+                        disconnectingDrive = true
+                    }
+                }
+            }
+
             add(
                 choice(
                     "dvr_start_pad", "Start early",
@@ -984,6 +1032,20 @@ fun SettingsScreen(
                     deletingDownloads = false
                 },
                 onDismiss = { deletingDownloads = false },
+            )
+        }
+
+        if (disconnectingDrive && drive != null) {
+            SlateConfirmPanel(
+                title = "Disconnect Google Drive?",
+                message = "Google Drive access will be revoked and removed from all devices on your SLATE account. Existing files in Drive stay there.",
+                confirmLabel = "Disconnect",
+                cancelLabel = "Keep",
+                onConfirm = {
+                    scope.launch { drive.disconnect() }
+                    disconnectingDrive = false
+                },
+                onDismiss = { disconnectingDrive = false },
             )
         }
 
