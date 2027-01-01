@@ -40,7 +40,8 @@ BACKFILL_PASSES: Tuple[Tuple[int, Dict[str, int]], ...] = (
 )
 SHOW_TYPES = ("movie", "series")
 DEFAULT_MAX_ADDS = 200
-CHANGES_LOOKBACK_DAYS = 31
+# The API goes back 31 days from the moment of each request, so later pages need a day to spare
+CHANGES_LOOKBACK_DAYS = 30
 ALLOWED_OPTION_TYPES = frozenset({"subscription", "free"})
 REQUEST_TIMEOUT_S = 25
 
@@ -363,7 +364,11 @@ class MotnClient:
             self.errors += 1
             if error.headers is not None:
                 self._capture_quota_headers(error.headers)
-            raise MotnError(f"HTTP {error.code} on {path}") from None
+            try:
+                reason = " ".join(error.read().decode("utf-8", "replace").split())[:200]
+            except Exception:
+                reason = ""
+            raise MotnError(f"HTTP {error.code} on {path}" + (f": {reason}" if reason else "")) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
             self.errors += 1
             raise MotnError(f"{type(error).__name__} on {path}") from None

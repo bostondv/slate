@@ -5,9 +5,12 @@ All responses are faked in memory; no test calls the live API.
 from __future__ import annotations
 
 from datetime import date
+import io
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 
 import build_tvdb_snapshot as tvdb
 import motn_availability as motn
@@ -165,14 +168,14 @@ class MotnCacheAndMatchingTests(unittest.TestCase):
 
 
 class MotnSyncTests(unittest.TestCase):
-    def test_changes_first_run_uses_31_days_pages_and_handles_removed(self):
+    def test_changes_first_run_uses_30_days_pages_and_handles_removed(self):
         cache = motn.empty_cache(NOW)
 
         def handler(path, params):
             self.assertEqual(path, "/changes")
             if params["change_type"] == "new":
                 if "cursor" not in params:
-                    self.assertEqual(params["from"], NOW - 31 * 86400)
+                    self.assertEqual(params["from"], NOW - 30 * 86400)
                     return {
                         "changes": [{"showId": "s1", "service": "netflix", "streamingOptionType": "subscription", "timestamp": NOW - 10}],
                         "shows": {"s1": _show("tt0000001", "movie/1", "Added One")},
@@ -317,6 +320,30 @@ class MotnSyncTests(unittest.TestCase):
         self.assertEqual(cache["changes_cursor"], "after-p1")
         self.assertIn("im:tt0000055", cache["entries"])
         self.assertEqual(report["backfill"]["pages"], 0)
+
+
+class MotnRequestTests(unittest.TestCase):
+    def test_changes_start_inside_the_apis_31_day_limit(self):
+        asked = []
+
+        class Client:
+            requests_made = errors = 0
+            last_quota_headers: dict = {}
+
+            def get_json(self, path, params=None):
+                asked.append(params)
+                return {"changes": [], "shows": {}, "hasMore": False}
+
+        now = 1_800_000_000
+        motn.sync_changes(Client(), motn.load_cache(None), now_ts=now)
+        # A later page is asked for after now, so a start at the limit itself would have fallen outside it
+        self.assertGreaterEqual(asked[0]["from"], now - 30 * 86400)
+
+    def test_a_refused_request_says_why(self):
+        refusal = urllib.error.HTTPError("https://x", 400, "Bad Request", None, io.BytesIO(b'{"message":"from is too old"}'))
+        with mock.patch.object(motn.urllib.request, "urlopen", side_effect=refusal):
+            with self.assertRaisesRegex(motn.MotnError, "HTTP 400 on /changes: .*from is too old"):
+                motn.MotnClient("key").get_json("/changes")
 
 
 class MissingTitleFetchTests(unittest.TestCase):
