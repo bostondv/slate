@@ -688,6 +688,7 @@ def build(
                 existing_ids,
                 max_adds=motn_max_adds,
                 done_mask=lambda year: motn_availability.complete_bits(motn_cache, year),
+                added_facts=listed,
             )
             items += added_items
             motn_availability.log_summary(motn_report, merge_stats, added=len(added_items))

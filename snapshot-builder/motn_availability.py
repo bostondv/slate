@@ -837,8 +837,12 @@ def fetch_missing_from_tvdb(
     max_adds: int = DEFAULT_MAX_ADDS,
     tail_rank: int = 12000,
     done_mask: Callable[[int], int] = lambda year: 0,
+    added_facts: Optional[Dict[Tuple[str, int], Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Look up active service titles missing from the catalogue via TheTVDB remote ID search."""
+    """Look up active service titles missing from the catalogue via TheTVDB remote ID search.
+
+    [added_facts] takes what each added row was built from, by (type, id), for the extras and ids files.
+    """
     if max_adds <= 0 or not missing_entries:
         return []
     added: List[Dict[str, Any]] = []
@@ -878,4 +882,6 @@ def fetch_missing_from_tvdb(
         item["pm"] = (old_pm & ~done_mask(int(item.get("y") or 0))) | avail
         existing_ids.add(item["id"])
         added.append(item)
+        if added_facts is not None:
+            added_facts[(record_type, item["id"])] = facts
     return added

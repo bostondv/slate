@@ -167,6 +167,35 @@ class FileTests(unittest.TestCase):
             self.assertTrue((root / "catalog.json.gz").is_file())
             self.assertFalse((root / "extras.json.gz").exists())
 
+    def test_a_title_added_from_the_streaming_data_does_not_stop_the_extras(self):
+        class WithAddedTitle(FakeClient):
+            def get_json(self, path, params=None):
+                if path == "/search/remoteid/tt0133093":
+                    return {"data": [{"movie": {"id": 777}}]}
+                if path == "/movies/777/extended":
+                    return {"data": {
+                        "id": 777, "name": "Added Film", "image": "https://artworks.thetvdb.com/p.jpg", "year": "1999",
+                        "first_release": {"date": "1999-03-31"},
+                        "remoteIds": [{"id": "99603", "sourceName": "TheMovieDB.com"}],
+                    }}
+                return super().get_json(path, params)
+
+        entry = {"im": "tt0133093", "t": "M", "services": {}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tvdb.TvdbClient, "login", return_value=WithAddedTitle()), \
+                mock.patch.dict("os.environ", {"TVDB_API_KEY": "test", "MOTN_API_KEY": ""}), \
+                mock.patch.object(extras.build_ratings, "fetch_json", side_effect=OSError), \
+                mock.patch.object(extras, "MIN_CAST_SHARE", 0), \
+                mock.patch.object(tvdb.motn_availability, "apply_to_items", return_value={"missing_entries": [entry]}), \
+                mock.patch.object(tvdb.motn_availability, "log_summary"):
+            root = Path(folder)
+            tvdb.build(
+                "quick", root / "catalog.json.gz", 2, None, False, root / "extras.json.gz", root / "ids.json",
+                motn_cache_path=root / "motn.json",
+            )
+            catalog = gzip.decompress((root / "catalog.json.gz").read_bytes()).decode()
+            self.assertIn("Added Film", catalog)
+            self.assertTrue((root / "extras.json.gz").is_file())
+
 
 class EpisodeTests(unittest.TestCase):
     NOW = datetime(2026, 12, 24, 9, tzinfo=timezone.utc)
