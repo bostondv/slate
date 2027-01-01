@@ -16,7 +16,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.launch
 
-/** The cells of one grid that are on screen, so a row's edge can hand focus to the next or previous row. */
+/** The cells of one grid that are on screen, so a row's right edge can hand focus to the next row. */
 class GridRowWrap(val state: LazyGridState, val columns: Int) {
     val cells = HashMap<Int, FocusRequester>()
 }
@@ -26,8 +26,8 @@ fun rememberGridRowWrap(state: LazyGridState, columns: Int): GridRowWrap =
     remember(state, columns) { GridRowWrap(state, columns) }
 
 /**
- * Right at the end of a row goes to the start of the next one, and Left at the start of a row to the end of the
- * one above. Right on the grid's last item stays there. Left on the first item is left alone, so it leaves the grid.
+ * Right at the end of a row goes to the start of the next one. Right on the grid's last item stays there.
+ * Left is left alone, so the first item in any row leaves the grid.
  */
 @Composable
 fun Modifier.wrapRows(wrap: GridRowWrap, index: Int, count: Int): Modifier {
@@ -43,13 +43,12 @@ fun Modifier.wrapRows(wrap: GridRowWrap, index: Int, count: Int): Modifier {
         val target = when {
             event.key == Key.DirectionRight && index == count - 1 -> return@onPreviewKeyEvent true
             event.key == Key.DirectionRight && column == wrap.columns - 1 -> index + 1
-            event.key == Key.DirectionLeft && column == 0 && index > 0 -> index - 1
             else -> return@onPreviewKeyEvent false
         }
         if (wrap.state.layoutInfo.visibleItemsInfo.any { it.index == target }) {
             wrap.cells[target]?.requestFocus()
         } else {
-            // The row above has scrolled away: bring it back before focusing it
+            // The next row isn't on screen yet: bring it into view before focusing it
             scope.launch {
                 wrap.state.scrollToItem(target)
                 withFrameNanos { }

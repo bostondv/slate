@@ -79,22 +79,20 @@ class PosterGridFocusTest {
     }
 
     @Test
-    fun leftAtARowStartGoesToTheRowAbove() {
+    fun leftAtALaterRowStartLeavesTheGrid() {
         focus(5)
         press(Key.DirectionLeft)
-        poster(4).assertIsFocused()
+        compose.onNodeWithTag("rail").assertIsFocused()
     }
 
     @Test
-    fun leftReachesARowThatScrolledAway() {
+    fun leftAfterScrollingLeavesTheGrid() {
         focus(0)
         press(Key.DirectionDown)
         press(Key.DirectionDown)
         poster(10).assertIsFocused()
         press(Key.DirectionLeft)
-        poster(9).assertIsFocused()
-        press(Key.DirectionRight)
-        poster(10).assertIsFocused()
+        compose.onNodeWithTag("rail").assertIsFocused()
     }
 
     @Test
