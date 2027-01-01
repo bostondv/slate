@@ -56,6 +56,8 @@ import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.LocalFocusMemory
 import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.QrSetupOverlay
+import com.slate.tv.ui.components.TvSetupFormOverlay
+import com.slate.tv.ui.touch.rememberPlaylistSetupForm
 import com.slate.tv.ui.components.SlateLoadingState
 import com.slate.tv.ui.components.SlateSidebarOverlay
 import com.slate.tv.ui.components.trapFocus
@@ -131,6 +133,7 @@ fun SlateRootApp(
     var railUsed by remember { mutableStateOf(false) }
     var qrSetupFromBackup by remember { mutableStateOf(false) }
     var qrSetupFromSmb by remember { mutableStateOf(false) }
+    var tvSetupOpen by remember { mutableStateOf(false) }
     var openSettingsRecording by remember { mutableStateOf(false) }
     var pendingTuneConflict by remember { mutableStateOf<Pair<String, com.slate.tv.domain.DvrRecordingModel>?>(null) }
     val appUiScope = rememberCoroutineScope()
@@ -150,6 +153,7 @@ fun SlateRootApp(
         if (!uiState.showQrSetup) {
             qrSetupFromBackup = false
             qrSetupFromSmb = false
+            tvSetupOpen = false
             // Joining from first-run setup ends when the account's playlist arrives
             if (account?.linking?.value == LinkingState.Linked) account.cancelLinking()
         }
@@ -238,7 +242,10 @@ fun SlateRootApp(
     }
 
     // D-pad Back handling across overlays, Detail stack, and destinations
-    BackHandler(enabled = uiState.showQrSetup && activePlaylist != null) {
+    BackHandler(enabled = uiState.showQrSetup && tvSetupOpen) {
+        tvSetupOpen = false
+    }
+    BackHandler(enabled = uiState.showQrSetup && !tvSetupOpen && activePlaylist != null) {
         viewModel.closeQrSetup()
     }
     val popDetail: () -> Unit = {
@@ -628,11 +635,32 @@ fun SlateRootApp(
                 )
             }
 
-            // Local Wi-Fi QR Setup screen
+            // Local Wi-Fi QR Setup screen (with optional in-TV typed form that keeps the server alive)
+            val tvSetupForm = if (uiState.showQrSetup && !qrSetupFromBackup && !qrSetupFromSmb) {
+                rememberPlaylistSetupForm(
+                    repository = repository,
+                    viewModel = viewModel,
+                    device = "TV",
+                    key = repository,
+                )
+            } else {
+                null
+            }
             if (uiState.showQrSetup && !premiumOpen && account != null && linking != LinkingState.Idle) {
                 Box(Modifier.fillMaxSize().background(colors.canvas).padding(start = SlateSize.railCollapsed)) {
                     LinkingScreen(account, tvName(LocalContext.current))
                 }
+            } else if (uiState.showQrSetup && tvSetupOpen && tvSetupForm != null) {
+                TvSetupFormOverlay(
+                    form = tvSetupForm,
+                    progress = syncProgress.detail.ifBlank { syncProgress.stage },
+                    onUsePhone = { tvSetupOpen = false },
+                    modifier = if (activePlayback == null && uiState.pinPrompt == null && !premiumOpen) {
+                        Modifier.trapFocus()
+                    } else {
+                        Modifier
+                    },
+                )
             } else if (uiState.showQrSetup) {
                 val signedOut = account?.account?.collectAsState()?.value is AccountState.SignedOut
                 val context = LocalContext.current
@@ -643,6 +671,7 @@ fun SlateRootApp(
                     onDismiss = {
                         qrSetupFromBackup = false
                         qrSetupFromSmb = false
+                        tvSetupOpen = false
                         viewModel.closeQrSetup()
                     },
                     onLoadDevPlaylist = viewModel::loadDevEnvPlaylist,
@@ -650,6 +679,11 @@ fun SlateRootApp(
                     isSmbMode = qrSetupFromSmb,
                     onLinkAccount = if (signedOut && plan?.premiumAvailable == true && !qrSetupFromBackup && !qrSetupFromSmb && activePlaylist == null) {
                         { account?.startLinking(tvName(context)) }
+                    } else {
+                        null
+                    },
+                    onSetupOnTv = if (!qrSetupFromBackup && !qrSetupFromSmb) {
+                        { tvSetupOpen = true }
                     } else {
                         null
                     },

@@ -1,5 +1,8 @@
 package com.slate.tv.e2e
 
+import android.view.KeyEvent
+import androidx.test.uiautomator.By
+import com.slate.tv.benchmark.Tv
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.Socket
@@ -27,6 +30,67 @@ class OnboardingQrCompanionTest : E2eTest() {
         awaitText("On TV now")
         awaitFocus("Play")
         shot("home-after-setup")
+    }
+
+    @Test
+    fun firstRunTypedSetupOnTvLandsOnHome() {
+        clearApp()
+        launch()
+        awaitText("ADD YOUR SOURCE")
+        awaitText("Set up on this TV")
+        awaitFocus("Set up on this TV")
+
+        // Open the typed TV form; focus starts on the selected type tab with the keyboard closed
+        ok()
+        awaitText("Set up on this TV")
+        awaitFocus("Xtream")
+        shot("tv-setup-form")
+
+        // Type server address, then verify Back returns to QR and keeps what was typed
+        down() // Server address (keyboard stays closed until OK)
+        ok()
+        typeText(mockUrl)
+        returnToQrScreen()
+        awaitFocus("Set up on this TV")
+        ok()
+        awaitText("Set up on this TV")
+        awaitText(mockUrl)
+        awaitFocus("Xtream")
+
+        // Fill username and password, then submit via the Add playlist action
+        down() // Server address
+        awaitFocus(mockUrl)
+        down() // Username
+        awaitFocus("From your provider")
+        ok()
+        typeText("mock")
+        back() // dismiss keyboard
+        back() // exit edit mode
+        down() // Password
+        awaitFocus("From your provider")
+        ok()
+        typeText("mock")
+        back() // dismiss keyboard
+        back() // exit edit mode
+        moveTo("Add playlist", KeyEvent.KEYCODE_DPAD_DOWN, 12)
+        ok()
+
+        awaitGone("Set up on this TV")
+        awaitText("On TV now")
+        awaitFocus("Play")
+        shot("home-after-tv-setup")
+    }
+
+    private fun typeText(value: String) {
+        Tv.device.executeShellCommand("input text $value")
+    }
+
+    private fun returnToQrScreen() {
+        repeat(4) {
+            if (shows("ADD YOUR SOURCE")) return
+            back()
+        }
+        awaitText("ADD YOUR SOURCE")
     }
 
     /** The six characters after the address on screen. */

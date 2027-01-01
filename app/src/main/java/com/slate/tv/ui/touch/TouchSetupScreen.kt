@@ -39,14 +39,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewModelScope
 import com.slate.tv.BuildConfig
-import com.slate.tv.SlateApp
 import com.slate.tv.data.cloud.AccountState
 import com.slate.tv.data.cloud.LinkingState
-import com.slate.tv.data.dvr.RECORDING_SUPPORTED
-import com.slate.tv.data.remote.StalkerClient
-import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.ui.components.LocalIsOnline
 import com.slate.tv.ui.components.SlateRgbBar
 import com.slate.tv.ui.components.SlateRgbMark
@@ -76,20 +71,12 @@ fun TouchSetupScreen(env: TouchEnv, purpose: SetupPurpose, modifier: Modifier = 
         SetupPurpose.BACKUP -> TouchBackupScreen(env, onClose = env::closeSetup, modifier = modifier)
         SetupPurpose.SMB -> TouchSmbFolderScreen(env, onClose = env::closeSetup, modifier = modifier)
         SetupPurpose.PLAYLIST -> {
-            val app = context.applicationContext as? SlateApp
-            val form = remember(env) {
-                TouchSetupForm(
-                    repository = env.repository,
-                    adapters = app?.repository?.sources?.adapters.orEmpty(),
-                    refuse = { app?.refusePlaylist(it) },
-                    device = device,
-                    scope = viewModel.viewModelScope,
-                    onBusy = { viewModel.holdSetupOpen = it },
-                    onFinished = viewModel::finishSetup,
-                ).also { made ->
-                    made.set("mac_address", StalkerClient.defaultVirtualMac(androidId(context)))
-                }
-            }
+            val form = rememberPlaylistSetupForm(
+                repository = env.repository,
+                viewModel = viewModel,
+                device = device,
+                key = env,
+            )
             val accountState = account?.account?.collectAsState()?.value
             val offerLink = accountState is AccountState.SignedOut && env.plan?.premiumAvailable == true && !canClose
             val progress by viewModel.syncProgress.collectAsState()
@@ -109,22 +96,6 @@ fun TouchSetupScreen(env: TouchEnv, purpose: SetupPurpose, modifier: Modifier = 
         }
     }
 }
-
-private fun androidId(context: android.content.Context): String =
-    android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
-
-private fun modeLabel(mode: String): String = when (mode) {
-    "XTREAM" -> "Xtream"
-    "M3U" -> "M3U"
-    "STALKER" -> "MAC Portal"
-    SourceProtocol.SMB -> "Shared folder"
-    else -> SourceProtocol.label(mode)
-}
-
-private val PlaylistLanguages = listOf(
-    "EN" to "English", "MULTI" to "Multi-audio", "ES" to "Spanish", "FR" to "French",
-    "DE" to "German", "PT" to "Portuguese", "AR" to "Arabic",
-)
 
 /** The add-a-playlist page: one column, or the words beside the form where there is room for both. */
 @Composable
@@ -224,9 +195,9 @@ private fun FormFields(form: TouchSetupForm, device: String, progress: String, o
     val colors = SlateTheme.colors
     val online = LocalIsOnline.current
     Column(verticalArrangement = Arrangement.spacedBy(SlateSpace.s16)) {
-        val modes = remember(form) { listOf("XTREAM", "M3U", "STALKER") + form.adapters.map { it.protocol } }
+        val modes = remember(form) { playlistModes(form.adapters) }
         TouchTabs(
-            labels = modes.map(::modeLabel),
+            labels = modes.map(::playlistModeLabel),
             selectedIndex = modes.indexOf(form.mode).coerceAtLeast(0),
             onSelect = { form.pick(modes[it]) },
             plain = true,

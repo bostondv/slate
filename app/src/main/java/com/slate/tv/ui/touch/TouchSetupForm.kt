@@ -1,12 +1,20 @@
 package com.slate.tv.ui.touch
 
+import android.content.Context
+import android.provider.Settings
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewModelScope
+import com.slate.tv.SlateApp
 import com.slate.tv.data.remote.MISSING_FIELDS
 import com.slate.tv.data.remote.PlaylistSetupSubmission
 import com.slate.tv.data.remote.SetupCheck
+import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.checkPlaylistSetup
 import com.slate.tv.data.remote.missingRequired
 import com.slate.tv.data.remote.pairingProblem
@@ -15,12 +23,57 @@ import com.slate.tv.data.remote.sourceFieldValues
 import com.slate.tv.data.remote.sourceInputName
 import com.slate.tv.data.source.MediaSourceAdapter
 import com.slate.tv.data.source.SetupPairing
+import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.domain.SlateRepositoryContract
+import com.slate.tv.ui.SlateViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 const val NEEDS_SCHEME = "Enter the full address, starting with http:// or https://."
+
+val PlaylistLanguages: List<Pair<String, String>> = listOf(
+    "EN" to "English", "MULTI" to "Multi-audio", "ES" to "Spanish", "FR" to "French",
+    "DE" to "German", "PT" to "Portuguese", "AR" to "Arabic",
+)
+
+fun playlistModes(adapters: List<MediaSourceAdapter>): List<String> =
+    listOf("XTREAM", "M3U", "STALKER") + adapters.map { it.protocol }
+
+fun playlistModeLabel(mode: String): String = when (mode) {
+    "XTREAM" -> "Xtream"
+    "M3U" -> "M3U"
+    "STALKER" -> "MAC Portal"
+    SourceProtocol.SMB -> "Shared folder"
+    else -> SourceProtocol.label(mode)
+}
+
+@Composable
+fun rememberPlaylistSetupForm(
+    repository: SlateRepositoryContract,
+    viewModel: SlateViewModel,
+    device: String,
+    key: Any = repository,
+): TouchSetupForm {
+    val context = LocalContext.current
+    val app = context.applicationContext as? SlateApp
+    return remember(key) {
+        TouchSetupForm(
+            repository = repository,
+            adapters = app?.repository?.sources?.adapters.orEmpty(),
+            refuse = { app?.refusePlaylist(it) },
+            device = device,
+            scope = viewModel.viewModelScope,
+            onBusy = { viewModel.holdSetupOpen = it },
+            onFinished = viewModel::finishSetup,
+        ).also { made ->
+            made.set("mac_address", StalkerClient.defaultVirtualMac(androidId(context)))
+        }
+    }
+}
+
+private fun androidId(context: Context): String =
+    Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
 
 /** The add-a-playlist form: what is typed, and what sending it does. Fields are named as in the web form. */
 class TouchSetupForm(

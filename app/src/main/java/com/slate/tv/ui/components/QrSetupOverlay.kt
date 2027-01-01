@@ -62,18 +62,21 @@ fun QrSetupOverlay(
     resetPinOf: String? = null,
     /** For a TV joining an account that already has playlists; null hides the choice. */
     onLinkAccount: (() -> Unit)? = null,
+    /** Opens the remote-friendly form on this TV; null hides the choice. */
+    onSetupOnTv: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val closeButtonRequester = remember { FocusRequester() }
+    val initialButtonRequester = remember { FocusRequester() }
     var overlayHasFocus by remember { mutableStateOf(false) }
 
     val addsPlaylist = !isBackupMode && !isSmbMode && resetPinOf == null
-    LaunchedEffect(addsPlaylist, canDismiss, onLinkAccount != null) {
-        if ((canDismiss || onLinkAccount != null) && (!addsPlaylist || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
+    val showSetupOnTv = addsPlaylist && onSetupOnTv != null
+    LaunchedEffect(addsPlaylist, canDismiss, onLinkAccount != null, showSetupOnTv) {
+        if ((showSetupOnTv || canDismiss || onLinkAccount != null) && (!addsPlaylist || BuildConfig.DEV_XTREAM_HOST.isEmpty())) {
             repeat(8) {
                 if (overlayHasFocus) return@LaunchedEffect
-                runCatching { closeButtonRequester.requestFocus() }
+                runCatching { initialButtonRequester.requestFocus() }
                 delay(40)
             }
         }
@@ -182,16 +185,22 @@ fun QrSetupOverlay(
 
             Spacer(Modifier.height(SlateSpace.s8))
             SlateActionRow {
+                if (showSetupOnTv) {
+                    SlateActionButton(
+                        onClick = onSetupOnTv!!,
+                        modifier = Modifier.focusRequester(initialButtonRequester),
+                    ) { ink -> ActionLabel("Set up on this TV", ink) }
+                }
                 if (canDismiss) {
                     SlateActionButton(
                         onClick = onDismiss,
-                        modifier = Modifier.focusRequester(closeButtonRequester),
+                        modifier = if (showSetupOnTv) Modifier else Modifier.focusRequester(initialButtonRequester),
                     ) { ink -> ActionLabel("Close", ink) }
                 }
                 if (onLinkAccount != null) {
                     SlateActionButton(
                         onClick = onLinkAccount,
-                        modifier = if (canDismiss) Modifier else Modifier.focusRequester(closeButtonRequester),
+                        modifier = if (showSetupOnTv || canDismiss) Modifier else Modifier.focusRequester(initialButtonRequester),
                     ) { ink -> ActionLabel("I have an account", ink) }
                 }
                 if (addsPlaylist && BuildConfig.DEV_XTREAM_HOST.isNotEmpty()) {
