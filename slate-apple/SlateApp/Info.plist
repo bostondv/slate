@@ -29,6 +29,10 @@
 	</dict>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>SlateGoogleClientId</key>
+	<string>$(SLATE_GOOGLE_CLIENT_ID)</string>
+	<key>SlateGoogleClientSecret</key>
+	<string>$(SLATE_GOOGLE_CLIENT_SECRET)</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>archivo_condensed.ttf</string>

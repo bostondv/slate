@@ -10,6 +10,7 @@
 - **Rows and overlays:** episode row by season, channel row by group, the guide over live playback, `Up Next` countdown, error card, and a large pause icon while paused.
 - **Buffering:** the animated Slate mark (the same one as while a trailer loads) sits in the middle of the picture with no text, except under the guide. With a status line at the top (such as `Reconnecting`), a small mark sits in that chip instead. With animations off the mark is still.
 - **Interruptions:** Home or an app switch saves progress and releases the stream; movies and episodes return paused at the same place, live and catch-up reopen once. Dialogs and the voice panel do not release. A live stream that ends cleanly reconnects a few times, then shows the error card.
+- **iPhone and iPad app (`slate-apple`):** Drive recordings always play on VLCKit through the loopback `DriveProxy`, with no switch to AVPlayer, no resume position and no subtitle search.
 
 ## Entry points
 - VOD: Hero `Play`, `Continue Watching` (direct resume), Detail `Play`/`Resume`/Source pick, Episode card, or Live TV detail `Start from Beginning in VOD`.

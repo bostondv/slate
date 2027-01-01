@@ -21,6 +21,8 @@ You can also use the Gradle verification alias:
 
 ## 2. Run in Xcode Simulator
 
+Run `slate-apple/fetch-vlckit.sh` first (section 4).
+
 1. Open `slate-apple/Slate.xcodeproj` in Xcode.
 2. Select the `Slate` scheme and an iPhone or iPad Simulator (iOS 17+).
 3. Press **Run** (`⌘R`).
@@ -58,12 +60,23 @@ xcodebuild \
 
 > Free Personal Team provisioning profiles expire after 7 days; re-run from Xcode to refresh them.
 
-## 4. Optional VLCKit Fallback (MPEG-TS / MKV)
+## 4. VLCKit (MPEG-TS / MKV)
 
-`SlateAppKit` uses AVPlayer by default and automatically enables a VLCKit fallback engine when `MobileVLCKit` is linked (`#if canImport(MobileVLCKit)` in [`VLCKitFallbackEngine.swift`](SlateAppKit/Sources/SlateAppKit/Player/VLCKitFallbackEngine.swift)).
+`SlateAppKit` uses AVPlayer by default and VLCKit for MKV, AVI, MPEG-TS, exotic audio and every Google Drive recording. `MobileVLCKit` (LGPL 2.1) is linked as a dynamic framework and is not in git. Fetch it once per checkout, before opening the project:
 
-To enable it:
+```bash
+slate-apple/fetch-vlckit.sh
+```
 
-1. Obtain `MobileVLCKit.xcframework` (dynamic framework build for LGPL compliance on iOS).
-2. Add it as a dependency of `SlateAppKit` (or embed & sign it in the `Slate` app target under **General → Frameworks, Libraries, and Embedded Content**).
-3. Rebuild the `Slate` scheme. No code changes are required; the engine picker in Playback Settings and automatic fallback for MKV, AVI, MPEG-TS, and exotic audio streams activate automatically.
+It downloads VideoLAN's release, verifies its checksum and unpacks it into `slate-apple/Frameworks/`.
+
+## 5. Google Drive recordings
+
+iPhone and iPad play, list and delete the recordings a TV saved to Google Drive. Drive surfaces are hidden unless the build has the OAuth client (the same "TVs and Limited Input devices" client as Android), set in `slate-apple/LocalSigning.xcconfig`:
+
+```
+SLATE_GOOGLE_CLIENT_ID = ...
+SLATE_GOOGLE_CLIENT_SECRET = ...
+```
+
+AVPlayer can't play MPEG-TS over HTTP with a header, so VLCKit plays from a loopback proxy ([`DriveProxy.swift`](SlateAppKit/Sources/SlateAppKit/Drive/DriveProxy.swift)) that adds the `Authorization` header and passes range requests through. Debug builds accept `SLATE_DRIVE_BASE_URL` in the environment to test against a local stand-in for Google.

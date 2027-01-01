@@ -48,3 +48,6 @@ __pycache__/
 
 # Addresses of TVs the perf tool must never run on
 .perf-forbidden-hosts
+
+# Downloaded by slate-apple/fetch-vlckit.sh
+slate-apple/Frameworks/

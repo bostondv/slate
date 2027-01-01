@@ -4,4 +4,8 @@
 //   SLATE_BUNDLE_ID_PREFIX = com.yourname.slate
 // so Xcode signs for your device without modifying Slate.xcodeproj/project.pbxproj.
 SLATE_BUNDLE_ID_PREFIX = com.slate.tv
+// Google Drive OAuth client ("TVs and Limited Input devices"), the same one Android uses. Blank hides Drive.
+// Set both in LocalSigning.xcconfig.
+SLATE_GOOGLE_CLIENT_ID =
+SLATE_GOOGLE_CLIENT_SECRET =
 #include? "LocalSigning.xcconfig"

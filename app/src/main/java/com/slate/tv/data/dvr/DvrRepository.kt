@@ -159,9 +159,7 @@ class DvrRepository(
             }
         val remoteVisible = driveEntries
             .filter { entry -> entry.fileId !in localDriveIds }
-            .filter { entry ->
-                !active.isKids || (entry.profileSyncId.isNotBlank() && entry.profileSyncId == activeSyncId)
-            }
+            .filter { entry -> entry.isVisibleTo(active.isKids, activeSyncId) }
             .map { entry -> entry.toModel(remoteIdFor(entry.fileId)) }
         (localVisible + remoteVisible).sortedWith(
             compareBy<DvrRecordingModel> { if (it.isRecording) 0 else 1 }

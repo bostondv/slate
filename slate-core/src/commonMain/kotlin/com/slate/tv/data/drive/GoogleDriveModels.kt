@@ -80,6 +80,18 @@ sealed interface DriveAboutResult {
     data class Failed(val error: String) : DriveAboutResult
 }
 
+sealed interface DriveListResult {
+    data class Ok(val entries: List<DriveRecordingEntry>) : DriveListResult
+    data object Unauthorized : DriveListResult
+    data class Failed(val error: String) : DriveListResult
+}
+
+sealed interface DriveDeleteResult {
+    data object Ok : DriveDeleteResult
+    data object Unauthorized : DriveDeleteResult
+    data class Failed(val error: String) : DriveDeleteResult
+}
+
 sealed interface DriveConnectionState {
     data object NotConfigured : DriveConnectionState
     data object Disconnected : DriveConnectionState

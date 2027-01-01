@@ -133,7 +133,7 @@ public struct PlayerContainerView: View {
                             ) {
                                 controller.switchEngine(to: .vlcKit)
                             }
-                        } else {
+                        } else if controller.currentRequest?.driveFileId == nil {
                             TouchSecondaryButton("Switch to AVPlayer", systemImage: "cpu", fullWidth: true) {
                                 controller.switchEngine(to: .avPlayer)
                             }

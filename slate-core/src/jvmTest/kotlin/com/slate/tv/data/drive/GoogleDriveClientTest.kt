@@ -213,4 +213,49 @@ class GoogleDriveClientTest {
         assertFalse(creds.toString().contains("super-secret"))
         assertFalse(tokens.toString().contains("super-secret"))
     }
+
+    @Test
+    fun listsRecordingsAcrossPagesNewestFirstAndAppliesTheKidsRule() = runBlocking {
+        server.createContext("/drive/v3/files") { ex ->
+            requests += RecordedRequest(ex.requestMethod, ex.requestURI.toString(), ex.requestHeaders.getFirst("Authorization"), "")
+            val second = ex.requestURI.query.contains("pageToken=p2")
+            val body = if (second) {
+                """{"files":[{"id":"b","name":"Late.ts","size":"20","appProperties":{"start":"2000","end":"5000","profile":"kid"}}]}"""
+            } else {
+                """{"nextPageToken":"p2","files":[{"id":"a","name":"Early.ts","appProperties":{"start":"1000","channel":"One"}}]}"""
+            }
+            respond(ex, 200 to body)
+        }
+        val entries = assertIs<DriveListResult.Ok>(configuredClient().listRecordings("tok")).entries
+        assertEquals(listOf("b", "a"), entries.map { it.fileId })
+        assertEquals("Late", entries[0].title)
+        assertEquals(20L, entries[0].sizeBytes)
+        assertEquals(1000L, entries[1].endMs)
+        assertTrue(requests.all { it.auth == "Bearer tok" })
+        assertEquals(listOf("b"), entries.filter { it.isVisibleTo(isKids = true, activeProfileSyncId = "kid") }.map { it.fileId })
+        assertTrue(entries.none { it.isVisibleTo(isKids = true, activeProfileSyncId = "") })
+        assertEquals(2, entries.count { it.isVisibleTo(isKids = false, activeProfileSyncId = "grown") })
+    }
+
+    @Test
+    fun deleteTreatsAMissingFileAsDeletedAndReportsAnExpiredSignIn() = runBlocking {
+        server.createContext("/drive/v3/files") { ex ->
+            requests += RecordedRequest(ex.requestMethod, ex.requestURI.toString(), ex.requestHeaders.getFirst("Authorization"), "")
+            val code = when (ex.requestURI.path.substringAfterLast('/')) {
+                "gone" -> 404
+                "old" -> 401
+                "broken" -> 500
+                else -> 204
+            }
+            ex.sendResponseHeaders(code, -1)
+            ex.close()
+        }
+        val client = configuredClient()
+        assertEquals(DriveDeleteResult.Ok, client.deleteFile("tok", "f1"))
+        assertEquals(DriveDeleteResult.Ok, client.deleteFile("tok", "gone"))
+        assertEquals(DriveDeleteResult.Unauthorized, client.deleteFile("tok", "old"))
+        assertIs<DriveDeleteResult.Failed>(client.deleteFile("tok", "broken"))
+        assertTrue(requests.all { it.method == "DELETE" })
+    }
+
 }

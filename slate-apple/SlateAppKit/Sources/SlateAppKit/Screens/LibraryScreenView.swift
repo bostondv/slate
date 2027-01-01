@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Library screen strictly scoped to iPhone & iPad with EXACTLY TWO TABS: `Saved` and `Offline`.
-/// Zero Scheduled tab, zero DVR, zero recording copy anywhere.
+/// No Scheduled tab and no recording here: these devices only play the TV's Google Drive recordings.
 public struct LibraryScreenView: View {
     @Environment(SlateStore.self) private var store
     @Environment(\.touchFormFactor) private var formFactor
@@ -11,6 +11,8 @@ public struct LibraryScreenView: View {
     @State private var expandedSeriesKeys: Set<String> = []
     @State private var selectedDownloadForSheet: SwiftDownloadItem? = nil
     @State private var downloadPendingDeletion: SwiftDownloadItem? = nil
+
+    @State private var recordingPendingDeletion: SwiftDriveRecording? = nil
 
     private let tabs = ["Saved", "Offline"]
     private let twoPaneBreakpoint: CGFloat = 840
@@ -43,6 +45,26 @@ public struct LibraryScreenView: View {
         .onAppear {
             downloadManager.attach(store: store)
             downloadManager.refreshStorageStats()
+        }
+        .task(id: driveRefreshKey) {
+            await store.drive.refreshRecordings(profileId: store.activeProfileId)
+        }
+        .confirmationDialog(
+            "Delete \(recordingPendingDeletion?.title ?? "")?",
+            isPresented: Binding(
+                get: { recordingPendingDeletion != nil },
+                set: { if !$0 { recordingPendingDeletion = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: recordingPendingDeletion
+        ) { recording in
+            Button("Delete recording", role: .destructive) {
+                Task { await store.drive.delete(recording) }
+            }
+            Button("Keep", role: .cancel) {}
+        } message: { recording in
+            let size = recording.sizeBytes > 0 ? " (\(SlateTimeFormatter.formatBytes(recording.sizeBytes)))" : ""
+            Text("The recording\(size) will be permanently deleted from Google Drive, on every device.")
         }
         .confirmationDialog(
             deleteDialogTitle,
@@ -304,7 +326,7 @@ public struct LibraryScreenView: View {
         }
     }
 
-    // MARK: - Offline Tab (Downloads ONLY — NO DVR / Recordings)
+    // MARK: - Offline Tab (Downloads and Google Drive recordings)
 
     private var queuedDownloads: [SwiftDownloadItem] {
         store.downloads
@@ -344,15 +366,8 @@ public struct LibraryScreenView: View {
         let groups = readyGroups
 
         return Group {
-            if queue.isEmpty && groups.isEmpty {
-                TouchEmptyState(
-                    title: "Nothing offline yet",
-                    message: "Download a movie or episode from its page to watch it offline.",
-                    actionTitle: "Browse Movies",
-                    onAction: { store.selectTab(.movies) },
-                    secondaryTitle: "Browse Series",
-                    onSecondary: { store.selectTab(.series) }
-                )
+            if queue.isEmpty && groups.isEmpty && store.drive.recordings.isEmpty {
+                driveEmptyState
             } else {
                 GeometryReader { geo in
                     if geo.size.width >= twoPaneBreakpoint {
@@ -368,8 +383,11 @@ public struct LibraryScreenView: View {
                                 .frame(width: SlateSize.hairline)
 
                             ScrollView(.vertical, showsIndicators: false) {
-                                offlineReadyColumn(groups: groups)
-                                    .padding(.bottom, SlateSpace.s24)
+                                VStack(alignment: .leading, spacing: SlateSpace.s8) {
+                                    offlineReadyColumn(groups: groups)
+                                    driveRecordingsColumn
+                                }
+                                .padding(.bottom, SlateSpace.s24)
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -378,6 +396,7 @@ public struct LibraryScreenView: View {
                             VStack(alignment: .leading, spacing: SlateSpace.s8) {
                                 offlineQueueColumn(queue: queue)
                                 offlineReadyColumn(groups: groups)
+                                driveRecordingsColumn
                             }
                             .padding(.bottom, SlateSpace.s28)
                         }
@@ -428,6 +447,125 @@ public struct LibraryScreenView: View {
             }
         }
         .padding(.top, SlateSpace.s8)
+    }
+
+    // MARK: - Google Drive Recordings
+
+    private var driveRefreshKey: String {
+        "\(store.activeProfileId)|\(store.drive.connection)"
+    }
+
+    /// What is wrong with Drive, and the one thing to do about it.
+    private var driveProblem: (message: String, action: String?, run: () -> Void)? {
+        let reconnect = { store.connectDrive() }
+        let retry: () -> Void = {
+            Task { await store.drive.refreshRecordings(profileId: store.activeProfileId) }
+        }
+        if case .needsReconnect = store.drive.connection {
+            return ("Reconnect Google Drive to see and play your Drive recordings.", "Reconnect Google Drive", reconnect)
+        }
+        if let error = store.drive.deleteError {
+            return (error, nil, {})
+        }
+        switch store.drive.listState {
+        case .offline: return ("Offline — can't refresh Google Drive recordings right now.", "Retry Google Drive", retry)
+        case .error: return ("Couldn't load Google Drive recordings.", "Retry Google Drive", retry)
+        default: return nil
+        }
+    }
+
+    private var driveEmptyState: some View {
+        let problem = driveProblem
+        let connect = store.drive.connection == .disconnected
+        let message = problem?.message ?? "Download a movie or episode from its page to watch it offline."
+        return TouchEmptyState(
+            title: "Nothing offline yet",
+            message: message,
+            actionTitle: "Browse Movies",
+            onAction: { store.selectTab(.movies) },
+            secondaryTitle: problem?.action ?? (connect ? "Connect Google Drive" : "Browse Series"),
+            onSecondary: {
+                if let problem, problem.action != nil {
+                    problem.run()
+                } else if connect {
+                    store.connectDrive()
+                } else {
+                    store.selectTab(.series)
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var driveRecordingsColumn: some View {
+        let recordings = store.drive.recordings
+        let edge = touchEdge(for: formFactor)
+        VStack(alignment: .leading, spacing: SlateSpace.s4) {
+            if let problem = driveProblem {
+                VStack(alignment: .leading, spacing: SlateSpace.s8) {
+                    Text(problem.message)
+                        .font(SlateFont.meta)
+                        .foregroundStyle(SlateColors.inkPrimary)
+                    if let action = problem.action {
+                        TouchSecondaryButton(action, action: problem.run)
+                    }
+                }
+                .padding(.horizontal, edge)
+                .padding(.vertical, SlateSpace.s8)
+            } else if store.drive.connection == .disconnected {
+                TouchSecondaryButton("Connect Google Drive", action: { store.connectDrive() })
+                    .padding(.horizontal, edge)
+                    .padding(.vertical, SlateSpace.s8)
+            }
+
+            if !recordings.isEmpty {
+                TouchSectionHeader(
+                    title: "Recordings",
+                    accent: SlateColors.accentMovie,
+                    trailing: "\(recordings.count)"
+                )
+                ForEach(recordings) { recordingRow($0) }
+            }
+        }
+        .padding(.top, SlateSpace.s8)
+    }
+
+    private func recordingRow(_ recording: SwiftDriveRecording) -> some View {
+        HStack(spacing: SlateSpace.s12) {
+            Button {
+                store.startPlayback(recording.playbackRequest)
+            } label: {
+                VStack(alignment: .leading, spacing: SlateSpace.s2) {
+                    Text(recording.title)
+                        .font(SlateFont.rowTitle)
+                        .foregroundStyle(SlateColors.inkPrimary)
+                        .lineLimit(1)
+                    Text(recording.caption)
+                        .font(SlateFont.meta)
+                        .foregroundStyle(SlateColors.inkSecondary)
+                        .lineLimit(2)
+                    Text("DRIVE")
+                        .font(SlateFont.caption)
+                        .foregroundStyle(SlateColors.inkSecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            TouchIconButton(systemImage: "play.fill", accessibilityLabel: "Play \(recording.title)") {
+                store.startPlayback(recording.playbackRequest)
+            }
+            TouchIconButton(
+                systemImage: "trash",
+                accessibilityLabel: "Delete \(recording.title)",
+                tint: SlateColors.inkSecondary
+            ) {
+                recordingPendingDeletion = recording
+            }
+        }
+        .padding(.horizontal, touchEdge(for: formFactor))
+        .padding(.vertical, SlateSpace.s10)
     }
 
     private var storageSummaryBar: some View {

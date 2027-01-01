@@ -67,6 +67,16 @@ public struct SlateRootView: View {
             .environment(store)
         }
         .preferredColorScheme(.dark)
+        .sheet(
+            isPresented: Binding(
+                get: { store.drive.connectStep != nil },
+                set: { if !$0 { store.drive.closeConnect() } }
+            )
+        ) {
+            DriveConnectScreenView()
+                .environment(store)
+                .presentationBackground(SlateColors.rail)
+        }
         .task {
             if !store.hasCompletedInitialLoad {
                 await store.bootstrap()

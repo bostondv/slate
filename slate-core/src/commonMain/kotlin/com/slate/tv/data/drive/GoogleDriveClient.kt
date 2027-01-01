@@ -4,8 +4,10 @@ import com.slate.tv.core.JSONObject
 import com.slate.tv.core.ioDispatcher
 import com.slate.tv.core.platformHttpClient
 import io.ktor.client.HttpClient
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -13,6 +15,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.Parameters
 import io.ktor.http.content.ByteArrayContent
 import io.ktor.http.formUrlEncode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 /**
@@ -169,6 +172,53 @@ class GoogleDriveClient(
             )
         } catch (_: Exception) {
             DriveAboutResult.Failed("network_error")
+        }
+    }
+
+    /** Every finished SLATE recording in Drive, newest first as Drive returns no order of its own. */
+    suspend fun listRecordings(accessToken: String): DriveListResult = withContext(ioDispatcher) {
+        try {
+            val entries = ArrayList<DriveRecordingEntry>()
+            var pageToken: String? = null
+            do {
+                val response = httpClient.get("$apiBase/drive/v3/files") {
+                    header("Authorization", "Bearer $accessToken")
+                    parameter("q", DriveRecordingList.QUERY)
+                    parameter("fields", DriveRecordingList.FIELDS)
+                    parameter("pageSize", "100")
+                    pageToken?.let { parameter("pageToken", it) }
+                }
+                if (response.status.value == 401) return@withContext DriveListResult.Unauthorized
+                if (response.status.value !in 200..299) {
+                    return@withContext DriveListResult.Failed("http_${response.status.value}")
+                }
+                val page = DriveRecordingList.parse(response.bodyAsText())
+                entries += page.entries
+                pageToken = page.nextPageToken
+            } while (pageToken != null)
+            DriveListResult.Ok(entries.sortedByDescending { it.startMs })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DriveListResult.Failed("network_error")
+        }
+    }
+
+    /** Deletes for good, freeing the space. A file already gone counts as deleted. */
+    suspend fun deleteFile(accessToken: String, fileId: String): DriveDeleteResult = withContext(ioDispatcher) {
+        try {
+            val response = httpClient.delete("$apiBase/drive/v3/files/$fileId") {
+                header("Authorization", "Bearer $accessToken")
+            }
+            when (val code = response.status.value) {
+                401 -> DriveDeleteResult.Unauthorized
+                404, in 200..299 -> DriveDeleteResult.Ok
+                else -> DriveDeleteResult.Failed("http_$code")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            DriveDeleteResult.Failed("network_error")
         }
     }
 

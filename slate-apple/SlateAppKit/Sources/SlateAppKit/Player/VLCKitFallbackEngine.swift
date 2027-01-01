@@ -53,6 +53,9 @@ public final class VLCKitFallbackEngine: NSObject, SlatePlaybackEngine {
     public private(set) var selectedAudioTrackId: String?
     public private(set) var selectedSubtitleTrackId: String?
 
+    /// Length from metadata, for a stream VLC can't measure (a recording served over HTTP). 0 when unknown.
+    var knownDurationMs: Int64 = 0
+
     public var playbackRate: Float = 1.0 {
         didSet {
             #if canImport(MobileVLCKit)
@@ -218,7 +221,11 @@ public final class VLCKitFallbackEngine: NSObject, SlatePlaybackEngine {
         #if canImport(MobileVLCKit)
         guard let player = vlcPlayer else { return }
         let clampedMs = durationMs > 0 ? min(max(0, ms), durationMs) : max(0, ms)
-        player.time = VLCTime(int: Int32(clamping: clampedMs))
+        if (player.media?.length.intValue ?? 0) > 0 || knownDurationMs <= 0 {
+            player.time = VLCTime(int: Int32(clamping: clampedMs))
+        } else {
+            player.position = Float(Double(clampedMs) / Double(knownDurationMs))
+        }
         positionMs = clampedMs
         hasEnded = false
         #endif
@@ -323,11 +330,18 @@ extension VLCKitFallbackEngine: VLCMediaPlayerDelegate {
         Task { @MainActor [weak self] in
             guard let self, let player = self.vlcPlayer else { return }
             let pos = Int64(player.time.intValue)
+            // VLC reports "buffering" all through playback and may not follow it with "playing"
+            if pos > self.positionMs && !self.isPaused {
+                self.isBuffering = false
+                self.isPlaying = true
+            }
             if pos >= 0 {
                 self.positionMs = pos
             }
             if let len = player.media?.length.intValue, len > 0 {
                 self.durationMs = Int64(len)
+            } else if self.knownDurationMs > 0 {
+                self.durationMs = self.knownDurationMs
             }
             let vSize = player.videoSize
             if vSize.width > 0 && vSize.height > 0 {

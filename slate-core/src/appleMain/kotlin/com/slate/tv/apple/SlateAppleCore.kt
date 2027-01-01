@@ -25,6 +25,8 @@ import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.db.openSlateDatabase
 import com.slate.tv.data.db.writeTransaction
+import com.slate.tv.data.drive.DriveConfig
+import com.slate.tv.data.drive.DriveCredentials
 import com.slate.tv.data.remote.SkipTimesClient
 import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.SubtitleClient
@@ -403,11 +405,17 @@ class SlateAppleCore private constructor(
     private var accountSyncSecretB64: String = ""
     private var accountSyncEngine: SyncEngine? = null
     private var accountSyncPlaylistsChanged: Boolean = false
+    private var drive: AppleDrive? = null
     private val appleSyncActions = object : SyncActions {
         override suspend fun deletePlaylist(id: Long) = this@SlateAppleCore.deletePlaylist(id)
         override suspend fun deleteProfile(id: Long) = this@SlateAppleCore.deleteProfile(id)
         override fun settings(): Map<String, String> = syncPrefs.readSyncedSettings()
         override suspend fun applySetting(name: String, value: String) = syncPrefs.writeSyncedSetting(name, value)
+        // Without these the next sync would read "no Drive connection here" as a disconnect and remove it everywhere
+        override fun driveConnection(): DriveCredentials? = drive?.credentials()
+        override suspend fun applyDriveConnection(credentials: DriveCredentials?) {
+            drive?.applySynced(credentials)
+        }
         override suspend fun onDataChanged(playlistsChanged: Boolean) {
             if (playlistsChanged) accountSyncPlaylistsChanged = true
         }
@@ -425,6 +433,21 @@ class SlateAppleCore private constructor(
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5i848pb2yWLbsOt1g52YQmIG5uWfDWZ6yipcEtWi76Ivp9aMNq36ZT9RrH-mCLKvhDqUPStvfaHKgKLpN-fwDA"
 
         fun open(dbPath: String): SlateAppleCore = SlateAppleCore(openSlateDatabase(dbPath))
+    }
+
+    // ---- Google Drive ----
+
+    /** Call once, before the first account sync. */
+    fun configureDrive(config: DriveConfig, store: AppleDriveStore): AppleDrive =
+        AppleDrive(config, store, coreScope, httpClient).also { drive = it }
+
+    /** The Drive recordings [profileId] may see. */
+    suspend fun listDriveRecordings(profileId: Long): AppleDriveListing {
+        val drive = drive ?: return AppleDriveListing("disconnected", emptyList())
+        database.syncDao().assignProfileIds()
+        // An unknown profile is treated as Kids: show nothing rather than everything
+        val profile = database.profileDao().get(profileId)
+        return drive.list(isKids = profile?.isKids ?: true, profileSyncId = profile?.syncId.orEmpty())
     }
 
     fun close() {

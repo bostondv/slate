@@ -616,6 +616,11 @@ private struct AccountSettingsSection: View {
                     action: { confirmingUnlink = true }
                 )
             }
+
+            if store.drive.isAvailable {
+                SettingsDivider()
+                DriveSettingsRows()
+            }
         }
         .task {
             if store.isLinked {
@@ -651,6 +656,61 @@ private struct AccountSettingsSection: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Sync stops. Playlists, profiles, and history stay on this \(device).")
+        }
+    }
+}
+
+// MARK: - Google Drive
+
+private struct DriveSettingsRows: View {
+    @Environment(SlateStore.self) private var store
+    @State private var confirmingDisconnect = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRowView(label: "Google Drive", value: value, help: help, action: {
+                if case .connected = store.drive.connection {
+                    confirmingDisconnect = true
+                } else {
+                    store.connectDrive()
+                }
+            })
+            if case .connected = store.drive.connection {
+                SettingsDivider()
+                SettingsRowView(
+                    label: "Disconnect Google Drive",
+                    help: "Revokes access and removes Drive from all devices on your SLATE account.",
+                    action: { confirmingDisconnect = true }
+                )
+            }
+        }
+        .confirmationDialog(
+            "Disconnect Google Drive?",
+            isPresented: $confirmingDisconnect,
+            titleVisibility: .visible
+        ) {
+            Button("Disconnect", role: .destructive) {
+                Task { await store.drive.disconnect() }
+            }
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("Google Drive access will be revoked and removed from all devices on your SLATE account. Existing files in Drive stay there.")
+        }
+    }
+
+    private var value: String {
+        switch store.drive.connection {
+        case let .connected(email): return email.isEmpty ? "Connected" : email
+        case .needsReconnect: return "Reconnect Google Drive"
+        default: return "Not connected"
+        }
+    }
+
+    private var help: String {
+        switch store.drive.connection {
+        case .connected: return "Shared with your TV and devices on this SLATE account."
+        case .needsReconnect: return "Access expired. Reconnect to keep using Drive."
+        default: return "Connect once to share TV recordings across every device on your SLATE account."
         }
     }
 }

@@ -29,6 +29,7 @@ public final class SlateStore {
     private let keychain: KeychainStore
     private let defaults: UserDefaults
     private var toastTask: Task<Void, Never>?
+    public let drive: DriveManager
 
     // MARK: - Bootstrap & Core Data State
 
@@ -123,6 +124,8 @@ public final class SlateStore {
         let resolvedPath = dbPath ?? Self.defaultDatabasePath()
         Self.ensureParentDirectory(for: resolvedPath)
         self.core = SlateAppleCore.companion.open(dbPath: resolvedPath)
+        // Before any sync: the sync has to see the Drive connection this device holds
+        self.drive = DriveManager(core: core, keychain: keychain)
 
         // Restore preferences
         self.recentSearches = defaults.stringArray(forKey: DefaultsKey.recentSearches) ?? []
@@ -152,6 +155,10 @@ public final class SlateStore {
                 self.entitlement = ent
                 self.isPremium = ent.premium
             }
+        }
+
+        drive.onChanged = { [weak self] in
+            await self?.syncAccountNow()
         }
     }
 
@@ -264,6 +271,17 @@ public final class SlateStore {
 
     public func stopPlayback() {
         activePlayback = nil
+    }
+
+    /// Connecting needs Premium, as recording does. Reconnecting an existing connection doesn't ask again.
+    public func connectDrive() {
+        if case .needsReconnect = drive.connection {
+            drive.startConnect()
+        } else if isPremium {
+            drive.startConnect()
+        } else {
+            activeOverlay = .premium
+        }
     }
 
     public func showToast(_ message: String, isError: Bool = false) {
@@ -435,6 +453,7 @@ public final class SlateStore {
     public func selectProfile(_ profile: SwiftProfile) async {
         activeProfile = profile
         defaults.set(Int(profile.id), forKey: DefaultsKey.activeProfileId)
+        drive.profileChanged()
         navigationPath = []
         await refreshActiveProfileContent()
     }
@@ -948,6 +967,7 @@ public final class SlateStore {
         switch outcome.status {
         case "done":
             accountSyncStatus = "idle"
+            drive.refreshConnection()
             await refreshProfiles()
             await refreshPlaylists()
             await refreshActiveProfileContent()
@@ -968,6 +988,7 @@ public final class SlateStore {
     private func clearLocalAccountState() async {
         accountSyncDebounceTask?.cancel()
         try? await core.clearAccountSync()
+        await drive.clearLocal()
         keychain.clearAccountKeys()
         deviceId = ""
         emailHint = ""

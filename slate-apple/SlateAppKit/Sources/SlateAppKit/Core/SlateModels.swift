@@ -993,6 +993,8 @@ public struct SwiftPlaybackRequest: Identifiable, Hashable, Sendable {
     public let imdbId: String
     public let isOffline: Bool
     public let localFilePath: String?
+    /// Set for a recording played from Google Drive.
+    public let driveFileId: String?
 
     public init(
         itemKey: String,
@@ -1012,7 +1014,8 @@ public struct SwiftPlaybackRequest: Identifiable, Hashable, Sendable {
         tmdbId: Int = 0,
         imdbId: String = "",
         isOffline: Bool = false,
-        localFilePath: String? = nil
+        localFilePath: String? = nil,
+        driveFileId: String? = nil
     ) {
         self.itemKey = itemKey
         self.title = title
@@ -1032,5 +1035,6 @@ public struct SwiftPlaybackRequest: Identifiable, Hashable, Sendable {
         self.imdbId = imdbId
         self.isOffline = isOffline
         self.localFilePath = localFilePath
+        self.driveFileId = driveFileId
     }
 }

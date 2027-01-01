@@ -168,6 +168,9 @@ public final class SlatePlayerController {
     private var upNextTask: Task<Void, Never>?
     private var idleMonitorTask: Task<Void, Never>?
     private var metadataTask: Task<Void, Never>?
+    private var driveProxy: DriveProxy?
+    /// iOS can drop the proxy's socket while suspended, so the next resume reopens it.
+    private var driveNeedsReopen = false
     private var subtitleTask: Task<Void, Never>?
     private var interruptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
@@ -256,6 +259,7 @@ public final class SlatePlayerController {
         activeEngineKind = targetEngine
         let startMs = request.mediaType == .liveTv ? 0 : max(0, request.startPositionMs)
 
+        vlcEngine.knownDurationMs = request.driveFileId != nil ? request.durationMs : 0
         activeEngine.playbackRate = playbackRate
         activeEngine.aspectMode = aspectMode
         activeEngine.load(url: streamURL, startPositionMs: startMs, autoPlay: true)
@@ -277,6 +281,9 @@ public final class SlatePlayerController {
         if isPlaying || isBuffering {
             activeEngine.pause()
             saveProgressNow(force: true)
+        } else if driveNeedsReopen {
+            retry()
+            return
         } else {
             activeEngine.play()
         }
@@ -290,6 +297,7 @@ public final class SlatePlayerController {
         }
         saveProgressNow(force: true)
         activeEngine.pause()
+        driveNeedsReopen = currentRequest?.driveFileId != nil
         updateIdleTimer()
         updateNowPlaying()
     }
@@ -327,7 +335,12 @@ public final class SlatePlayerController {
         }
         let resumePos = isLive ? 0 : positionMs
         let urlString = currentStreamUrlString(request)
-        guard let url = resolveURL(from: urlString, isOffline: request.isOffline, localFilePath: request.localFilePath) else {
+        // A Drive recording is MPEG-TS, which only VLCKit plays
+        if request.driveFileId != nil && kind != .vlcKit { return }
+        let resolved = request.driveFileId != nil
+            ? resolvePlaybackURL(for: request)
+            : resolveURL(from: urlString, isOffline: request.isOffline, localFilePath: request.localFilePath)
+        guard let url = resolved else {
             errorMessage = "No valid stream URL available."
             return
         }
@@ -456,7 +469,7 @@ public final class SlatePlayerController {
     }
 
     public func searchOnlineSubtitlesIfNeeded() {
-        guard !isLive, !didAttemptSubtitleSearch, !isSearchingSubtitles else { return }
+        guard !isLive, !didAttemptSubtitleSearch, !isSearchingSubtitles, currentRequest?.driveFileId == nil else { return }
         guard let req = currentRequest, let store else { return }
         didAttemptSubtitleSearch = true
         isSearchingSubtitles = true
@@ -572,6 +585,9 @@ public final class SlatePlayerController {
 
         avEngine.stopAndTeardown()
         vlcEngine.stopAndTeardown()
+        driveProxy?.stop()
+        driveProxy = nil
+        driveNeedsReopen = false
 
         removeSystemObservers()
         removeRemoteCommands()
@@ -604,6 +620,11 @@ public final class SlatePlayerController {
     }
 
     private func handlePlaybackEnded() {
+        // VLC reports a request Drive refused as an immediate end
+        if currentRequest?.driveFileId != nil && positionMs == 0 {
+            handlePlaybackError("", from: .vlcKit)
+            return
+        }
         updateIdleTimer()
         saveProgressNow(force: true)
 
@@ -639,6 +660,15 @@ public final class SlatePlayerController {
             return
         }
 
+        if currentRequest?.driveFileId != nil {
+            if case .needsReconnect = store?.drive.connection {
+                errorMessage = "Reconnect Google Drive to play this recording."
+            } else {
+                errorMessage = "Couldn't play this recording from Google Drive. Check the connection and try again."
+            }
+            return
+        }
+
         errorMessage = message
     }
 
@@ -657,6 +687,7 @@ public final class SlatePlayerController {
     }
 
     private func selectInitialEngine(for urlString: String, store: SlateStore) -> SlatePlaybackEngineKind {
+        if currentRequest?.driveFileId != nil { return .vlcKit }
         switch store.preferredEngine {
         case SlatePlaybackEngineKind.vlcKit.rawValue:
             return VLCKitFallbackEngine.isAvailable ? .vlcKit : .avPlayer
@@ -668,11 +699,24 @@ public final class SlatePlayerController {
     }
 
     private func resolvePlaybackURL(for request: SwiftPlaybackRequest) -> URL? {
-        resolveURL(
+        if let fileId = request.driveFileId {
+            return openDriveProxy(fileId: fileId)
+        }
+        return resolveURL(
             from: request.streamUrl,
             isOffline: request.isOffline,
             localFilePath: request.localFilePath
         )
+    }
+
+    private func openDriveProxy(fileId: String) -> URL? {
+        driveProxy?.stop()
+        driveProxy = nil
+        guard let drive = store?.drive, let upstream = drive.mediaURL(fileId: fileId) else { return nil }
+        driveProxy = DriveProxy(upstream: upstream) { forceRefresh in
+            await drive.accessToken(forceRefresh: forceRefresh)
+        }
+        return driveProxy?.url
     }
 
     private func resolveURL(from remoteString: String, isOffline: Bool, localFilePath: String?) -> URL? {
@@ -715,12 +759,15 @@ public final class SlatePlayerController {
             tmdbId: request.tmdbId,
             imdbId: request.imdbId,
             isOffline: request.isOffline,
-            localFilePath: request.localFilePath
+            localFilePath: request.localFilePath,
+            driveFileId: request.driveFileId
         )
     }
 
     private func loadAncillaryMetadata(for request: SwiftPlaybackRequest, store: SlateStore) {
         metadataTask?.cancel()
+        // A recording has no catalogue sources, skip times or guide of its own
+        if request.driveFileId != nil { return }
         metadataTask = Task { [weak self] in
             if request.mediaType == .movie || request.mediaType == .series {
                 async let loadedSources = store.getStreamsForItem(itemKey: request.itemKey)
@@ -966,7 +1013,8 @@ public final class SlatePlayerController {
     }
 
     private func saveProgressNow(force: Bool) {
-        guard let req = currentRequest, let store, req.mediaType != .liveTv else { return }
+        // No resume position for Drive recordings: it isn't shared between devices
+        guard let req = currentRequest, let store, req.mediaType != .liveTv, req.driveFileId == nil else { return }
         let pos = hasEnded && durationMs > 0 ? durationMs : positionMs
         let dur = max(durationMs, req.durationMs)
         guard dur > 0 || pos >= 5_000 else { return }
