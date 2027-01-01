@@ -5,6 +5,9 @@ import com.slate.tv.data.cloud.CloudCrypto
 import com.slate.tv.data.db.SyncMetaEntity
 import com.slate.tv.data.db.SyncStateEntity
 
+/** Starts a group row whose playlist this device doesn't have: it keeps the sync key so nothing is lost. */
+const val FOREIGN_KEY = "?"
+
 /** The bookkeeping the engine reads and writes; Room's `SyncDao` on Android. */
 interface SyncLedger {
     suspend fun states(): List<SyncStateEntity>

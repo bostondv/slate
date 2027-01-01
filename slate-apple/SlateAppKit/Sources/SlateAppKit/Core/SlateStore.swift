@@ -53,8 +53,11 @@ public final class SlateStore {
     public var isSyncing: Bool = false
     public var syncStatusText: String = ""
     public var syncProgress: Double = 0
+    public var accountSyncStatus: String = "off" // "off", "idle", "syncing", "paused", "error"
+    public var lastAccountSyncMs: Int64 = 0
     public var toastMessage: String?
     public var toastIsError: Bool = false
+    private var accountSyncDebounceTask: Task<Void, Never>?
 
     // MARK: - Navigation & Overlay State
 
@@ -85,10 +88,16 @@ public final class SlateStore {
         didSet { defaults.set(autoPiP, forKey: DefaultsKey.autoPiP) }
     }
     public var defaultSubtitleLang: String {
-        didSet { defaults.set(defaultSubtitleLang, forKey: DefaultsKey.defaultSubtitleLang) }
+        didSet {
+            defaults.set(defaultSubtitleLang, forKey: DefaultsKey.defaultSubtitleLang)
+            if oldValue != defaultSubtitleLang { noteLocalChange() }
+        }
     }
     public var subtitleSize: String {
-        didSet { defaults.set(subtitleSize, forKey: DefaultsKey.subtitleSize) }
+        didSet {
+            defaults.set(subtitleSize, forKey: DefaultsKey.subtitleSize)
+            if oldValue != subtitleSize { noteLocalChange() }
+        }
     }
     public var defaultAspectMode: String {
         didSet { defaults.set(defaultAspectMode, forKey: DefaultsKey.defaultAspectMode) }
@@ -178,9 +187,21 @@ public final class SlateStore {
         await refreshActiveProfileContent()
         await refreshDownloads()
 
+        if isLinked {
+            await configureAccountSyncFromKeychain()
+            await syncAccountNow()
+        }
+
         if playlists.isEmpty {
             activeOverlay = .setup(isAddingSource: false)
         }
+    }
+
+    public func onForeground() async {
+        guard isLinked else { return }
+        await configureAccountSyncFromKeychain()
+        await refreshLinkedDevices()
+        await syncAccountNow()
     }
 
     public func refreshActiveProfileContent() async {
@@ -287,6 +308,7 @@ public final class SlateStore {
             epgUrl: epgUrl
         ).int64Value
         await refreshPlaylists()
+        noteLocalChange()
         return id
     }
 
@@ -302,6 +324,7 @@ public final class SlateStore {
             epgUrl: epgUrl
         ).int64Value
         await refreshPlaylists()
+        noteLocalChange()
         return id
     }
 
@@ -317,6 +340,7 @@ public final class SlateStore {
             macAddress: macAddress
         ).int64Value
         await refreshPlaylists()
+        noteLocalChange()
         return id
     }
 
@@ -336,6 +360,7 @@ public final class SlateStore {
             userId: userId
         ).int64Value
         await refreshPlaylists()
+        noteLocalChange()
         return id
     }
 
@@ -344,6 +369,7 @@ public final class SlateStore {
             try await core.deletePlaylist(playlistId: id)
             await refreshPlaylists()
             await refreshActiveProfileContent()
+            noteLocalChange()
             showToast("Playlist removed")
         } catch {
             showToast("Failed to remove playlist", isError: true)
@@ -438,6 +464,7 @@ public final class SlateStore {
             pinHash: pinHash
         ).int64Value
         await refreshProfiles()
+        noteLocalChange()
         return savedId
     }
 
@@ -446,6 +473,7 @@ public final class SlateStore {
             try await core.deleteProfile(id: id)
             await refreshProfiles()
             await refreshActiveProfileContent()
+            noteLocalChange()
             showToast("Profile deleted")
         } catch {
             showToast("Could not delete profile", isError: true)
@@ -470,6 +498,53 @@ public final class SlateStore {
         } catch {
             // Keep existing home feed on transient error
         }
+    }
+
+    public func getDiscoverFeed(mediaType: SlateMediaType) async -> SwiftHomeFeed {
+        do {
+            let dto = try await core.getDiscoverFeed(mediaType: mediaType.rawValue, profileId: activeProfileId)
+            return SwiftHomeFeed(dto)
+        } catch {
+            return SwiftHomeFeed()
+        }
+    }
+
+    public func getMoreLikeThis(itemKey: String, shownKeys: [String] = []) async -> [SwiftMediaItem] {
+        (try? await core.getMoreLikeThis(
+            itemKey: itemKey,
+            profileId: activeProfileId,
+            shownKeys: shownKeys
+        ).map(SwiftMediaItem.init)) ?? []
+    }
+
+    public func getSearchPicks() async -> [SwiftHomeShelf] {
+        (try? await core.getSearchPicks(profileId: activeProfileId).map(SwiftHomeShelf.init)) ?? []
+    }
+
+    public func sortRecommended(mediaType: SlateMediaType, items: [SwiftMediaItem]) async -> [SwiftMediaItem] {
+        guard items.count > 1 else { return items }
+        let orderedKeys = (try? await core.sortRecommended(
+            mediaType: mediaType.rawValue,
+            profileId: activeProfileId,
+            itemKeys: items.map(\.itemKey)
+        )) ?? items.map(\.itemKey)
+        let byKey = Dictionary(uniqueKeysWithValues: items.map { ($0.itemKey, $0) })
+        return orderedKeys.compactMap { byKey[$0] }
+    }
+
+    public func getStreamingServiceFeed(mediaType: SlateMediaType, providerId: String) async -> [SwiftHomeShelf] {
+        (try? await core.getStreamingServiceFeed(
+            mediaType: mediaType.rawValue,
+            providerId: providerId,
+            profileId: activeProfileId
+        ).map(SwiftHomeShelf.init)) ?? []
+    }
+
+    public func resetRecommendations() async {
+        try? await core.resetRecommendations(profileId: activeProfileId)
+        await loadHomeFeed()
+        noteLocalChange()
+        showToast("Recommendations reset")
     }
 
     public func loadLiveCategories(profileId: Int64? = nil) async {
@@ -592,6 +667,7 @@ public final class SlateStore {
         }
         await loadLiveChannels(categoryId: nil, favoritesOnly: false)
         await loadHomeFeed()
+        noteLocalChange()
         return next
     }
 
@@ -607,12 +683,14 @@ public final class SlateStore {
             return false
         }
         await loadSavedItems()
+        noteLocalChange()
         return next
     }
 
     public func setVote(itemKey: String, vote: Int) async {
         try? await core.setVote(profileId: activeProfileId, itemKey: itemKey, vote: Int32(vote))
         await loadHomeFeed()
+        noteLocalChange()
     }
 
     public func saveWatchProgress(
@@ -640,6 +718,7 @@ public final class SlateStore {
         )
         await loadContinueWatching()
         await loadWatchHistory()
+        noteLocalChange()
     }
 
     public func loadContinueWatching(profileId: Int64? = nil) async {
@@ -667,6 +746,7 @@ public final class SlateStore {
         try? await core.removeFromContinueWatching(profileId: activeProfileId, itemKey: itemKey)
         await loadContinueWatching()
         await loadHomeFeed()
+        noteLocalChange()
     }
 
     // MARK: - Custom Channel Groups
@@ -684,17 +764,20 @@ public final class SlateStore {
             return nil
         }
         await loadCustomGroups()
+        noteLocalChange()
         return id
     }
 
     public func deleteCustomGroup(groupId: Int64) async {
         try? await core.deleteCustomGroup(groupId: groupId)
         await loadCustomGroups()
+        noteLocalChange()
     }
 
     public func setChannelInGroup(groupId: Int64, channelKey: String, included: Bool) async {
         try? await core.setChannelInGroup(groupId: groupId, channelKey: channelKey, included: included)
         await loadCustomGroups()
+        noteLocalChange()
     }
 
     // MARK: - Downloads DB
@@ -805,6 +888,8 @@ public final class SlateStore {
         }
         let result = SwiftDeviceLinkPollResult(dto)
         if result.status == "approved" {
+            // Clear sync bookkeeping before first link so existing local data merges cleanly
+            try? await core.resetAccountSyncState()
             keychain.setString(result.deviceId, forKey: KeychainStore.Key.deviceId)
             keychain.setString(result.deviceToken, forKey: KeychainStore.Key.deviceToken)
             keychain.setString(result.householdSecretB64, forKey: KeychainStore.Key.householdSecret)
@@ -814,10 +899,84 @@ public final class SlateStore {
             deviceId = result.deviceId
             emailHint = result.emailHint
             isLinked = true
+            accountSyncStatus = "idle"
             applyVerifiedEntitlement(jws: result.entitlement, deviceId: result.deviceId)
+            await configureAccountSyncFromKeychain(host: host)
             await refreshLinkedDevices(host: host)
+            await syncAccountNow(host: host)
         }
         return result
+    }
+
+    private func configureAccountSyncFromKeychain(host: String = defaultCloudHost) async {
+        let token = keychain.string(forKey: KeychainStore.Key.deviceToken) ?? ""
+        let secret = keychain.string(forKey: KeychainStore.Key.householdSecret) ?? ""
+        if !token.isEmpty, !secret.isEmpty {
+            try? await core.configureAccountSync(host: host, deviceToken: token, householdSecretB64: secret)
+            lastAccountSyncMs = (try? await core.getLastAccountSyncMs().int64Value) ?? 0
+            if accountSyncStatus == "off" {
+                accountSyncStatus = "idle"
+            }
+        }
+    }
+
+    public func noteLocalChange() {
+        guard isLinked else { return }
+        accountSyncDebounceTask?.cancel()
+        accountSyncDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, let self, self.isLinked else { return }
+            let hasChanges = (try? await self.core.captureLocalChanges().boolValue) ?? false
+            if hasChanges {
+                await self.syncAccountNow()
+            }
+        }
+    }
+
+    public func syncAccountNow(host: String = defaultCloudHost) async {
+        guard isLinked else {
+            accountSyncStatus = "off"
+            return
+        }
+        await configureAccountSyncFromKeychain(host: host)
+        accountSyncStatus = "syncing"
+        guard let outcome = try? await core.syncAccountNow() else {
+            accountSyncStatus = "error"
+            return
+        }
+        lastAccountSyncMs = outcome.lastSyncMs
+        switch outcome.status {
+        case "done":
+            accountSyncStatus = "idle"
+            await refreshProfiles()
+            await refreshPlaylists()
+            await refreshActiveProfileContent()
+            if outcome.playlistsChanged {
+                await syncAllPlaylists()
+            }
+        case "not_premium":
+            accountSyncStatus = "paused"
+            await refreshLinkedDevices(host: host)
+        case "unlinked":
+            await clearLocalAccountState()
+            showToast("This device was unlinked from your account", isError: true)
+        default:
+            accountSyncStatus = "error"
+        }
+    }
+
+    private func clearLocalAccountState() async {
+        accountSyncDebounceTask?.cancel()
+        try? await core.clearAccountSync()
+        keychain.clearAccountKeys()
+        deviceId = ""
+        emailHint = ""
+        isLinked = false
+        linkedDevices = []
+        entitlement = nil
+        isPremium = false
+        accountSyncStatus = "off"
+        lastAccountSyncMs = 0
     }
 
     public func refreshLinkedDevices(host: String = defaultCloudHost) async {
@@ -851,13 +1010,7 @@ public final class SlateStore {
         if let token = keychain.string(forKey: KeychainStore.Key.deviceToken), !token.isEmpty {
             _ = try? await core.unlinkDevice(host: host, deviceToken: token)
         }
-        keychain.clearAccountKeys()
-        deviceId = ""
-        emailHint = ""
-        isLinked = false
-        linkedDevices = []
-        entitlement = nil
-        isPremium = false
+        await clearLocalAccountState()
         showToast("Device unlinked")
         return true
     }

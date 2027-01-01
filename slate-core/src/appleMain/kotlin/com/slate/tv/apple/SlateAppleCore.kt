@@ -34,18 +34,39 @@ import com.slate.tv.data.remote.XtreamClient
 import com.slate.tv.data.repo.CatalogSyncer
 import com.slate.tv.data.repo.CatalogWriter
 import com.slate.tv.data.repo.SyncPrefs
+import com.slate.tv.data.repo.TasteStore
 import com.slate.tv.data.source.SourceProtocol
+import com.slate.tv.data.sync.SyncActions
+import com.slate.tv.data.sync.SyncEngine
+import com.slate.tv.data.sync.SyncOutcome
+import com.slate.tv.data.sync.SyncStore
 import com.slate.tv.domain.CatalogSource
+import com.slate.tv.domain.CatalogSubTab
+import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.KidsFilter
 import com.slate.tv.domain.KidsLiveAllowlist
 import com.slate.tv.domain.LiveCuration
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.RowEngine
+import com.slate.tv.domain.ServiceShelves
+import com.slate.tv.domain.ShelfRowModel
+import com.slate.tv.domain.SimilarTitles
 import com.slate.tv.domain.SyncProgress
+import com.slate.tv.domain.TasteKind
+import com.slate.tv.domain.VoteTaste
 import com.slate.tv.platform.currentTimeMillis
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.NSUserDefaults
 
 // ---- Swift-friendly immutable DTOs ----
@@ -355,11 +376,18 @@ data class AppleSkipSegment(
     val endMs: Long,
 )
 
+data class AppleSyncOutcome(
+    val status: String, // "done", "unlinked", "not_premium", "failed", "disabled"
+    val lastSyncMs: Long,
+    val playlistsChanged: Boolean = false,
+)
+
 // ---- Main Apple Core Facade ----
 
 class SlateAppleCore private constructor(
     private val database: SlateDatabase,
 ) {
+    private val coreScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val httpClient = platformHttpClient(15_000, 90_000, 240_000)
     private val xtreamClient = XtreamClient(httpClient)
     private val stalkerClient = StalkerClient(httpClient)
@@ -367,11 +395,29 @@ class SlateAppleCore private constructor(
     private val tmdbSnapshotClient = TmdbSnapshotClient(httpClient)
     private val writer = CatalogWriter(database)
     private val syncPrefs = AppleUserDefaultsSyncPrefs()
+    private val tasteStore = TasteStore(database, coreScope, syncBeforeRebuild = { syncForPicks() })
+
+    private val accountSyncLock = Mutex()
+    private var accountSyncHost: String = ""
+    private var accountSyncToken: String = ""
+    private var accountSyncSecretB64: String = ""
+    private var accountSyncEngine: SyncEngine? = null
+    private var accountSyncPlaylistsChanged: Boolean = false
+    private val appleSyncActions = object : SyncActions {
+        override suspend fun deletePlaylist(id: Long) = this@SlateAppleCore.deletePlaylist(id)
+        override suspend fun deleteProfile(id: Long) = this@SlateAppleCore.deleteProfile(id)
+        override fun settings(): Map<String, String> = syncPrefs.readSyncedSettings()
+        override suspend fun applySetting(name: String, value: String) = syncPrefs.writeSyncedSetting(name, value)
+        override suspend fun onDataChanged(playlistsChanged: Boolean) {
+            if (playlistsChanged) accountSyncPlaylistsChanged = true
+        }
+    }
 
     companion object {
         private const val PIN_ITERATIONS = 100_000
         private const val PIN_HASH_PREFIX = "pbkdf2"
         private const val APP_VERSION = "1.0"
+        private const val SYNC_FOR_PICKS_TIMEOUT_MS = 10_000L
 
         private val PRODUCTION_KEY = "slate-production-1" to
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmHMiQm5Lk_BZNx2hivAejSmfG9RzaHiEvkx2kckgpCHShu7DqF9iXH8GHLrQTclhkmVfCjmjV-nNN8UFY614Cw"
@@ -382,6 +428,7 @@ class SlateAppleCore private constructor(
     }
 
     fun close() {
+        coreScope.cancel()
         database.close()
         httpClient.close()
     }
@@ -674,7 +721,9 @@ class SlateAppleCore private constructor(
         val history = database.watchHistoryDao().getAllForProfile(profileId)
         val saved = database.savedItemDao().getAll(profileId)
         val affinities = database.userAffinityDao().getAll(profileId).associate { it.tagKey to it.score }
-        val disliked = database.titleVoteDao().getAll(profileId).filter { it.vote < 0 }.mapTo(HashSet()) { it.itemKey }
+        val votes = database.titleVoteDao().getAll(profileId)
+        val disliked = VoteTaste.disliked(votes)
+        val liked = votes.filter { it.vote > 0 }.mapTo(HashSet()) { it.itemKey }
         val favoriteOrder = database.channelPrefsDao().getAll(profileId)
             .filter { it.isFavorite && it.favoriteOrder > 0 }
             .associate { it.channelKey to it.favoriteOrder }
@@ -685,6 +734,12 @@ class SlateAppleCore private constructor(
         } else {
             database.vodDao().getAllActiveCategories("MOVIE") + database.vodDao().getAllActiveCategories("SERIES")
         }
+
+        val profileTaste = tasteStore.load(
+            profileId = profileId,
+            isKids = isKids,
+            pools = mapOf(MediaType.MOVIE to rawMovies, MediaType.SERIES to rawSeries),
+        )
 
         val (hero, rows) = RowEngine.buildHomeFeed(
             movies = rawMovies,
@@ -699,86 +754,163 @@ class SlateAppleCore private constructor(
             favoriteOrder = favoriteOrder,
             disliked = disliked,
             catalogSource = CatalogSource.TVDB,
+            taste = profileTaste.scorer,
+            tasteRows = profileTaste.rows,
+            liked = liked,
+            tasteResetAtMs = profileTaste.resetAtMs,
         )
 
         return AppleHomeFeed(
-            hero = hero?.let {
-                AppleHero(
-                    itemKey = it.itemKey,
-                    mediaType = it.mediaType.name,
-                    title = it.title,
-                    providerLabel = it.providerLabel,
-                    providerAccentHex = it.providerAccentHex,
-                    typeLabel = it.typeLabel,
-                    rating = it.rating.toDouble(),
-                    year = it.year,
-                    lengthLabel = it.lengthLabel,
-                    qualityBadge = it.qualityBadge,
-                    synopsis = it.synopsis,
-                    playLabel = it.playLabel,
-                    sourceCount = it.sourceCount,
-                    backdropUrl = it.backdropUrl,
-                    isLive = it.isLive,
-                )
-            },
-            rows = rows.map { row ->
-                AppleShelfRow(
-                    id = row.id,
-                    title = row.title,
-                    mediaType = row.mediaType.name,
-                    accentHex = row.accentHex,
-                    sortCue = row.sortCue,
-                    cardStyle = row.cardStyle.name,
-                    vodItems = row.vodItems.map { card ->
-                        AppleMediaItem(
-                            itemKey = card.itemKey,
-                            mediaType = card.mediaType.name,
-                            tmdbId = card.tmdbId ?: 0,
-                            title = card.title,
-                            year = card.year,
-                            releaseDate = "",
-                            rating = card.rating.toDouble(),
-                            runtimeMinutes = card.runtime,
-                            categoryId = "",
-                            categoryName = card.providerName,
-                            posterUrl = card.posterUrl,
-                            backdropUrl = card.backdropUrl,
-                            qualityLabel = card.qualityBadge,
-                            sourceCount = card.sourceCount,
-                            certification = card.certification,
-                            progressFraction = card.progressFraction.toDouble(),
-                            episodeLabel = card.episodeLabel,
-                        )
-                    },
-                    liveItems = row.liveItems.map { ch ->
-                        AppleLiveChannel(
-                            channelKey = ch.channelKey,
-                            playlistId = 0L,
-                            streamId = ch.streamId,
-                            channelNum = ch.channelNum,
-                            name = ch.channelName,
-                            categoryId = ch.categoryId,
-                            categoryName = ch.categoryName,
-                            logoUrl = ch.logoUrl,
-                            epgChannelId = ch.epgChannelId,
-                            streamUrl = ch.streamUrl,
-                            isFavorite = ch.isFavorite,
-                            lastWatchedAtMs = 0L,
-                            watchCount = 0,
-                            observedQuality = ch.qualityLabel,
-                            tvArchive = ch.catchUpDays > 0,
-                            tvArchiveDays = ch.catchUpDays,
-                            nowTitle = ch.nowTitle,
-                            nowDescription = ch.nowDescription,
-                            nextTitle = ch.nextTitle,
-                            remainingLabel = ch.remainingLabel,
-                            progressFraction = ch.progressFraction.toDouble(),
-                        )
-                    },
-                )
-            },
+            hero = hero?.toApple(),
+            rows = rows.map { it.toApple() },
         )
     }
+
+    suspend fun getDiscoverFeed(mediaType: String, profileId: Long): AppleHomeFeed {
+        val profile = database.profileDao().get(profileId)
+        val isKids = profile?.isKids == true
+        val typeEnum = if (mediaType.equals("SERIES", ignoreCase = true)) MediaType.SERIES else MediaType.MOVIE
+        val typeStr = typeEnum.name
+        val nowMs = currentTimeMillis()
+
+        val items = matchedItems(typeStr, isKids)
+        val categories = database.vodDao().getAllActiveCategories(typeStr)
+        val history = database.watchHistoryDao().getHistoryByMediaType(profileId, typeStr, limit = 80)
+        val saved = database.savedItemDao().getByMediaType(profileId, typeStr)
+        val votes = database.titleVoteDao().getAll(profileId)
+        val disliked = VoteTaste.disliked(votes)
+
+        val profileTaste = tasteStore.load(
+            profileId = profileId,
+            isKids = isKids,
+            pools = mapOf(typeEnum to items),
+        )
+
+        val (hero, rows) = RowEngine.buildCatalogSectionFeed(
+            mediaType = typeEnum,
+            subTab = CatalogSubTab.DISCOVER,
+            items = items,
+            categories = categories,
+            watchHistory = history,
+            savedItems = saved,
+            nowEpochMs = nowMs,
+            disliked = disliked,
+            catalogSource = CatalogSource.TVDB,
+            taste = profileTaste.scorer,
+            tasteRows = profileTaste.rows,
+        )
+        return AppleHomeFeed(
+            hero = hero?.toApple(),
+            rows = rows.map { it.toApple() },
+        )
+    }
+
+    suspend fun getMoreLikeThis(
+        itemKey: String,
+        profileId: Long,
+        shownKeys: List<String>,
+    ): List<AppleMediaItem> {
+        if (shownKeys.size >= SimilarTitles.ROW_SIZE) return emptyList()
+        val profile = database.profileDao().get(profileId)
+        val isKids = profile?.isKids == true
+        val vod = database.vodDao().getItem(itemKey) ?: return emptyList()
+        val tmdbId = vod.tmdbId ?: return emptyList()
+        if (isKids && !KidsFilter.isSafeForKids(vod)) return emptyList()
+        val pool = matchedItems(vod.mediaType, isKids)
+        val credits = database.tasteDao().creditsAround(vod.mediaType, listOf(tmdbId))
+        val votes = database.titleVoteDao().getAll(profileId)
+        val scorer = tasteStore.scorer(profileId, isKids, pool)
+        val own = credits.filter { it.tmdbId == tmdbId }.mapTo(HashSet()) { it.personId }
+        val shared = credits.filter { it.personId in own }.groupBy { it.tmdbId }
+            .mapValues { (_, rows) -> rows.distinctBy { it.personId }.size }
+        return SimilarTitles.added(
+            title = vod,
+            shown = shownKeys,
+            pool = pool,
+            sharedPeople = shared,
+            disliked = VoteTaste.disliked(votes),
+            scorer = scorer,
+            nowEpochMs = currentTimeMillis(),
+            isKids = isKids,
+        ).map { RowEngine.toMediaCard(it).toApple() }
+    }
+
+    suspend fun getSearchPicks(profileId: Long): List<AppleShelfRow> {
+        if (database.playlistDao().getActivePlaylists().isEmpty()) return emptyList()
+        val profile = database.profileDao().get(profileId)
+        val isKids = profile?.isKids == true
+        val pools = mapOf(
+            MediaType.MOVIE to matchedItems("MOVIE", isKids),
+            MediaType.SERIES to matchedItems("SERIES", isKids),
+        )
+        return tasteStore.load(profileId, isKids, pools).rows
+            .filter { TasteKind.PICKS.owns(it) }
+            .map {
+                it.copy(
+                    title = if (it.mediaType == MediaType.MOVIE) "Movie Picks for You" else "Series Picks for You",
+                ).toApple()
+            }
+    }
+
+    suspend fun sortRecommended(
+        mediaType: String,
+        profileId: Long,
+        itemKeys: List<String>,
+    ): List<String> {
+        if (itemKeys.size < 2) return itemKeys
+        val profile = database.profileDao().get(profileId)
+        val isKids = profile?.isKids == true
+        val items = itemKeys.chunked(900).flatMap { database.vodDao().getItemsByKeys(it) }
+        val scorer = tasteStore.scorer(profileId, isKids, items)
+        val byKey = items.associateBy { it.itemKey }
+        return scorer.nudged(itemKeys) { byKey[it] }
+    }
+
+    suspend fun getStreamingServiceFeed(
+        mediaType: String,
+        providerId: String,
+        profileId: Long,
+    ): List<AppleShelfRow> {
+        val normalized = if (providerId.equals("apple", ignoreCase = true)) "apple_tv" else providerId
+        val provider = ProviderBits.MAJOR_PROVIDERS.firstOrNull {
+            it.id.equals(normalized, ignoreCase = true) ||
+                it.label.equals(providerId, ignoreCase = true)
+        } ?: return emptyList()
+        val profile = database.profileDao().get(profileId)
+        val isKids = profile?.isKids == true
+        val typeEnum = if (mediaType.equals("SERIES", ignoreCase = true)) MediaType.SERIES else MediaType.MOVIE
+        val typeStr = typeEnum.name
+        val items = matchedItems(typeStr, isKids)
+        val history = database.watchHistoryDao().getHistoryByMediaType(profileId, typeStr, limit = 80)
+        val votes = database.titleVoteDao().getAll(profileId)
+        val picks = tasteStore.picksFor(
+            profileId = profileId,
+            isKids = isKids,
+            type = typeEnum,
+            service = provider.id,
+            pool = items.filter { it.providerMask and provider.bit != 0L },
+        )
+        return ServiceShelves.build(
+            mediaType = typeEnum,
+            provider = provider,
+            items = items,
+            nowEpochMs = currentTimeMillis(),
+            lastWatchedByKey = history.associate { it.itemKey to it.lastWatchedAtMs },
+            disliked = VoteTaste.disliked(votes),
+            picks = picks,
+        ).shelves.map { it.toApple() }
+    }
+
+    suspend fun resetRecommendations(profileId: Long) {
+        tasteStore.reset(profileId)
+    }
+
+    private suspend fun matchedItems(mediaType: String, isKids: Boolean): List<VodItemEntity> =
+        if (isKids) {
+            database.vodDao().getAllActiveKidsMatchedItemsByMediaType(mediaType).filter { KidsFilter.isSafeForKids(it) }
+        } else {
+            database.vodDao().getAllActiveItemsByMediaType(mediaType)
+        }
 
     suspend fun getLiveCategories(profileId: Long): List<AppleCategory> {
         val profile = database.profileDao().get(profileId)
@@ -1419,6 +1551,94 @@ class SlateAppleCore private constructor(
         return res.ok
     }
 
+    // ---- Account Sync (E2E encrypted, same engine & store as Android) ----
+
+    suspend fun configureAccountSync(host: String, deviceToken: String, householdSecretB64: String) {
+        accountSyncLock.withLock {
+            val cleanHost = host.trim().trimEnd('/')
+            if (cleanHost != accountSyncHost || deviceToken != accountSyncToken || householdSecretB64 != accountSyncSecretB64) {
+                accountSyncHost = cleanHost
+                accountSyncToken = deviceToken
+                accountSyncSecretB64 = householdSecretB64
+                accountSyncEngine = if (cleanHost.isNotEmpty() && deviceToken.isNotEmpty() && householdSecretB64.isNotEmpty()) {
+                    val transport = HttpCloudTransport(cleanHost, APP_VERSION, httpClient)
+                    SyncEngine(database.syncDao(), SyncStore(database, appleSyncActions), transport, appleSyncActions)
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    suspend fun clearAccountSync() {
+        accountSyncLock.withLock {
+            val engine = accountSyncEngine
+            accountSyncHost = ""
+            accountSyncToken = ""
+            accountSyncSecretB64 = ""
+            accountSyncEngine = null
+            engine?.reset()
+        }
+    }
+
+    /** Clears sync bookkeeping before a first link so local playlists and profiles merge instead of duplicating. */
+    suspend fun resetAccountSyncState() {
+        val engine = accountSyncLock.withLock {
+            accountSyncEngine ?: SyncEngine(
+                database.syncDao(),
+                SyncStore(database, appleSyncActions),
+                HttpCloudTransport(accountSyncHost.ifEmpty { "https://api.getslate.fyi" }, APP_VERSION, httpClient),
+                appleSyncActions,
+            )
+        }
+        engine.reset()
+    }
+
+    /** Records local mutations with their timestamp, online or not. */
+    suspend fun captureLocalChanges(): Boolean {
+        val engine = accountSyncLock.withLock { accountSyncEngine } ?: return false
+        return runCatching { engine.capture() }.getOrDefault(false)
+    }
+
+    suspend fun getLastAccountSyncMs(): Long {
+        val engine = accountSyncLock.withLock { accountSyncEngine } ?: return 0L
+        return runCatching { engine.lastSyncMs() }.getOrDefault(0L)
+    }
+
+    suspend fun syncAccountNow(): AppleSyncOutcome {
+        val (engine, token, secretB64) = accountSyncLock.withLock {
+            Triple(accountSyncEngine, accountSyncToken, accountSyncSecretB64)
+        }
+        if (engine == null || token.isEmpty() || secretB64.isEmpty()) {
+            return AppleSyncOutcome("disabled", 0L, false)
+        }
+        val keys = runCatching { CloudCrypto.HouseholdKeys(CloudCrypto.unb64(secretB64)) }.getOrNull()
+            ?: return AppleSyncOutcome("failed", getLastAccountSyncMs(), false)
+        accountSyncPlaylistsChanged = false
+        val outcome = runCatching { engine.sync(token, keys) }.getOrNull()
+        val last = runCatching { engine.lastSyncMs() }.getOrDefault(0L)
+        val playlistsChanged = accountSyncPlaylistsChanged
+        accountSyncPlaylistsChanged = false
+        val status = when (outcome) {
+            SyncOutcome.Done -> "done"
+            SyncOutcome.Unlinked -> "unlinked"
+            SyncOutcome.NotPremium -> "not_premium"
+            is SyncOutcome.Failed, null -> "failed"
+        }
+        return AppleSyncOutcome(status, last, playlistsChanged)
+    }
+
+    private suspend fun syncForPicks() {
+        val engine = accountSyncLock.withLock { accountSyncEngine } ?: return
+        val token = accountSyncLock.withLock { accountSyncToken }
+        val secretB64 = accountSyncLock.withLock { accountSyncSecretB64 }
+        if (token.isEmpty() || secretB64.isEmpty()) return
+        val keys = runCatching { CloudCrypto.HouseholdKeys(CloudCrypto.unb64(secretB64)) }.getOrNull() ?: return
+        withTimeoutOrNull(SYNC_FOR_PICKS_TIMEOUT_MS) {
+            runCatching { engine.sync(token, keys) }
+        }
+    }
+
     suspend fun searchSubtitles(
         host: String,
         imdbId: String,
@@ -1594,6 +1814,78 @@ class SlateAppleCore private constructor(
         error = errorMessage,
         createdAtMs = createdAtMs,
     )
+    private fun HeroStageModel.toApple() = AppleHero(
+        itemKey = itemKey,
+        mediaType = mediaType.name,
+        title = title,
+        providerLabel = providerLabel,
+        providerAccentHex = providerAccentHex,
+        typeLabel = typeLabel,
+        rating = rating.toDouble(),
+        year = year,
+        lengthLabel = lengthLabel,
+        qualityBadge = qualityBadge,
+        synopsis = synopsis,
+        playLabel = playLabel,
+        sourceCount = sourceCount,
+        backdropUrl = backdropUrl,
+        isLive = isLive,
+    )
+
+    private fun MediaCardModel.toApple() = AppleMediaItem(
+        itemKey = itemKey,
+        mediaType = mediaType.name,
+        tmdbId = tmdbId ?: 0,
+        title = title,
+        year = year,
+        releaseDate = "",
+        rating = rating.toDouble(),
+        runtimeMinutes = runtime,
+        categoryId = "",
+        categoryName = providerName,
+        posterUrl = posterUrl,
+        backdropUrl = backdropUrl,
+        qualityLabel = qualityBadge,
+        sourceCount = sourceCount,
+        certification = certification,
+        progressFraction = progressFraction.toDouble(),
+        episodeLabel = episodeLabel,
+    )
+
+    private fun ShelfRowModel.toApple() = AppleShelfRow(
+        id = id,
+        title = title,
+        mediaType = mediaType.name,
+        accentHex = accentHex,
+        sortCue = sortCue,
+        cardStyle = cardStyle.name,
+        vodItems = vodItems.map { it.toApple() },
+        liveItems = liveItems.map { ch ->
+            AppleLiveChannel(
+                channelKey = ch.channelKey,
+                playlistId = 0L,
+                streamId = ch.streamId,
+                channelNum = ch.channelNum,
+                name = ch.channelName,
+                categoryId = ch.categoryId,
+                categoryName = ch.categoryName,
+                logoUrl = ch.logoUrl,
+                epgChannelId = ch.epgChannelId,
+                streamUrl = ch.streamUrl,
+                isFavorite = ch.isFavorite,
+                lastWatchedAtMs = 0L,
+                watchCount = 0,
+                observedQuality = ch.qualityLabel,
+                tvArchive = ch.catchUpDays > 0,
+                tvArchiveDays = ch.catchUpDays,
+                nowTitle = ch.nowTitle,
+                nowDescription = ch.nowDescription,
+                nextTitle = ch.nextTitle,
+                remainingLabel = ch.remainingLabel,
+                progressFraction = ch.progressFraction.toDouble(),
+            )
+        },
+    )
 }
 
 private class AppleUserDefaultsSyncPrefs : SyncPrefs {
@@ -1618,6 +1910,24 @@ private class AppleUserDefaultsSyncPrefs : SyncPrefs {
                 is Int -> defaults.setInteger(value.toLong(), forKey = k)
                 else -> defaults.setObject(value.toString(), forKey = k)
             }
+        }
+    }
+
+    fun readSyncedSettings(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        defaults.stringForKey("slate.ios.defaultSubtitleLang")?.takeIf { it.isNotEmpty() }?.let {
+            out["subtitle_language"] = it
+        }
+        defaults.stringForKey("slate.ios.subtitleSize")?.takeIf { it.isNotEmpty() }?.let {
+            out["subtitle_size"] = it.uppercase()
+        }
+        return out
+    }
+
+    fun writeSyncedSetting(name: String, value: String) {
+        when (name) {
+            "subtitle_language" -> defaults.setObject(value, forKey = "slate.ios.defaultSubtitleLang")
+            "subtitle_size" -> defaults.setObject(value.lowercase(), forKey = "slate.ios.subtitleSize")
         }
     }
 }

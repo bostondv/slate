@@ -8,6 +8,7 @@ import SwiftUI
 /// 3. Full-screen player (`PlayerContainerView`) above everything
 /// 4. Transient toast banner (`bottom 88pt` clear of phone tabs)
 public struct SlateRootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store: SlateStore
 
     public init(store: SlateStore? = nil) {
@@ -69,6 +70,11 @@ public struct SlateRootView: View {
         .task {
             if !store.hasCompletedInitialLoad {
                 await store.bootstrap()
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active, store.hasCompletedInitialLoad {
+                Task { await store.onForeground() }
             }
         }
     }

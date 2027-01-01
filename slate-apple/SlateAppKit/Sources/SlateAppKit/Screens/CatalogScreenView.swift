@@ -17,6 +17,7 @@ public struct CatalogScreenView: View {
 
     @State private var discoverHero: BrowseHeroModel?
     @State private var discoverShelves: [BrowseShelfModel] = []
+    @State private var streamingShelves: [BrowseShelfModel] = []
     @State private var gridItems: [SwiftMediaItem] = []
     @State private var allPoolItems: [SwiftMediaItem] = []
     @State private var isLoading = false
@@ -76,9 +77,13 @@ public struct CatalogScreenView: View {
                         Task { await loadFilteredGrid(reset: true) }
                     }
                 case .streaming:
-                    browseLayout(picks: BrowseFilterCatalog.streamingProviders, selectedId: selectedProviderId) { pickId in
-                        selectedProviderId = pickId
-                        Task { await loadFilteredGrid(reset: true) }
+                    if !streamingShelves.isEmpty {
+                        streamingShelvesLayout
+                    } else {
+                        browseLayout(picks: BrowseFilterCatalog.streamingProviders, selectedId: selectedProviderId) { pickId in
+                            selectedProviderId = pickId
+                            Task { await loadStreamingTab() }
+                        }
                     }
                 case .all:
                     allBrowseLayout
@@ -104,7 +109,7 @@ public struct CatalogScreenView: View {
             )
             .presentationDetents([.medium])
         }
-        .task(id: "\(mediaType.rawValue)-\(store.playlists.count)") {
+        .task(id: "\(mediaType.rawValue)-\(store.playlists.count)-\(store.activeProfileId)") {
             await loadInitialData()
         }
         .onChange(of: selectedTab) { _, _ in
@@ -395,61 +400,83 @@ public struct CatalogScreenView: View {
 
     // MARK: - Data Loading
 
+    @ViewBuilder
+    private var streamingShelvesLayout: some View {
+        let savedKeys = Set(store.savedItems.map(\.itemKey))
+        let continueKeys = Set(store.continueWatching.map(\.itemKey))
+
+        VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: SlateSpace.s8) {
+                    ForEach(BrowseFilterCatalog.streamingProviders) { pick in
+                        TouchChip(
+                            title: pick.label,
+                            selected: pick.id == selectedProviderId,
+                            action: {
+                                selectedProviderId = pick.id
+                                Task { await loadStreamingTab() }
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, touchEdge(for: formFactor))
+                .padding(.vertical, SlateSpace.s8)
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: SlateSpace.s8) {
+                    ForEach(streamingShelves) { shelf in
+                        TouchFeedShelf(
+                            shelf: shelf,
+                            onOpenDetail: { itemKey in
+                                store.pushDetail(.item(itemKey: itemKey))
+                            },
+                            onPlayVod: { item in
+                                Task {
+                                    await BrowsePlaybackHelpers.playVodItem(store: store, itemKey: item.itemKey)
+                                }
+                            },
+                            onPlayLive: { channel in
+                                BrowsePlaybackHelpers.playLive(store: store, channel: channel)
+                            },
+                            onToggleSave: { item in
+                                Task {
+                                    let saved = await store.toggleSaved(item: item)
+                                    store.showToast(saved ? "Saved to Library" : "Removed from Saved")
+                                }
+                            },
+                            onRemoveContinueWatching: { itemKey in
+                                Task {
+                                    await store.removeFromContinueWatching(itemKey: itemKey)
+                                }
+                            },
+                            savedKeys: savedKeys,
+                            continueWatchingKeys: continueKeys,
+                            downloads: store.downloads
+                        )
+                    }
+                }
+                .padding(.bottom, SlateSpace.s32)
+            }
+        }
+    }
+
     private func loadInitialData() async {
         isLoading = true
         defer { isLoading = false }
 
         categories = await store.getVodCategories(mediaType: mediaType)
 
-        // Build Discover shelves directly from type-pure home shelves or fresh VOD queries
-        let matchingHomeShelves = store.homeFeed.shelves.filter { $0.mediaType == mediaType }
-        let sample = await store.getVodItems(
-            mediaType: mediaType,
-            categoryId: nil,
-            sort: CatalogSort.recommended.coreSortKey,
-            limit: 120,
-            offset: 0
-        )
-        allPoolItems = sample
+        // Use the shared Discover feed from slate-core (same shelves and order as Android)
+        let feed = await store.getDiscoverFeed(mediaType: mediaType)
+        discoverHero = feed.hero.map(BrowseHeroModel.init)
+        discoverShelves = feed.shelves.map(BrowseShelfModel.init)
 
         // Estimate total count from playlist metadata when available
         let playlistTotal = store.playlists.reduce(0) { sum, playlist in
             sum + (mediaType == .series ? playlist.seriesCount : playlist.vodCount)
         }
-        totalCount = max(playlistTotal, sample.count)
-
-        if let firstShelf = matchingHomeShelves.first, !firstShelf.vodItems.isEmpty {
-            discoverShelves = matchingHomeShelves.map(BrowseShelfModel.init)
-            if let featured = firstShelf.vodItems.first(where: { !$0.backdropUrl.isEmpty }) ?? firstShelf.vodItems.first {
-                discoverHero = BrowseHeroModel(item: featured)
-            } else {
-                discoverHero = nil
-            }
-        } else if !sample.isEmpty {
-            let newest = Array(CatalogSort.newest.sort(sample).prefix(20))
-            let topRated = Array(CatalogSort.topRated.sort(sample).prefix(20))
-            let recommended = Array(sample.prefix(20))
-
-            var built: [BrowseShelfModel] = []
-            if !recommended.isEmpty {
-                built.append(makeShelf(id: "cat_rec_\(mediaType.rawValue)", title: "Recommended", items: recommended, cue: "Quality"))
-            }
-            if !newest.isEmpty {
-                built.append(makeShelf(id: "cat_new_\(mediaType.rawValue)", title: "Recently Added", items: newest, cue: "Newest"))
-            }
-            if !topRated.isEmpty {
-                built.append(makeShelf(id: "cat_top_\(mediaType.rawValue)", title: "Top Rated", items: topRated, cue: "Rating"))
-            }
-            discoverShelves = built
-            if let featured = recommended.first(where: { !$0.backdropUrl.isEmpty }) ?? recommended.first {
-                discoverHero = BrowseHeroModel(item: featured)
-            } else {
-                discoverHero = nil
-            }
-        } else {
-            discoverShelves = []
-            discoverHero = nil
-        }
+        totalCount = max(playlistTotal, discoverShelves.reduce(0) { $0 + $1.vodItems.count })
 
         if selectedTab != .discover {
             await loadActiveTab(reset: true)
@@ -460,10 +487,24 @@ public struct CatalogScreenView: View {
         switch selectedTab {
         case .discover:
             break
-        case .genres, .streaming:
+        case .streaming:
+            await loadStreamingTab()
+        case .genres:
             await loadFilteredGrid(reset: reset)
         case .all:
             await loadAllGrid(reset: reset)
+        }
+    }
+
+    private func loadStreamingTab() async {
+        isLoading = true
+        let shelves = await store.getStreamingServiceFeed(mediaType: mediaType, providerId: selectedProviderId)
+        if !shelves.isEmpty {
+            streamingShelves = shelves.map(BrowseShelfModel.init)
+            isLoading = false
+        } else {
+            streamingShelves = []
+            await loadFilteredGrid(reset: true)
         }
     }
 
@@ -473,13 +514,16 @@ public struct CatalogScreenView: View {
             hasMorePages = true
         }
         let offset = reset ? 0 : gridItems.count
-        let fetched = await store.getVodItems(
+        var fetched = await store.getVodItems(
             mediaType: mediaType,
             categoryId: selectedCategoryKey,
             sort: sort.coreSortKey,
             limit: pageSize,
             offset: offset
         )
+        if sort == .recommended {
+            fetched = await store.sortRecommended(mediaType: mediaType, items: fetched)
+        }
 
         if reset {
             gridItems = fetched
@@ -542,7 +586,11 @@ public struct CatalogScreenView: View {
             }
         }
 
-        gridItems = sort.sort(collected)
+        if sort == .recommended {
+            gridItems = await store.sortRecommended(mediaType: mediaType, items: collected)
+        } else {
+            gridItems = sort.sort(collected)
+        }
     }
 
     private func loadMoreIfNeeded() async {

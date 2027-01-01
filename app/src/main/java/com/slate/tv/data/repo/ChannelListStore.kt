@@ -14,12 +14,10 @@ import com.slate.tv.domain.OWN_GROUP_PLAYLIST_ID
 import com.slate.tv.domain.OwnGroupModel
 import com.slate.tv.domain.inChosenOrder
 import com.slate.tv.domain.reorderKeeping
+import com.slate.tv.data.sync.FOREIGN_KEY
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
-
-/** Starts a group row whose playlist this TV doesn't have: it keeps the sync key so nothing is lost. */
-internal const val FOREIGN_KEY = "?"
 
 /** A profile's favorites order and its own channel groups. Rows of channels that vanish are kept. */
 internal class ChannelListStore(private val database: SlateDatabase) {

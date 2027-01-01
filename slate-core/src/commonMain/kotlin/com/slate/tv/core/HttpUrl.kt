@@ -11,6 +11,19 @@ class HttpUrl private constructor(
 ) {
     fun newBuilder() = Builder(scheme, userInfo, host, port, path, query)
 
+    fun queryParameter(name: String): String? {
+        val raw = query ?: return null
+        val encodedName = percentEncode(name, QUERY)
+        for (pair in raw.split('&')) {
+            val eq = pair.indexOf('=')
+            val key = if (eq < 0) pair else pair.substring(0, eq)
+            if (formDecode(key) == name || key == encodedName) {
+                return if (eq < 0) "" else formDecode(pair.substring(eq + 1))
+            }
+        }
+        return null
+    }
+
     override fun toString(): String = buildString {
         append(scheme).append("://")
         if (userInfo.isNotEmpty()) append(userInfo).append('@')

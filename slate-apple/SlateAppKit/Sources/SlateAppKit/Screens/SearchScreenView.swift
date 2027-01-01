@@ -6,6 +6,7 @@ public struct SearchScreenView: View {
 
     @State private var query: String = ""
     @State private var results: SwiftSearchResults = SwiftSearchResults()
+    @State private var searchPicks: [SwiftHomeShelf] = []
     @State private var isSearching = false
     @State private var debounceTask: Task<Void, Never>?
 
@@ -29,6 +30,9 @@ public struct SearchScreenView: View {
                     LazyVStack(alignment: .leading, spacing: SlateSpace.s8) {
                         if trimmedQuery.isEmpty {
                             recentSearchesSection(isTablet: isTablet)
+                            if !searchPicks.isEmpty {
+                                searchPicksSection
+                            }
                         } else if trimmedQuery.count < minQueryLength {
                             hintText("Keep typing.")
                         } else if isSearching && results.isEmpty {
@@ -55,6 +59,9 @@ public struct SearchScreenView: View {
         }
         .onDisappear {
             debounceTask?.cancel()
+        }
+        .task(id: store.activeProfileId) {
+            searchPicks = await store.getSearchPicks()
         }
     }
 
@@ -113,7 +120,9 @@ public struct SearchScreenView: View {
         let edge = touchEdge(for: formFactor)
 
         if store.recentSearches.isEmpty {
-            hintText("Find movies, series and live channels.")
+            if searchPicks.isEmpty {
+                hintText("Find movies, series and live channels.")
+            }
         } else {
             TouchSectionHeader(title: "Recent searches", accent: SlateColors.inkPrimary)
 
@@ -164,6 +173,44 @@ public struct SearchScreenView: View {
                 }
                 .padding(.horizontal, SlateSpace.s4)
             }
+        }
+    }
+
+    // MARK: - Picks Before Typing
+
+    @ViewBuilder
+    private var searchPicksSection: some View {
+        let savedKeys = Set(store.savedItems.map(\.itemKey))
+        let continueKeys = Set(store.continueWatching.map(\.itemKey))
+        ForEach(searchPicks) { shelf in
+            TouchFeedShelf(
+                shelf: BrowseShelfModel(shelf: shelf),
+                onOpenDetail: { key in
+                    store.pushDetail(.item(itemKey: key))
+                },
+                onPlayVod: { item in
+                    Task {
+                        await BrowsePlaybackHelpers.playVodItem(store: store, itemKey: item.itemKey)
+                    }
+                },
+                onPlayLive: { channel in
+                    BrowsePlaybackHelpers.playLive(store: store, channel: channel)
+                },
+                onToggleSave: { item in
+                    Task {
+                        let saved = await store.toggleSaved(item: item)
+                        store.showToast(saved ? "Saved to Library" : "Removed from Saved")
+                    }
+                },
+                onRemoveContinueWatching: { key in
+                    Task {
+                        await store.removeFromContinueWatching(itemKey: key)
+                    }
+                },
+                savedKeys: savedKeys,
+                continueWatchingKeys: continueKeys,
+                downloads: store.downloads
+            )
         }
     }
 

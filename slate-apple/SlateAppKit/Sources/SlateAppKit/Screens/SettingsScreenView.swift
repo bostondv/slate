@@ -551,12 +551,28 @@ private struct AccountSettingsSection: View {
 
                 SettingsRowView(
                     label: "Sync now",
-                    value: store.isSyncing ? "Syncing…" : "Refresh",
-                    help: "Refreshes linked device list and account entitlement.",
+                    value: store.accountSyncStatus == "syncing"
+                        ? "Syncing…"
+                        : store.accountSyncStatus == "paused"
+                            ? "Paused"
+                            : store.lastAccountSyncMs > 0
+                                ? "Synced \(formatSyncTimestamp(store.lastAccountSyncMs))"
+                                : "Refresh",
+                    help: store.accountSyncStatus == "paused"
+                        ? "Account sync requires SLATE Premium."
+                        : "Syncs playlists, profiles, history, favorites, and picks across your linked devices.",
                     action: {
                         Task {
                             await store.refreshLinkedDevices()
-                            store.showToast("Account synced")
+                            await store.syncAccountNow()
+                            switch store.accountSyncStatus {
+                            case "paused":
+                                store.showToast("Sync requires Premium", isError: true)
+                            case "error":
+                                store.showToast("Sync did not finish. It will try again.", isError: true)
+                            default:
+                                store.showToast("Account synced")
+                            }
                         }
                     }
                 )
@@ -919,6 +935,11 @@ private struct GroupChannelEditorSheet: View {
 
 private struct ProfilesSettingsSection: View {
     @Environment(SlateStore.self) private var store
+    @State private var confirmingReset = false
+
+    private var profileName: String {
+        store.activeProfile?.name ?? "this profile"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -930,9 +951,27 @@ private struct ProfilesSettingsSection: View {
             )
             SettingsDivider()
             SettingsRowView(
+                label: "Reset recommendations",
+                help: "Suggestions for \(profileName) start again. History, saved titles and ratings stay.",
+                action: { confirmingReset = true }
+            )
+            SettingsDivider()
+            SettingsRowView(
                 label: "Configured profiles",
                 value: "\(store.profiles.count)"
             )
+        }
+        .confirmationDialog(
+            "Reset recommendations?",
+            isPresented: $confirmingReset,
+            titleVisibility: .visible
+        ) {
+            Button("Reset", role: .destructive) {
+                Task { await store.resetRecommendations() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("What \(profileName) has watched, saved and rated so far stops shaping suggestions. Nothing is deleted.")
         }
     }
 }

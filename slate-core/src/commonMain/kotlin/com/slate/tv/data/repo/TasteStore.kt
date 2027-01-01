@@ -1,13 +1,13 @@
 package com.slate.tv.data.repo
 
-import androidx.room.withTransaction
 import com.slate.tv.data.db.ProfileEntity
-import com.slate.tv.data.db.WatchHistoryEntity
-import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.TastePicksEntity
+import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.VodItemEntity
+import com.slate.tv.data.db.WatchHistoryEntity
+import com.slate.tv.data.db.writeTransaction
 import com.slate.tv.domain.KidsFilter
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.RowEngine
@@ -19,14 +19,16 @@ import com.slate.tv.domain.TasteProfile
 import com.slate.tv.domain.TasteScorer
 import com.slate.tv.domain.TasteShelves
 import com.slate.tv.domain.VoteTaste
-import java.util.concurrent.ConcurrentHashMap
+import com.slate.tv.platform.currentTimeMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** What a page needs to know about one profile's taste. */
-internal class Taste(val scorer: TasteScorer, val rows: List<ShelfRowModel>, val resetAtMs: Long)
+class Taste(val scorer: TasteScorer, val rows: List<ShelfRowModel>, val resetAtMs: Long)
 
 /** One profile's signals and what they add up to. */
 private class Signals(
@@ -38,16 +40,17 @@ private class Signals(
 )
 
 /** Reads a profile's taste and keeps its built shelves, rebuilding them at most once a day. */
-internal class TasteStore(
+class TasteStore(
     private val database: SlateDatabase,
     private val scope: CoroutineScope,
-    private val now: () -> Long = System::currentTimeMillis,
+    private val now: () -> Long = ::currentTimeMillis,
     private val syncBeforeRebuild: (suspend () -> Unit)? = null,
 ) {
     private val dao = database.tasteDao()
 
     /** Picks built from one service's titles. In memory only: they are not part of the synced record. */
-    private val servicePicks = ConcurrentHashMap<String, TastePicks>()
+    private val servicePicksLock = Mutex()
+    private val servicePicks = HashMap<String, TastePicks>()
 
     /** [pools] are the playable titles of each type the page shows, already Kids-filtered for a Kids profile. */
     suspend fun load(profileId: Long, isKids: Boolean, pools: Map<MediaType, List<VodItemEntity>>): Taste =
@@ -161,11 +164,16 @@ internal class TasteStore(
         val signals = signals(profileId, isKids, resetAtMs, nowMs)
         if (signals.profile.isThin) return@withContext null
         val key = "$profileId:$isKids:${type.name}:$service:$resetAtMs"
-        val picks = servicePicks[key]?.takeUnless { it.isStale(nowMs) }
+        val cached = servicePicksLock.withLock { servicePicks[key]?.takeUnless { it.isStale(nowMs) } }
+        val picks = cached
             ?: TasteShelves.build(
                 type, pool, signals.profile, signals.history, signals.saved, signals.votes, signals.credits,
                 resetAtMs, nowMs, isKids,
-            ).also { if (it.shelves.isNotEmpty()) servicePicks[key] = it }
+            ).also { built ->
+                if (built.shelves.isNotEmpty()) {
+                    servicePicksLock.withLock { servicePicks[key] = built }
+                }
+            }
         TasteShelves.rows(type, picks, pool, signals.history, signals.votes, isKids)
             .firstOrNull { TasteKind.PICKS.owns(it) }
     }
@@ -194,7 +202,7 @@ internal class TasteStore(
 
     private suspend fun save(profileId: Long, type: MediaType, resetAtMs: Long, picks: TastePicks) {
         if (picks.shelves.isEmpty()) return
-        database.withTransaction {
+        database.writeTransaction {
             // A reset, or the profile going, while this was being built wins
             val current = dao.getAll(profileId).maxOfOrNull { it.resetAtMs } ?: 0L
             if (current == resetAtMs && (profileId == ProfileEntity.DEFAULT_ID || database.profileDao().get(profileId) != null)) {

@@ -10,6 +10,7 @@ public struct DetailScreenView: View {
     @State private var detail: SwiftItemDetail?
     @State private var seasons: [SwiftSeason] = []
     @State private var streams: [SwiftStreamOption] = []
+    @State private var moreLikeThis: [SwiftMediaItem] = []
     @State private var selectedSeasonNumber: Int = 1
     @State private var selectedSourceIndex: Int = 0
     @State private var isLoading = true
@@ -85,6 +86,9 @@ public struct DetailScreenView: View {
                                     if !detail.people.isEmpty {
                                         castShelf(people: detail.people)
                                     }
+                                    if !moreLikeThis.isEmpty {
+                                        moreLikeThisShelf(items: moreLikeThis, mediaType: detail.item.mediaType)
+                                    }
                                 }
                                 .padding(.bottom, SlateSpace.s32)
                             }
@@ -115,6 +119,10 @@ public struct DetailScreenView: View {
 
                                 if !detail.people.isEmpty {
                                     castShelf(people: detail.people)
+                                }
+
+                                if !moreLikeThis.isEmpty {
+                                    moreLikeThisShelf(items: moreLikeThis, mediaType: detail.item.mediaType)
                                 }
                             }
                             .padding(.bottom, SlateSpace.s32)
@@ -524,6 +532,37 @@ public struct DetailScreenView: View {
         }
     }
 
+    private func moreLikeThisShelf(items: [SwiftMediaItem], mediaType: SlateMediaType) -> some View {
+        let shelf = BrowseShelfModel(
+            id: "related",
+            title: "More like this",
+            mediaType: mediaType,
+            accentHex: 0,
+            sortCue: "",
+            vodItems: items
+        )
+        return TouchFeedShelf(
+            shelf: shelf,
+            onOpenDetail: { key in
+                store.pushDetail(.item(itemKey: key))
+            },
+            onPlayVod: { item in
+                store.pushDetail(.item(itemKey: item.itemKey))
+            },
+            onPlayLive: { _ in },
+            onToggleSave: { item in
+                Task {
+                    let saved = await store.toggleSaved(item: item)
+                    store.showToast(saved ? "Saved to Library" : "Removed from Saved")
+                }
+            },
+            onRemoveContinueWatching: { _ in },
+            savedKeys: Set(store.savedItems.map(\.itemKey)),
+            continueWatchingKeys: Set(store.continueWatching.map(\.itemKey)),
+            downloads: store.downloads
+        )
+    }
+
     // MARK: - Seasons & Episodes
 
     private func episodesPane(detail: SwiftItemDetail) -> some View {
@@ -854,6 +893,8 @@ public struct DetailScreenView: View {
                     selectedSeasonNumber = first.seasonNumber
                 }
             }
+
+            moreLikeThis = await store.getMoreLikeThis(itemKey: itemKey, shownKeys: [])
         }
     }
 

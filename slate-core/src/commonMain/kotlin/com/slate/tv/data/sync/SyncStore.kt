@@ -1,5 +1,6 @@
 package com.slate.tv.data.sync
 
+import com.slate.tv.core.HttpUrl.Companion.toHttpUrlOrNull
 import com.slate.tv.core.JSONArray
 import com.slate.tv.core.JSONObject
 import com.slate.tv.data.cloud.CloudCrypto
@@ -17,17 +18,21 @@ import com.slate.tv.data.db.TastePicksEntity
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.WatchHistoryEntity
+import com.slate.tv.data.remote.StalkerClient
 import com.slate.tv.data.remote.XtreamClient
-import com.slate.tv.data.source.SourceProtocol
-import com.slate.tv.data.repo.FOREIGN_KEY
 import com.slate.tv.data.repo.TitleLinks
+import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.domain.SavedTasteShelf
 import com.slate.tv.domain.TasteKind
 import com.slate.tv.domain.TastePicks
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import com.slate.tv.platform.currentTimeMillis
 
-/** Translates between Room rows, keyed by this TV's ids, and records keyed the same on every TV. */
-internal class SyncStore(database: SlateDatabase, private val actions: SyncActions) : SyncRecords {
+/** Translates between Room rows, keyed by this device's ids, and records keyed the same on every device. */
+class SyncStore(
+    database: SlateDatabase,
+    private val actions: SyncActions,
+    private val clock: () -> Long = ::currentTimeMillis,
+) : SyncRecords {
     private val playlistDao = database.playlistDao()
     private val profileDao = database.profileDao()
     private val historyDao = database.watchHistoryDao()
@@ -44,11 +49,11 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
 
     override var playlistsChanged = false
 
-    /** Rows where this TV knows more than the record just applied; they are sent back. */
+    /** Rows where this device knows more than the record just applied; they are sent back. */
     override val keptMine = HashSet<Pair<String, String>>()
     private val groupDao = database.customGroupDao()
 
-    private inner class Ids(
+    private class Ids(
         val playlists: Map<Long, String>,
         val profiles: Map<Long, String>,
         val playlistsBySync: Map<String, Long>,
@@ -87,7 +92,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                     .put("epg", p.xmltvUrl)
                     .put("language", p.preferredLanguage)
                     .put("order", p.priority)
-                    // Only personal sources carry it, so IPTV records stay as older TVs wrote them
+                    // Only personal sources carry it, so IPTV records stay as older devices wrote them
                     .apply { if (p.protocol in SourceProtocol.PERSONAL) put("extra", p.extraConfigJson) },
                 null,
             )
@@ -112,11 +117,11 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             records += LocalRecord(Collections.SETTING, name, name, JSONObject().put("value", value), null)
         }
 
-        // A title the account already knows by a catalogue id keeps it, whatever this TV's catalogue calls it now.
-        // The other TVs may use another catalogue, so the record also says what it is
+        // A title the account already knows by a catalogue id keeps it, whatever this device's catalogue calls it now.
+        // The other devices may use another catalogue, so the record also says what it is
         val moved = linkDao.getMoved().associateBy { it.itemKey }
         fun JSONObject.named(key: String) = apply { moved[key]?.let { put("name", it.name).put("year", it.releaseYear) } }
-        // Saved before the playlist had them: the other TVs need the name to find them when theirs does
+        // Saved before the playlist had them: the other devices need the name to find them when theirs does
         val waiting = linkDao.getLost().associateBy { it.itemKey }
 
         val rawItems = HashMap<String, Long?>()
@@ -169,7 +174,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             val sent = records.size
             add(Collections.SAVED, s.profileId, itemKey(s.itemKey), "${s.profileId}|${s.itemKey}", content, s.savedAtMs)
             // Added after the record took its hash: the title arriving here is not a change that could undo
-            // an unsave made on another TV
+            // an unsave made on another device
             val link = waiting[s.itemKey]?.takeIf { s.itemKey !in moved }
             if (link != null && records.size > sent) content.put("name", link.name).put("year", link.releaseYear)
         }
@@ -258,7 +263,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         return records
     }
 
-    /** The name every TV has for a title, by its catalogue id or else its stream. */
+    /** The name every device has for a title, by its catalogue id or else its stream. */
     private suspend fun accountKey(key: String, ids: Ids, rawItems: MutableMap<String, Long?> = HashMap()): String? {
         val parts = key.split(':')
         if (parts.size < 3) return null
@@ -306,24 +311,24 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     }
 
     /**
-     * Writes a record from another TV. Returns the local key it landed on, "" when there was nothing to
-     * do, or null when this TV cannot place it yet (its playlist or title has not arrived).
+     * Writes a record from another device. Returns the local key it landed on, "" when there was nothing to
+     * do, or null when this device cannot place it yet (its playlist or title has not arrived).
      */
-    override suspend fun apply(collection: String, plainKey: String, json: JSONObject, deleted: Boolean): String? {
+    override suspend fun apply(collection: String, plainKey: String, content: JSONObject, deleted: Boolean): String? {
         val ids = ids()
         return when (collection) {
-            Collections.PLAYLIST -> applyPlaylist(plainKey, json, deleted, ids)
-            Collections.PROFILE -> applyProfile(plainKey, json, deleted, ids)
+            Collections.PLAYLIST -> applyPlaylist(plainKey, content, deleted, ids)
+            Collections.PROFILE -> applyProfile(plainKey, content, deleted, ids)
             Collections.SETTING -> {
-                if (!deleted) actions.applySetting(plainKey, json.getString("value"))
+                if (!deleted) actions.applySetting(plainKey, content.getString("value"))
                 plainKey
             }
             Collections.PROGRESS, Collections.SAVED, Collections.VOTE, Collections.REMINDER, Collections.FAVORITE,
             Collections.KIDS,
             ->
-                applyProfileRecord(collection, plainKey, json, deleted, ids)
-            Collections.GROUP -> applyGroup(plainKey, json, deleted, ids)
-            Collections.PICKS -> applyPicks(plainKey, json, deleted, ids)
+                applyProfileRecord(collection, plainKey, content, deleted, ids)
+            Collections.GROUP -> applyGroup(plainKey, content, deleted, ids)
+            Collections.PICKS -> applyPicks(plainKey, content, deleted, ids)
             else -> "" // a collection this version does not know; leave it alone
         }
     }
@@ -352,7 +357,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             else -> null
         }
         if (local == null) return if (deleted) "" else null
-        // Another TV now knows this stream's title by catalogue id. If this one does too, the row lives on under that id
+        // Another device now knows this stream's title by catalogue id. If this one does too, the row lives on under that id
         val byStream = parts.getOrNull(1) == "movie" || parts.getOrNull(1) == "episode"
         if (deleted && byStream) {
             val known = linkDao.getMoved().firstOrNull { it.itemKey == local }?.titleKey ?: local
@@ -386,7 +391,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                         nextSeasonNumber = json.optInt("nextSeason"),
                         nextEpisodeNumber = json.optInt("nextEpisode"),
                         nextEpisodeTitle = json.optString("nextEpisodeTitle"),
-                        // An older app rewrites the record without it. Keeping this TV's is safe: it only
+                        // An older app rewrites the record without it. Keeping this device's is safe: it only
                         // hides while it is later than the last viewing
                         continueHiddenAtMs = if (json.has("hidden")) {
                             json.getLong("hidden")
@@ -503,7 +508,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
                     profileId = profileId,
                     name = json.getString("name"),
                     sortOrder = json.optInt("order"),
-                    createdAtMs = System.currentTimeMillis(),
+                    createdAtMs = clock(),
                     syncId = syncId,
                 ),
             )
@@ -519,7 +524,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         return "$profileId|$syncId"
     }
 
-    /** `<playlist sync id>:live:<stream>` as this TV keys it; null when it has no such playlist. */
+    /** `<playlist sync id>:live:<stream>` as this device keys it; null when it has no such playlist. */
     private fun localChannel(syncKey: String, ids: Ids): String? {
         val parts = syncKey.split(':', limit = 3)
         val playlistId = if (parts.size == 3) ids.playlistsBySync[parts[0]] else null
@@ -536,7 +541,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         }
     }
 
-    /** Where a title the account knows by catalogue id lives in this TV's library. */
+    /** Where a title the account knows by catalogue id lives in this device's library. */
     private suspend fun libraryKey(key: String, json: JSONObject): String {
         linkDao.getMoved().firstOrNull { it.titleKey == key }?.let { return it.itemKey }
         val name = json.optString("name")
@@ -550,7 +555,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     private suspend fun applyPlaylist(syncId: String, json: JSONObject, deleted: Boolean, ids: Ids): String {
         val existing = ids.playlistsBySync[syncId]?.let { playlistDao.getById(it) }
         if (deleted) {
-            // Only the id this TV actually uses deletes; a merged duplicate's tombstone does not
+            // Only the id this device actually uses deletes; a merged duplicate's tombstone does not
             if (existing != null && existing.syncId == syncId) actions.deletePlaylist(existing.id)
             return ""
         }
@@ -585,7 +590,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         }
         if (existing != null) return "" // already known as a duplicate of this one
 
-        // The same account added separately on two TVs: both settle on the smaller id
+        // The same account added separately on two devices: both settle on the smaller id
         val twin = playlistDao.getAll().firstOrNull { mergeId(it) == mergeId(incoming) }
         if (twin != null) {
             val keep = minOf(syncId, twin.syncId)
@@ -606,8 +611,8 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
         }
         "STALKER" -> CloudCrypto.mergeId(
             "stalker",
-            com.slate.tv.data.remote.StalkerClient.normalizePortalUrl(p.host),
-            com.slate.tv.data.remote.StalkerClient.normalizeMac(p.username).ifEmpty { p.username.trim() },
+            StalkerClient.normalizePortalUrl(p.host),
+            StalkerClient.normalizeMac(p.username).ifEmpty { p.username.trim() },
         )
         SourceProtocol.PLEX, SourceProtocol.JELLYFIN, SourceProtocol.EMBY ->
             CloudCrypto.mergeId(p.protocol.lowercase(), p.host, p.username)
@@ -630,7 +635,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             accentHex = json.optLong("avatar"),
             createdAtMs = json.optLong("order"),
             syncId = syncId,
-            // A TV on an older version sends none; that doesn't undo the choice made here
+            // A device on an older version sends none; that doesn't undo the choice made here
             character = json.optString("character", existing?.character.orEmpty()),
         )
         if (existing != null && existing.syncId == syncId) {
