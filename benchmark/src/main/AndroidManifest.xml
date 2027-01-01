@@ -1,2 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The end-to-end onboarding flow posts to the app's setup page on 127.0.0.1 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

@@ -40,9 +40,11 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,6 +79,7 @@ import com.slate.tv.domain.SearchResultsModel
 import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.player.ChannelLogo
 import com.slate.tv.ui.components.LocalCardMenu
+import com.slate.tv.ui.components.LocalRefocusTick
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.components.rememberAsLastFocused
 import com.slate.tv.ui.theme.SlateShapes
@@ -256,8 +259,19 @@ fun SearchScreen(
         onDispose { stopVoice(cancel = true) }
     }
 
+    var focusBeforeCover by remember { mutableStateOf<SearchFocus?>(null) }
+    var refocusTick by remember { mutableIntStateOf(0) }
+
     LaunchedEffect(covered) {
-        if (covered && listening) stopVoice(cancel = true)
+        if (covered) {
+            if (listening) stopVoice(cancel = true)
+            focusBeforeCover = focus
+        } else if (focusBeforeCover != null) {
+            // Unmount recovery parks focus on the mic button before the overlay's own restore runs
+            focus = focusBeforeCover!!
+            focusBeforeCover = null
+            refocusTick++
+        }
     }
 
     LaunchedEffect(Unit) { history = repository.getSearchHistory() }
@@ -426,6 +440,7 @@ fun SearchScreen(
         }
     }
 
+    CompositionLocalProvider(LocalRefocusTick provides refocusTick) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -487,6 +502,7 @@ fun SearchScreen(
                 },
             )
         }
+    }
     }
 }
 

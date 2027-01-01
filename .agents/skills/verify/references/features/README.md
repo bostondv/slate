@@ -20,6 +20,8 @@ Evergreen, behavior-level verification map for SLATE (`com.slate.tv`). Open only
 | 12 | Settings | [settings.md](settings.md) | `Sources`, `Playback` (languages, audio decode, fallback engine, zap debounce), `Backup`, `About` |
 | 13 | Multi-Surface Journeys | [multi-surface-journeys.md](multi-surface-journeys.md) | End-to-end living-room journeys spanning multiple surfaces and restart/persistence round-trips |
 
+Scripted flows for the main journeys, named after these files, are in [tools/e2e](../../../../../tools/e2e/README.md).
+
 ## Maintenance Rules
 
 - **Evergreen & behavior-level:** Describe intended user-facing behavior, never internal class/modifier names, ticket IDs, past-bug workarounds, or specific playlist titles.

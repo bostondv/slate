@@ -137,6 +137,14 @@ fun SlateRootApp(
     var restoreRelatedKey by remember { mutableStateOf<String?>(null) }
     // True while an overlay (Detail, QR setup, Profiles) covered the shell, so we know to put focus back
     var shellOverlayWasOpen by remember { mutableStateOf(false) }
+    // What had focus as the shell or Detail was covered. Uncovering parks focus on the first control, which
+    // the memory then takes for the viewer's choice.
+    val shellBeforeCover = remember { FocusMemory() }
+    val detailBeforePlayer = remember { FocusMemory() }
+    fun coverShell() {
+        if (!shellOverlayWasOpen) shellBeforeCover.last = shellFocus.last
+        shellOverlayWasOpen = true
+    }
 
     LaunchedEffect(uiState.showQrSetup) {
         if (!uiState.showQrSetup) {
@@ -189,12 +197,18 @@ fun SlateRootApp(
             premiumOpen
         ) {
             if (uiState.showQrSetup || uiState.showProfiles || uiState.kidsLiveEditor != null || limitPromptOpen || premiumOpen) {
-                shellOverlayWasOpen = true
+                coverShell()
             }
+            if (activePlayback != null && activeDetailKey != null) detailBeforePlayer.last = detailFocus.last
             return@LaunchedEffect
         }
         if (activeDetailKey != null) {
-            shellOverlayWasOpen = true
+            coverShell()
+            detailBeforePlayer.last?.let { held ->
+                delay(FOCUS_RETRY_MS)
+                detailFocus.last = held
+                detailBeforePlayer.clear()
+            }
             detailFocus.restore()
             return@LaunchedEffect
         }
@@ -204,6 +218,8 @@ fun SlateRootApp(
             shellOverlayWasOpen = false
             repeat(10) {
                 delay(FOCUS_RETRY_MS)
+                // A control that has since gone takes no focus: carry on with what is there
+                if (shellBeforeCover.restore() && contentFocused) return@LaunchedEffect
                 if (shellFocus.restore()) return@LaunchedEffect
             }
         }

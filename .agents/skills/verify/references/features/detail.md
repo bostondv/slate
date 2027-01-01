@@ -21,6 +21,7 @@
 
 ## D-pad & runtime checks
 - **Nothing moves on the way back:** open and leave the same title from a Home shelf several times: focus returns to the card and the shelf stays at the same height each time.
+- **Back from the player:** focus is on what started it, an episode row included, not on the season tab.
 - **Viewport framing:** On initial open AND when returning from Player or a related Detail screen, the title and actions stay fully inside the viewport.
 - **Header stays at the top:** moving `LEFT` / `RIGHT` across the header buttons never scrolls the page; `UP` from any shelf brings the title back.
 - **Cast and person:** `OK` on a face opens the person; `BACK` returns to the same face. Opening a title there and pressing `BACK` returns to the same card.

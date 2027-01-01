@@ -21,6 +21,14 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 - Fix every `slateLint` violation (focus layout shift, raw colors, shadows, `GlobalScope`) and unit/Compose invariant test failure before touching a device.
 - For Compose stability/recomposition work, inspect Compose Compiler metrics reports; never treat emulator frame timing as performance proof.
 
+Then run the end-to-end flows your change affects, on the emulator ([tools/e2e](../../../tools/e2e/README.md)):
+
+```bash
+tools/e2e/run.py        # picks flows from the diff against main; shared changes run all
+```
+
+Look through the screenshots it saves after a UI change. Update the matching flow when intended behaviour changes. A flow covers its main journey only, so still walk the feature file for what it doesn't check.
+
 ## 3. Target & safety rules
 
 - **Default device:** `ANDROID_SERIAL=emulator-5554` (`slate_google_tv` AVD).
