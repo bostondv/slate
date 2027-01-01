@@ -43,8 +43,9 @@ import com.slate.tv.platform.currentTimeMillis
         DvrRecordingEntity::class,
         DvrScheduleEntity::class,
         DownloadEntity::class,
+        TastePicksEntity::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
@@ -61,6 +62,7 @@ import com.slate.tv.platform.currentTimeMillis
         AutoMigration(from = 12, to = 13),
         AutoMigration(from = 13, to = 14),
         AutoMigration(from = 14, to = 15),
+        AutoMigration(from = 15, to = 16),
     ],
 )
 @ConstructedBy(SlateDatabaseConstructor::class)
@@ -85,6 +87,7 @@ abstract class SlateDatabase : RoomDatabase() {
     abstract fun dvrDao(): DvrDao
     abstract fun downloadDao(): DownloadDao
     abstract fun reminderDao(): ReminderDao
+    abstract fun tasteDao(): TasteDao
 
     /**
      * v2 introduces profiles. Existing history/saved/affinity rows default to profile 1,

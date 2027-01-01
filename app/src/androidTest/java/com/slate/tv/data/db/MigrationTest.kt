@@ -85,4 +85,16 @@ class MigrationTest {
             }
         }
     }
+
+    @Test
+    fun v15ToV16AddsTastePicksAndKeepsVotes() = runTest {
+        helper.createDatabase(dbName, 15).apply {
+            execSQL("INSERT INTO title_votes (profileId, itemKey, mediaType, vote, votedAtMs) VALUES (1, 'MOVIE:tmdb:2', 'MOVIE', 1, 7)")
+            close()
+        }
+        helper.runMigrationsAndValidate(dbName, 16, true).use { db ->
+            db.query("SELECT vote FROM title_votes").use { assertTrue(it.moveToFirst()) }
+            db.query("SELECT * FROM taste_picks").use { assertEquals(0, it.count) }
+        }
+    }
 }

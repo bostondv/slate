@@ -192,6 +192,7 @@ fun SettingsScreen(
     val downloadSettings = downloads?.settings?.collectAsState()?.value
     val downloadRows = downloads?.downloads?.collectAsState(initial = emptyList())?.value.orEmpty()
     var deletingDownloads by remember { mutableStateOf(false) }
+    var resettingRecommendations by remember { mutableStateOf(false) }
     val downloadBytes = downloadRows.sumOf { it.bytesDownloaded }
 
     LaunchedEffect(openAboutInitially) {
@@ -244,7 +245,7 @@ fun SettingsScreen(
         openRowKey = null
     }
     // Put focus back on the row that opened the list
-    val overlayOpen = removing != null || deletingDownloads || unlinking || addingTv || renamingTv ||
+    val overlayOpen = removing != null || deletingDownloads || resettingRecommendations || unlinking || addingTv || renamingTv ||
         (!suppressLinkingOverlay && linking != null && linking != LinkingState.Idle)
     LaunchedEffect(returnKey, overlayOpen) {
         val key = returnKey ?: return@LaunchedEffect
@@ -686,12 +687,23 @@ fun SettingsScreen(
             )
         }
 
-        SettingsSection.PROFILES -> rows += SettingRow(
-            key = "profiles",
-            label = "Profiles",
-            value = activeProfile?.name.orEmpty(),
-            help = "Add or lock profiles and choose what Kids can watch.",
-        ) { onOpenProfiles() }
+        SettingsSection.PROFILES -> {
+            rows += SettingRow(
+                key = "profiles",
+                label = "Profiles",
+                value = activeProfile?.name.orEmpty(),
+                help = "Add or lock profiles and choose what Kids can watch.",
+            ) { onOpenProfiles() }
+            rows += SettingRow(
+                key = "reset_recommendations",
+                label = "Reset recommendations",
+                value = "",
+                help = "Suggestions for ${activeProfile?.name.orEmpty()} start again. History, saved titles and ratings stay.",
+            ) {
+                returnKey = "reset_recommendations"
+                resettingRecommendations = true
+            }
+        }
 
         SettingsSection.BACKUP -> rows += SettingRow(
             key = "backup",
@@ -942,6 +954,21 @@ fun SettingsScreen(
         }
 
         if (choosingGroups) ChannelGroupOverlays(ownGroups, repository, ::reloadOwnGroups)
+
+        if (resettingRecommendations) {
+            SlateConfirmPanel(
+                title = "Reset recommendations?",
+                message = "What ${activeProfile?.name.orEmpty()} has watched, saved and rated so far stops shaping " +
+                    "suggestions. Nothing is deleted.",
+                confirmLabel = "Reset",
+                cancelLabel = "Keep",
+                onConfirm = {
+                    scope.launch { repository.resetRecommendations() }
+                    resettingRecommendations = false
+                },
+                onDismiss = { resettingRecommendations = false },
+            )
+        }
 
         if (deletingDownloads && downloads != null) {
             SlateConfirmPanel(

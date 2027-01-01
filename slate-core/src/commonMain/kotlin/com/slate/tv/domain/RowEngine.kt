@@ -18,6 +18,7 @@ object RowEngine {
     const val MIN_LIVE_ROW_ITEMS = 3
     private const val MAX_ITEMS_PER_ROW = 20
     private const val FEATURED_POOL = 6
+    private const val HERO_TASTE = 0.1f
     private const val FEATURED_MIN_RATING = 6.5f
     private const val FEATURED_TURN_MS = 4 * 60 * 60 * 1000L
     private const val MAX_CONSECUTIVE_SAME_TYPE = 2
@@ -41,7 +42,7 @@ object RowEngine {
     private fun List<String>.toWordRegex(): Regex =
         Regex(joinToString("|", prefix = "\\b(", postfix = ")s?\\b") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
 
-    private data class CandidateRow(
+    internal data class CandidateRow(
         val row: ShelfRowModel,
         val priority: Float,
     )
@@ -62,11 +63,15 @@ object RowEngine {
         /** Titles the viewer turned down: not suggested. */
         disliked: Set<String> = emptySet(),
         catalogSource: CatalogSource = CatalogSource.TVDB,
+        /** Orders the service and mood shelves, and nudges Featured. Never the titles of a generic shelf. */
+        taste: TasteScorer = TasteScorer.NONE,
+        /** The profile's built taste shelves, from [TasteShelves.rows]. */
+        tasteRows: List<ShelfRowModel> = emptyList(),
+        /** Titles with a thumbs up. */
+        liked: Set<String> = emptySet(),
+        /** History and saves from before this don't pick a "Because" title. */
+        tasteResetAtMs: Long = 0L,
     ): Pair<HeroStageModel?, List<ShelfRowModel>> {
-        // TheTVDB ranks by overall popularity and has no weekly chart
-        val hasWeeklyChart = catalogSource != CatalogSource.TVDB
-        val popularLabel = if (hasWeeklyChart) "Trending" else "Popular"
-        val popularCue = if (hasWeeklyChart) "This Week" else "Most Popular"
         val vodByKey = HashMap<String, VodItemEntity>(movies.size + series.size).apply {
             movies.forEach { put(it.itemKey, it) }
             series.forEach { put(it.itemKey, it) }
@@ -127,6 +132,102 @@ object RowEngine {
         }
 
         // 2. Dynamic Candidate Pool (~35-44 pure rows)
+        val candidates = homeCandidates(
+            gatedMovies = gatedMovies,
+            gatedSeries = gatedSeries,
+            vodByKey = vodByKey,
+            onAirCards = onAirCards,
+            watchHistory = watchHistory,
+            savedItems = savedItems,
+            affinities = affinities,
+            nowEpochMs = nowEpochMs,
+            disliked = disliked,
+            catalogSource = catalogSource,
+            taste = taste,
+            tasteRows = tasteRows,
+            liked = liked,
+            tasteResetAtMs = tasteResetAtMs,
+        )
+
+        // 3. Rank candidates (applying time-of-day weighting), deduplicate adjacent rows, and enforce max 2 consecutive same MediaType
+        val remaining = candidates
+            .map { it.copy(priority = it.priority + timeOfDayBoost(it.row.id, localHourOfDay)) }
+            .sortedByDescendingOnce { it.priority }
+            .toMutableList()
+
+        while (remaining.isNotEmpty() && emittedRows.size < MAX_HOME_ROWS) {
+            val disallowedType = trailingTwoSameType(emittedRows)
+
+            val tasteFull = emittedRows.size >= 2 && emittedRows.takeLast(2).all(TasteShelves::isTaste)
+            val allowed = { candidate: CandidateRow -> !tasteFull || !TasteShelves.isTaste(candidate.row) }
+
+            val nextIndex = remaining.indexOfFirst { allowed(it) && it.row.mediaType != disallowedType }
+                .let { if (it >= 0) it else remaining.indexOfFirst(allowed) }
+            if (nextIndex < 0) break
+
+            val chosen = remaining.removeAt(nextIndex)
+            val dedupedRow = deduplicateRow(
+                row = chosen.row,
+                recentVodWindow = recentVodWindow,
+                recentLiveWindow = recentLiveWindow,
+                usedVodKeys = usedVodKeys,
+            ) ?: continue
+
+            emittedRows.add(dedupedRow)
+            when (dedupedRow.mediaType) {
+                MediaType.LIVE_TV -> pushWindow(
+                    recentLiveWindow,
+                    dedupedRow.liveItems.mapTo(HashSet()) { it.channelKey },
+                )
+                MediaType.MOVIE, MediaType.SERIES -> {
+                    val keys = dedupedRow.vodItems.mapTo(HashSet()) { it.itemKey }
+                    pushWindow(recentVodWindow, keys)
+                    usedVodKeys.addAll(keys)
+                }
+            }
+        }
+
+        if (playlistCategories.isNotEmpty()) {
+            emittedRows += ProviderShelves.rows(MediaType.MOVIE, movies, playlistCategories, lastWatchedByKey)
+            emittedRows += ProviderShelves.rows(MediaType.SERIES, series, playlistCategories, lastWatchedByKey)
+        }
+
+        val heroMovies = if (playlistCategories.isNotEmpty()) movies else gatedMovies
+        val heroSeries = if (playlistCategories.isNotEmpty()) series else gatedSeries
+        val hero = selectHeroStage(
+            movies = heroMovies.filterNot { it.itemKey in disliked },
+            series = heroSeries.filterNot { it.itemKey in disliked },
+            liveCards = onAirCards.ifEmpty { liveCards },
+            nowEpochMs = nowEpochMs,
+            taste = taste,
+            seenKeys = lastWatchedByKey.keys,
+        )
+
+        return hero to emittedRows.hiding(disliked)
+    }
+
+    /** Every shelf Home chooses from, before ordering and duplicate handling. */
+    internal fun homeCandidates(
+        gatedMovies: List<VodItemEntity>,
+        gatedSeries: List<VodItemEntity>,
+        vodByKey: Map<String, VodItemEntity>,
+        onAirCards: List<LiveCardModel>,
+        watchHistory: List<WatchHistoryEntity>,
+        savedItems: List<SavedItemEntity>,
+        affinities: Map<String, Float>,
+        nowEpochMs: Long,
+        disliked: Set<String> = emptySet(),
+        catalogSource: CatalogSource = CatalogSource.TVDB,
+        taste: TasteScorer = TasteScorer.NONE,
+        tasteRows: List<ShelfRowModel> = emptyList(),
+        liked: Set<String> = emptySet(),
+        tasteResetAtMs: Long = 0L,
+    ): List<CandidateRow> {
+        // TheTVDB ranks by overall popularity and has no weekly chart
+        val hasWeeklyChart = catalogSource != CatalogSource.TVDB
+        val popularLabel = if (hasWeeklyChart) "Trending" else "Popular"
+        val popularCue = if (hasWeeklyChart) "This Week" else "Most Popular"
+        val lastWatchedByKey = watchHistory.associate { it.itemKey to it.lastWatchedAtMs }
         val candidates = mutableListOf<CandidateRow>()
 
         // Core Discovery
@@ -138,7 +239,7 @@ object RowEngine {
             accentHex = MOVIE_ACCENT,
             sortCue = "$popularLabel & Recent",
             items = gatedMovies.filter { RankingEngine.isNewRelease(it, nowEpochMs) }.sortedByDescendingOnce {
-                RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
+                RankingEngine.computePopularNewScore(it, nowEpochMs)
             },
             basePriority = 100f,
             lastWatchedByKey = lastWatchedByKey,
@@ -151,7 +252,7 @@ object RowEngine {
             accentHex = SERIES_ACCENT,
             sortCue = "$popularLabel & Recent",
             items = gatedSeries.filter { RankingEngine.isNewRelease(it, nowEpochMs) }.sortedByDescendingOnce {
-                RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
+                RankingEngine.computePopularNewScore(it, nowEpochMs)
             },
             basePriority = 99f,
             lastWatchedByKey = lastWatchedByKey,
@@ -186,7 +287,7 @@ object RowEngine {
             accentHex = SERIES_ACCENT,
             sortCue = "Recently Updated",
             items = gatedSeries.filter { RankingEngine.hasNewSeason(it, nowEpochMs) }.sortedByDescendingOnce {
-                RankingEngine.computePopularNewScore(it, nowEpochMs) * RankingEngine.computeAffinityBoost(it, affinities)
+                RankingEngine.computePopularNewScore(it, nowEpochMs)
             },
             basePriority = 86.7f,
             lastWatchedByKey = lastWatchedByKey,
@@ -200,13 +301,12 @@ object RowEngine {
             sortCue = popularCue,
             items = gatedMovies
                 .sortedByDescendingOnce {
-                    val score = if (hasWeeklyChart) {
+                    if (hasWeeklyChart) {
                         val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
                         RankingEngine.computeTrendingScore(it) * bitBoost
                     } else {
                         RankingEngine.computePopularScore(it, nowEpochMs)
                     }
-                    score * RankingEngine.computeAffinityBoost(it, affinities)
                 },
             basePriority = 94f,
             lastWatchedByKey = lastWatchedByKey,
@@ -220,13 +320,12 @@ object RowEngine {
             sortCue = popularCue,
             items = gatedSeries
                 .sortedByDescendingOnce {
-                    val score = if (hasWeeklyChart) {
+                    if (hasWeeklyChart) {
                         val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
                         RankingEngine.computeTrendingScore(it) * bitBoost
                     } else {
                         RankingEngine.computePopularScore(it, nowEpochMs)
                     }
-                    score * RankingEngine.computeAffinityBoost(it, affinities)
                 },
             basePriority = 93f,
             lastWatchedByKey = lastWatchedByKey,
@@ -328,7 +427,7 @@ object RowEngine {
 
         // Streaming Provider Freshness Shelves (Series & Movies separated, ordered by latestReleaseDate DESC)
         ProviderBits.MAJOR_PROVIDERS.forEachIndexed { idx, provider ->
-            val provAffinity = (affinities["provider:${provider.id}"] ?: 0f) * 4f
+            val provAffinity = taste.provider(provider.bit) * 8f
             val baseProvPriority = 86f - (idx * 1.5f) + provAffinity
 
             val providerSeries = gatedSeries
@@ -372,95 +471,46 @@ object RowEngine {
             )
         }
 
+        tasteRows.firstOrNull { TasteKind.PICKS.owns(it) && it.mediaType == MediaType.MOVIE }
+            ?.let { candidates.add(CandidateRow(it.copy(title = "Movie Picks for You"), 97f)) }
+        tasteRows.firstOrNull { TasteKind.PICKS.owns(it) && it.mediaType == MediaType.SERIES }
+            ?.let { candidates.add(CandidateRow(it.copy(title = "Series Picks for You"), 96f)) }
+
         // Because You Watched [X] (playable-only recommendedIds intersection)
-        addBecauseYouWatchedCandidate(
-            candidates = candidates,
-            mediaType = MediaType.MOVIE,
-            pool = gatedMovies,
-            vodByKey = vodByKey,
-            watchHistory = watchHistory,
-            savedItems = savedItems,
-            priority = 91f,
-            lastWatchedByKey = lastWatchedByKey,
-            disliked = disliked,
-        )
-        addBecauseYouWatchedCandidate(
-            candidates = candidates,
-            mediaType = MediaType.SERIES,
-            pool = gatedSeries,
-            vodByKey = vodByKey,
-            watchHistory = watchHistory,
-            savedItems = savedItems,
-            priority = 90f,
-            lastWatchedByKey = lastWatchedByKey,
-            disliked = disliked,
-        )
+        for ((type, pool, priority) in listOf(
+            Triple(MediaType.MOVIE, gatedMovies, 91f),
+            Triple(MediaType.SERIES, gatedSeries, 90f),
+        )) {
+            val built = tasteRows.firstOrNull { TasteKind.BECAUSE.owns(it) && it.mediaType == type }
+            if (built != null) {
+                candidates.add(CandidateRow(built, priority))
+                continue
+            }
+            addBecauseYouWatchedCandidate(
+                candidates = candidates,
+                mediaType = type,
+                pool = pool,
+                vodByKey = vodByKey,
+                watchHistory = watchHistory.filter { it.lastWatchedAtMs > tasteResetAtMs },
+                savedItems = savedItems.filter { it.savedAtMs > tasteResetAtMs },
+                priority = priority,
+                watched = TasteShelves.watchedKeys(watchHistory),
+                lastWatchedByKey = lastWatchedByKey,
+                disliked = disliked,
+                liked = liked,
+            )
+        }
 
         // Micro-Genre Shelves (strictly type-pure)
         addMicroGenreShelves(
             candidates = candidates,
             gatedMovies = gatedMovies,
             gatedSeries = gatedSeries,
-            affinities = affinities,
+            taste = taste,
             nowEpochMs = nowEpochMs,
             lastWatchedByKey = lastWatchedByKey,
         )
-
-        // 3. Rank candidates (applying time-of-day weighting), deduplicate adjacent rows, and enforce max 2 consecutive same MediaType
-        val remaining = candidates
-            .map { it.copy(priority = it.priority + timeOfDayBoost(it.row.id, localHourOfDay)) }
-            .sortedByDescendingOnce { it.priority }
-            .toMutableList()
-
-        while (remaining.isNotEmpty() && emittedRows.size < MAX_HOME_ROWS) {
-            val disallowedType = trailingTwoSameType(emittedRows)
-
-            val nextIndex = if (disallowedType != null) {
-                remaining.indexOfFirst { it.row.mediaType != disallowedType }
-                    .let { if (it >= 0) it else 0 }
-            } else {
-                0
-            }
-
-            val chosen = remaining.removeAt(nextIndex)
-            val dedupedRow = deduplicateRow(
-                row = chosen.row,
-                recentVodWindow = recentVodWindow,
-                recentLiveWindow = recentLiveWindow,
-                usedVodKeys = usedVodKeys,
-            ) ?: continue
-
-            emittedRows.add(dedupedRow)
-            when (dedupedRow.mediaType) {
-                MediaType.LIVE_TV -> pushWindow(
-                    recentLiveWindow,
-                    dedupedRow.liveItems.mapTo(HashSet()) { it.channelKey },
-                )
-                MediaType.MOVIE, MediaType.SERIES -> {
-                    val keys = dedupedRow.vodItems.mapTo(HashSet()) { it.itemKey }
-                    pushWindow(recentVodWindow, keys)
-                    usedVodKeys.addAll(keys)
-                }
-            }
-        }
-
-        if (playlistCategories.isNotEmpty()) {
-            emittedRows += ProviderShelves.rows(MediaType.MOVIE, movies, playlistCategories, lastWatchedByKey)
-            emittedRows += ProviderShelves.rows(MediaType.SERIES, series, playlistCategories, lastWatchedByKey)
-        }
-
-        val heroMovies = if (playlistCategories.isNotEmpty()) movies else gatedMovies
-        val heroSeries = if (playlistCategories.isNotEmpty()) series else gatedSeries
-        val hero = selectHeroStage(
-            movies = heroMovies.filterNot { it.itemKey in disliked },
-            series = heroSeries.filterNot { it.itemKey in disliked },
-            liveCards = onAirCards.ifEmpty { liveCards },
-            nowEpochMs = nowEpochMs,
-            affinities = affinities,
-            seenKeys = lastWatchedByKey.keys,
-        )
-
-        return hero to emittedRows.hiding(disliked)
+        return candidates
     }
 
     fun buildCatalogSectionFeed(
@@ -470,13 +520,14 @@ object RowEngine {
         categories: List<VodCategoryEntity>,
         watchHistory: List<WatchHistoryEntity>,
         savedItems: List<SavedItemEntity>,
-        affinities: Map<String, Float>,
         genreId: Int? = null,
         providerBit: Long? = null,
         categoryId: String? = null,
         nowEpochMs: Long = currentTimeMillis(),
         disliked: Set<String> = emptySet(),
         catalogSource: CatalogSource = CatalogSource.TVDB,
+        taste: TasteScorer = TasteScorer.NONE,
+        tasteRows: List<ShelfRowModel> = emptyList(),
     ): Pair<HeroStageModel?, List<ShelfRowModel>> {
         // TheTVDB ranks by overall popularity and has no weekly chart
         val hasWeeklyChart = catalogSource != CatalogSource.TVDB
@@ -552,11 +603,17 @@ object RowEngine {
                 )
                 val microCandidates = mutableListOf<CandidateRow>()
                 if (mediaType == MediaType.MOVIE) {
-                    addMicroGenreShelves(microCandidates, gated, emptyList(), affinities, nowEpochMs, lastWatchedByKey)
+                    addMicroGenreShelves(microCandidates, gated, emptyList(), taste, nowEpochMs, lastWatchedByKey)
                 } else {
-                    addMicroGenreShelves(microCandidates, emptyList(), gated, affinities, nowEpochMs, lastWatchedByKey)
+                    addMicroGenreShelves(microCandidates, emptyList(), gated, taste, nowEpochMs, lastWatchedByKey)
                 }
                 microCandidates.sortedByDescendingOnce { it.priority }.forEach { rows.add(it.row) }
+                val shelves = tasteRows.filter { it.mediaType == mediaType }
+                if (shelves.isNotEmpty()) {
+                    val ordered = discoverOrder(typeStr, rows, shelves)
+                    rows.clear()
+                    rows.addAll(TasteShelves.spaced(ordered))
+                }
             }
 
             CatalogSubTab.GENRES -> {
@@ -712,11 +769,32 @@ object RowEngine {
 
         val featurable = gated.filterNot { it.itemKey in disliked }
         val hero = if (mediaType == MediaType.MOVIE) {
-            selectHeroStage(featurable, emptyList(), emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys, ahead = 1)
+            selectHeroStage(featurable, emptyList(), emptyList(), nowEpochMs, taste, lastWatchedByKey.keys, ahead = 1)
         } else {
-            selectHeroStage(emptyList(), featurable, emptyList(), nowEpochMs, affinities, lastWatchedByKey.keys, ahead = 1)
+            selectHeroStage(emptyList(), featurable, emptyList(), nowEpochMs, taste, lastWatchedByKey.keys, ahead = 1)
         }
         return hero to rows
+    }
+
+    /** Discover with taste shelves in it; a missing shelf closes the gap. */
+    private fun discoverOrder(typeStr: String, generic: List<ShelfRowModel>, taste: List<ShelfRowModel>): List<ShelfRowModel> {
+        val byId = generic.associateBy { it.id }
+        fun shelf(kind: TasteKind) = taste.firstOrNull { kind.owns(it) }
+        val head = listOfNotNull(
+            shelf(TasteKind.PICKS),
+            byId["sec_pop_$typeStr"],
+            shelf(TasteKind.BECAUSE),
+            byId["sec_rated_new_$typeStr"],
+            shelf(TasteKind.PERSON),
+            shelf(TasteKind.PAIR),
+            byId["sec_trend_$typeStr"],
+            shelf(TasteKind.EASY_MISS),
+            byId["sec_seasons_$typeStr"],
+            shelf(TasteKind.DIFFERENT),
+        )
+        val placed = head.mapTo(HashSet()) { it.id }
+        // Top Rated, then the mood shelves
+        return head + generic.filterNot { it.id in placed }
     }
 
     fun buildLibraryFeed(
@@ -1068,8 +1146,10 @@ object RowEngine {
         watchHistory: List<WatchHistoryEntity>,
         savedItems: List<SavedItemEntity>,
         priority: Float,
+        watched: Set<String> = emptySet(),
         lastWatchedByKey: Map<String, Long> = emptyMap(),
         disliked: Set<String> = emptySet(),
+        liked: Set<String> = emptySet(),
     ) {
         val typeStr = mediaType.name
         val anchorVod = watchHistory
@@ -1094,11 +1174,12 @@ object RowEngine {
         val playableRecs = recIds.mapNotNull { poolByTmdb[it] }
             .filter { it.itemKey != anchorVod.itemKey }
             .sortedByDescendingOnce { it.qualityScore }
+            .sortedBy { it.itemKey in watched }
 
         addVodCandidate(
             candidates = candidates,
             id = "because_you_watched_${typeStr}_${anchorVod.tmdbId ?: anchorVod.itemKey}",
-            title = "Because You Watched ${anchorVod.title}",
+            title = TasteShelves.becauseTitle(anchorVod.title, anchorVod.itemKey in liked),
             mediaType = mediaType,
             accentHex = if (mediaType == MediaType.SERIES) SERIES_ACCENT else MOVIE_ACCENT,
             sortCue = "Recommended For You",
@@ -1112,7 +1193,7 @@ object RowEngine {
         candidates: MutableList<CandidateRow>,
         gatedMovies: List<VodItemEntity>,
         gatedSeries: List<VodItemEntity>,
-        affinities: Map<String, Float>,
+        taste: TasteScorer,
         nowEpochMs: Long,
         lastWatchedByKey: Map<String, Long> = emptyMap(),
     ) {
@@ -1166,7 +1247,7 @@ object RowEngine {
                 hasFallbackRule && ratingOk && yearOk && runtimeOk && genreOk
             }.sortedByDescendingOnce { RankingEngine.computePopularNewScore(it, nowEpochMs) }
 
-            val affinityBoost = (affinities[spec.affinityTag] ?: 0f) * 3f
+            val affinityBoost = (spec.affinityTag.removePrefix("genre:").toIntOrNull()?.let(taste::genre) ?: 0f) * 9f
             addVodCandidate(
                 candidates = candidates,
                 id = spec.id,
@@ -1286,9 +1367,14 @@ object RowEngine {
             }
             MediaType.MOVIE, MediaType.SERIES -> {
                 val adjacentVod = recentVodWindow.flatten().toSet()
+                // A taste shelf's order means something (the mix, unwatched first): drop repeats, don't reshuffle
+                if (TasteKind.PICKS.owns(row) || TasteKind.BECAUSE.owns(row)) {
+                    val kept = row.vodItems.filterNot { it.itemKey in adjacentVod }
+                    val items = if (kept.size < MIN_VOD_ROW_ITEMS) row.vodItems else kept
+                    return row.copy(vodItems = items.take(MAX_ITEMS_PER_ROW))
+                }
                 val nonAdjacent = row.vodItems.filterNot { it.itemKey in adjacentVod }
-                val isSemanticAnchorRow = row.id.startsWith("because_you_watched_") ||
-                    row.id.startsWith("provider_") ||
+                val isSemanticAnchorRow = row.id.startsWith("provider_") ||
                     // Small pools: keep the shelf even when some of its titles showed just above
                     row.id.startsWith("new_rated_") || row.id.startsWith("new_seasons_")
                 if (!isSemanticAnchorRow && nonAdjacent.size < MIN_VOD_ROW_ITEMS) return null
@@ -1331,7 +1417,7 @@ object RowEngine {
         series: List<VodItemEntity>,
         liveCards: List<LiveCardModel>,
         nowEpochMs: Long,
-        affinities: Map<String, Float> = emptyMap(),
+        taste: TasteScorer = TasteScorer.NONE,
         seenKeys: Set<String> = emptySet(),
         // Movies and Series run one turn ahead of Home, so they don't open on the title Home just showed
         ahead: Int = 0,
@@ -1346,7 +1432,7 @@ object RowEngine {
                 voteAverage = item.voteAverage,
                 microGenreMask = item.microGenreMask,
                 nowEpochMs = nowEpochMs,
-            ) * RankingEngine.computeAffinityBoost(item, affinities)
+            ) * (1f + HERO_TASTE * taste.match(item).coerceIn(-1f, 1f))
         }
         val pictured = (movies + series).filter { it.backdropUrl.isNotBlank() }
         val pool = pictured

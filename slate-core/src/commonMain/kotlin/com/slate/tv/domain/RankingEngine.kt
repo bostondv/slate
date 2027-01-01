@@ -145,30 +145,6 @@ object RankingEngine {
         return item.popularity * boost * (bayesian / 10f)
     }
 
-    fun computeAffinityBoost(item: VodItemEntity, affinities: Map<String, Float>): Float {
-        if (affinities.isEmpty()) return 1.0f
-        var boost = 0f
-
-        if (item.genreIdsCsv.isNotBlank()) {
-            item.genreIdsCsv.split(',').forEach { rawId ->
-                val gid = rawId.trim()
-                if (gid.isNotEmpty()) {
-                    boost += affinities["genre:$gid"] ?: 0f
-                }
-            }
-        }
-
-        if (item.providerMask != 0L) {
-            for (provider in ProviderBits.MAJOR_PROVIDERS) {
-                if ((item.providerMask and provider.bit) != 0L) {
-                    boost += affinities["provider:${provider.id}"] ?: 0f
-                }
-            }
-        }
-
-        return (1.0f + (boost * 0.08f).coerceIn(-0.25f, 0.75f))
-    }
-
     // Hot path: called for every title in every ranked row, so avoid java.time parsing/allocation.
     fun daysSinceRelease(
         releaseDateStr: String,

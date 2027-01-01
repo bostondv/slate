@@ -100,3 +100,29 @@ interface CustomGroupDao {
     @Query("DELETE FROM custom_group_channels WHERE channelKey = :old")
     suspend fun dropChannel(old: String)
 }
+
+/** One person's title, with the name: the input of a taste profile. */
+data class TasteCreditRow(val mediaType: String, val tmdbId: Int, val personId: Int, val name: String, val role: String)
+
+@Dao
+interface TasteDao {
+    @Query("SELECT * FROM taste_picks WHERE profileId = :profileId")
+    suspend fun getAll(profileId: Long): List<TastePicksEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(rows: List<TastePicksEntity>)
+
+    @Query("DELETE FROM taste_picks WHERE profileId = :profileId")
+    suspend fun deleteForProfile(profileId: Long)
+
+    /** Everything made by, or with, the people of [tmdbIds]. */
+    @Query(
+        """
+        SELECT t.mediaType, t.tmdbId, t.personId, p.name, t.role FROM title_people t
+        INNER JOIN people p ON p.personId = t.personId
+        WHERE t.mediaType = :mediaType AND t.personId IN
+            (SELECT personId FROM title_people WHERE mediaType = :mediaType AND tmdbId IN (:tmdbIds))
+        """,
+    )
+    suspend fun creditsAround(mediaType: String, tmdbIds: List<Int>): List<TasteCreditRow>
+}

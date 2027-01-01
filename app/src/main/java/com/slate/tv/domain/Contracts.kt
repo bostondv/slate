@@ -58,6 +58,9 @@ interface SlateRepositoryContract {
     // Discovery & Row Engine
     suspend fun buildHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>>
 
+    /** "Reset recommendations": the active profile's history, saves and votes so far stop shaping what is suggested. */
+    suspend fun resetRecommendations() {}
+
     /** Last feed built this process, so Home can paint instantly while it rebuilds. */
     val cachedHomeFeed: Pair<HeroStageModel?, List<ShelfRowModel>>? get() = null
 

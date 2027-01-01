@@ -88,14 +88,21 @@ private val RowTitles = mapOf(
     "Watched Series" to "Watched series",
     "Watched Movies" to "Watched movies",
     "On TV Right Now" to "On TV now",
+    "Picks for You" to "Picks for you",
+    "Movie Picks for You" to "Movie picks for you",
+    "Series Picks for You" to "Series picks for you",
+    "Well Rated, Easy to Miss" to "Well rated, easy to miss",
+    "Something Different" to "Something different",
 )
 private const val BECAUSE = "Because You Watched "
+private const val BECAUSE_LIKED = "Because You Liked "
 private val ProviderRowRegex = Regex("""^New on (.+) · (Series|Movies)$""")
 
 /** Sentence case for the row titles the row engine writes. Unknown titles (folders, genres) pass through. */
 fun displayRowTitle(title: String): String =
     RowTitles[title]
         ?: title.takeIf { it.startsWith(BECAUSE) }?.let { "Because you watched " + it.removePrefix(BECAUSE) }
+        ?: title.takeIf { it.startsWith(BECAUSE_LIKED) }?.let { "Because you liked " + it.removePrefix(BECAUSE_LIKED) }
         ?: ProviderRowRegex.matchEntire(title)?.let { match ->
         "New ${match.groupValues[2].lowercase(Locale.US)} on ${match.groupValues[1]}"
     } ?: title

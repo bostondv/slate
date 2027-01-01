@@ -97,7 +97,7 @@ class RankingAndRowEngineTest {
         )
         val (_, discover) = RowEngine.buildCatalogSectionFeed(
             mediaType = MediaType.SERIES, subTab = CatalogSubTab.DISCOVER, items = series, categories = emptyList(),
-            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs,
+            watchHistory = emptyList(), savedItems = emptyList(), nowEpochMs = nowMs,
         )
 
         for ((rows, newId, seasonsId) in listOf(
@@ -122,7 +122,7 @@ class RankingAndRowEngineTest {
         )
         val (_, discover) = RowEngine.buildCatalogSectionFeed(
             mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
-            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs,
+            watchHistory = emptyList(), savedItems = emptyList(), nowEpochMs = nowMs,
         )
 
         assertEquals(indie.itemKey, home.first { it.id == "new_rated_movies" }.vodItems.first().itemKey)
@@ -186,7 +186,7 @@ class RankingAndRowEngineTest {
 
         val (_, tvdbMovieDiscover) = RowEngine.buildCatalogSectionFeed(
             mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
-            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(),
             nowEpochMs = nowMs, catalogSource = CatalogSource.TVDB,
         )
         val tvdbSecMovies = tvdbMovieDiscover.first { it.id == "sec_trend_MOVIE" }.vodItems.map { it.itemKey }
@@ -195,7 +195,7 @@ class RankingAndRowEngineTest {
 
         val (_, tvdbSeriesDiscover) = RowEngine.buildCatalogSectionFeed(
             mediaType = MediaType.SERIES, subTab = CatalogSubTab.DISCOVER, items = series, categories = emptyList(),
-            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(),
             nowEpochMs = nowMs, catalogSource = CatalogSource.TVDB,
         )
         val tvdbSecSeries = tvdbSeriesDiscover.first { it.id == "sec_trend_SERIES" }.vodItems.map { it.itemKey }
@@ -215,14 +215,14 @@ class RankingAndRowEngineTest {
 
         val (_, tmdbMovieDiscover) = RowEngine.buildCatalogSectionFeed(
             mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
-            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(),
             nowEpochMs = nowMs, catalogSource = CatalogSource.TMDB,
         )
         assertEquals(oldMovie.itemKey, tmdbMovieDiscover.first { it.id == "sec_trend_MOVIE" }.vodItems.first().itemKey)
 
         val (_, tmdbSeriesDiscover) = RowEngine.buildCatalogSectionFeed(
             mediaType = MediaType.SERIES, subTab = CatalogSubTab.DISCOVER, items = series, categories = emptyList(),
-            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(),
             nowEpochMs = nowMs, catalogSource = CatalogSource.TMDB,
         )
         assertEquals(oldSeries.itemKey, tmdbSeriesDiscover.first { it.id == "sec_trend_SERIES" }.vodItems.first().itemKey)
@@ -512,7 +512,6 @@ class RankingAndRowEngineTest {
             categories = emptyList(),
             watchHistory = emptyList(),
             savedItems = emptyList(),
-            affinities = emptyMap(),
             nowEpochMs = nowMs,
         )
         assertTrue(discoverMovies.any { it.title == "Epic Cinema 2.5h+" && it.mediaType == MediaType.MOVIE })
@@ -527,7 +526,6 @@ class RankingAndRowEngineTest {
             categories = emptyList(),
             watchHistory = emptyList(),
             savedItems = emptyList(),
-            affinities = emptyMap(),
             nowEpochMs = nowMs,
         )
         assertTrue(discoverSeries.any { it.title == "Docuseries & True Crime" && it.mediaType == MediaType.SERIES })
@@ -558,7 +556,7 @@ class RankingAndRowEngineTest {
             val at = nowMs + turn * 4 * 60 * 60 * 1000L
             val section = RowEngine.buildCatalogSectionFeed(
                 mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
-                watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = at,
+                watchHistory = emptyList(), savedItems = emptyList(), nowEpochMs = at,
             ).first!!.itemKey
             assertTrue(section != featured(movies, at))
         }
@@ -569,7 +567,7 @@ class RankingAndRowEngineTest {
         val movies = (1..8).map { makeVod(it) }
         fun hero(disliked: Set<String>) = RowEngine.buildCatalogSectionFeed(
             mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
-            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(), nowEpochMs = nowMs, disliked = disliked,
+            watchHistory = emptyList(), savedItems = emptyList(), nowEpochMs = nowMs, disliked = disliked,
         ).first
         val first = hero(emptySet())!!.itemKey
         assertTrue(hero(setOf(first))!!.itemKey != first)

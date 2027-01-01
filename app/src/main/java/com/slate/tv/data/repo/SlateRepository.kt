@@ -87,6 +87,8 @@ import com.slate.tv.domain.TitleNormalizer
 import com.slate.tv.domain.UpcomingShelves
 import com.slate.tv.domain.TitleState
 import com.slate.tv.domain.ShelfCardStyle
+import com.slate.tv.domain.TasteKind
+import com.slate.tv.domain.TasteScorer
 import com.slate.tv.domain.VoteTaste
 import com.slate.tv.domain.hiding
 import kotlinx.datetime.toKotlinTimeZone
@@ -187,6 +189,7 @@ class SlateRepository(
     override val syncProgress: StateFlow<SyncProgress> = _syncProgress.asStateFlow()
 
     private val activity = UserActivityStore(database) { profileId }
+    private val taste = TasteStore(database, scope)
     private val pinAttempts = PinAttempts(prefs)
 
     private val syncer = CatalogSyncer(
@@ -793,15 +796,23 @@ class SlateRepository(
             val channels = saved.shelves.flatMap { it.channelKeys }.distinct().chunked(500)
                 .flatMap { liveDao.getChannelsByKeys(it, forProfile) }
                 .associateBy { it.channelKey }
-            val removed = watchHistoryDao.getAllForProfile(forProfile)
-                .filterNot(RowEngine::isInContinueWatching).mapTo(HashSet()) { it.itemKey }
+            val history = watchHistoryDao.getAllForProfile(forProfile)
+            val removed = history.filterNot(RowEngine::isInContinueWatching).mapTo(HashSet()) { it.itemKey }
+            // Picks saved before a title was watched, started or turned down don't offer it again
+            val unwanted = VoteTaste.disliked(titleVoteDao.getAll(forProfile)) +
+                history.filter { it.completed || RowEngine.isInContinueWatching(it) }.map { it.itemKey }
             val programmes = channels.values.map { it.epgChannelId }.filter { it.isNotBlank() }.distinct().chunked(500)
                 .flatMap { epgDao.getProgrammesInWindowFor(it, nowMs, nowMs + 3 * 3600_000L) }
                 .groupBy { it.epgChannelId }
             val rows = saved.shelves.mapNotNull { shelf ->
                 val live = shelf.channelKeys.mapNotNull { channels[it] }
                     .map { RowEngine.toLiveCard(it, programmes[it.epgChannelId].orEmpty(), emptyMap(), nowMs) }
-                shelf.row.copy(liveItems = live).withoutContinue(removed).takeIf { it.vodItems.isNotEmpty() || live.isNotEmpty() }
+                val row = if (TasteKind.PICKS.owns(shelf.row)) {
+                    shelf.row.copy(vodItems = shelf.row.vodItems.filterNot { it.itemKey in unwanted })
+                } else {
+                    shelf.row
+                }
+                row.copy(liveItems = live).withoutContinue(removed).takeIf { it.vodItems.isNotEmpty() || live.isNotEmpty() }
             }
             if (forProfile != profileId || rows.isEmpty()) null else saved.hero to rows
         }
@@ -849,11 +860,8 @@ class SlateRepository(
             var history = watchHistoryDao.getAllHistory(profileId, limit = 60)
             var saved = savedItemDao.getAll(profileId)
             val votes = titleVoteDao.getAll(profileId)
-            val affinities = VoteTaste.affinities(
-                userAffinityDao.getAll(profileId).associate { it.tagKey to it.score },
-                votes,
-                itemsByKeys(votes.map { it.itemKey }),
-            )
+            // Only live rows still read these; films and series rank from history, saves and votes
+            val affinities = userAffinityDao.getAll(profileId).associate { it.tagKey to it.score }
             var movies = moviesD.await()
             var series = seriesD.await()
             var channels = channelsD.await()
@@ -874,7 +882,13 @@ class SlateRepository(
                 channels = channels.withoutHiddenGroups()
             }
 
+            val profileTaste = taste.load(builtFor, isKids, mapOf(MediaType.MOVIE to movies, MediaType.SERIES to series))
+
             RowEngine.buildHomeFeed(
+                taste = profileTaste.scorer,
+                tasteRows = profileTaste.rows,
+                tasteResetAtMs = profileTaste.resetAtMs,
+                liked = votes.filter { it.vote > 0 }.mapTo(HashSet()) { it.itemKey },
                 catalogSource = CatalogSource.current,
                 movies = movies,
                 series = series,
@@ -988,7 +1002,6 @@ class SlateRepository(
         }
         val historyD = async { watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80) }
         val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
-        val affinitiesD = async { userAffinityDao.getAll(profileId).associate { it.tagKey to it.score } }
         val comingSoonD = async {
             if (subTab == CatalogSubTab.DISCOVER && !isKids) upcoming.comingSoon(mediaType, profileId) else null
         }
@@ -1059,7 +1072,6 @@ class SlateRepository(
         var saved = savedD.await()
         val votes = titleVoteDao.getAll(profileId)
         val disliked = VoteTaste.disliked(votes)
-        val affinities = VoteTaste.affinities(affinitiesD.await(), votes, itemsByKeys(votes.map { it.itemKey }))
 
         val shownCategory = if (subTab == CatalogSubTab.FOLDERS) {
             folder ?: categories.firstOrNull()
@@ -1082,7 +1094,15 @@ class SlateRepository(
             saved = saved.filter { it.itemKey in safeKeys }
         }
 
+        val profileTaste = if (subTab == CatalogSubTab.DISCOVER) {
+            taste.load(profileId, isKids, mapOf(mediaType to items))
+        } else {
+            null
+        }
+
         RowEngine.buildCatalogSectionFeed(
+            taste = profileTaste?.scorer ?: TasteScorer.NONE,
+            tasteRows = profileTaste?.rows.orEmpty(),
             catalogSource = CatalogSource.current,
             mediaType = mediaType,
             subTab = subTab,
@@ -1090,7 +1110,6 @@ class SlateRepository(
             categories = categories,
             watchHistory = history,
             savedItems = saved,
-            affinities = affinities,
             genreId = genreId,
             providerBit = providerBit,
             categoryId = effectiveFolderCatId,
@@ -2242,6 +2261,12 @@ class SlateRepository(
         activity.setVote(itemKey, mediaType, vote)
     }
 
+    override suspend fun resetRecommendations() = withContext(Dispatchers.IO) {
+        taste.reset(profileId)
+        // Home and Discover were built with the taste that has just gone
+        cachedHomeFeed = null
+    }
+
     override suspend fun removeFromContinueWatching(itemKey: String) {
         activity.removeFromContinueWatching(itemKey)
         dropFromContinue(itemKey)
@@ -2610,6 +2635,7 @@ class SlateRepository(
                 database.reminderDao().deleteForProfile(profileId)
                 userAffinityDao.deleteForProfile(profileId)
                 titleVoteDao.deleteForProfile(profileId)
+                database.tasteDao().deleteForProfile(profileId)
             }
             if (_activeProfileId.value == profileId) {
                 prefs.edit().putLong(KEY_ACTIVE_PROFILE, ProfileEntity.DEFAULT_ID).apply()

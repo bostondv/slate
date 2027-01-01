@@ -506,6 +506,26 @@ internal fun ProfilesSection(env: TouchEnv) {
         value = profile?.name.orEmpty(),
         help = "Add or lock profiles and choose what Kids can watch.",
     )
+    var resetting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val name = profile?.name.orEmpty()
+    SettingsRow(
+        "Reset recommendations",
+        { resetting = true },
+        help = "Suggestions for $name start again. History, saved titles and ratings stay.",
+    )
+    if (resetting) {
+        TouchConfirmSheet(
+            title = "Reset recommendations?",
+            message = "What $name has watched, saved and rated so far stops shaping suggestions. Nothing is deleted.",
+            confirmLabel = "Reset",
+            onConfirm = {
+                resetting = false
+                scope.launch { env.repository.resetRecommendations() }
+            },
+            onDismiss = { resetting = false },
+        )
+    }
 }
 
 @Composable

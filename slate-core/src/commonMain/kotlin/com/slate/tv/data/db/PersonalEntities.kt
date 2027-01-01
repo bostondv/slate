@@ -33,3 +33,15 @@ data class CustomGroupChannelEntity(
     val channelKey: String,
     val position: Int,
 )
+
+/**
+ * A profile's built taste shelves for one media type (see `TastePicks`), and when it last reset its
+ * recommendations: history, saves and votes from before then no longer count. "" for not built.
+ */
+@Entity(tableName = "taste_picks", primaryKeys = ["profileId", "mediaType"])
+data class TastePicksEntity(
+    val profileId: Long,
+    val mediaType: String, // "MOVIE" or "SERIES"
+    val resetAtMs: Long,
+    val record: String,
+)

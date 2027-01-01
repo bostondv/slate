@@ -604,6 +604,7 @@ class SlateAppleCore private constructor(
             database.watchHistoryDao().deleteForProfile(id)
             database.savedItemDao().deleteForProfile(id)
             database.userAffinityDao().deleteForProfile(id)
+            database.tasteDao().deleteForProfile(id)
             database.channelPrefsDao().deleteForProfile(id)
             database.kidsLiveAllowDao().deleteForProfile(id)
             database.titleVoteDao().deleteForProfile(id)

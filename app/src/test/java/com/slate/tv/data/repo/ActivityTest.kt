@@ -9,7 +9,6 @@ import com.slate.tv.domain.LibrarySubTab
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ShelfCardStyle
 import com.slate.tv.domain.ShelfRowModel
-import com.slate.tv.domain.VoteTaste
 import com.slate.tv.domain.hiding
 import com.slate.tv.domain.MediaCardModel
 import kotlinx.coroutines.runBlocking
@@ -180,19 +179,6 @@ class ActivityTest {
 
         repo.setVote(film, MediaType.MOVIE, 0)
         assertEquals(0, repo.getTitleDetail(film)!!.vote)
-    }
-
-    @Test
-    fun `votes move affinity and leave with the vote`() = runBlocking {
-        val items = listOf(db.vodDao().getItem(film)!!)
-        fun taste(vote: Int) = VoteTaste.affinities(
-            mapOf("genre:28" to 2f),
-            if (vote == 0) emptyList() else listOf(TitleVoteEntity(1, film, "MOVIE", vote, 1)),
-            items,
-        )
-        assertEquals(6f, taste(1).getValue("genre:28"), 0f)
-        assertEquals(1f, taste(-1).getValue("genre:28"), 0f)
-        assertEquals(mapOf("genre:28" to 2f), taste(0))
     }
 
     @Test

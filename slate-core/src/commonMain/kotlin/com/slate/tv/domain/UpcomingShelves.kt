@@ -171,7 +171,17 @@ object UpcomingShelves {
         if (comingSoon == null || rows.isEmpty()) {
             rows
         } else {
-            rows.toMutableList().apply { add(minOf(SOON_POSITION, size), comingSoon) }
+            rows.toMutableList().apply {
+                // With taste shelves, after Picks, Popular New and "Because"
+                val afterTaste = if (rows.none(TasteShelves::isTaste)) {
+                    SOON_POSITION
+                } else {
+                    indexOfLast {
+                        TasteKind.PICKS.owns(it) || TasteKind.BECAUSE.owns(it) || it.id.startsWith("sec_pop_")
+                    } + 1
+                }
+                add(minOf(afterTaste, size), comingSoon)
+            }
         }
 
     /**

@@ -11,6 +11,9 @@
 - **Forgot PIN?** under the pad (when the TV has a playlist) shows a code for a phone page that asks for a playlist's password (or M3U address) and a new PIN. That server run serves nothing else: no setup, backup or restore. Success returns to the pad with `PIN changed. Enter the new one.`; `BACK` returns to it unchanged. Five wrong passwords start the same growing wait as wrong PINs.
 - After too many wrong PINs the pad says `Too many tries. Wait m:ss.` and ignores digits until it reaches zero.
 
+- **Reset recommendations:** `Settings → Profiles and Kids` (phones and tablets: `Settings → Profiles`) has `Reset recommendations` for the active profile, behind a confirmation (`Reset` / `Keep`). History, saved titles and thumbs stay; what happened before the reset no longer shapes suggestions, so `Picks for You` goes until three new signals. On TV, focus returns to the row.
+- **Kids and suggestions:** taste shelves score only Kids-allowed titles.
+
 ## Entry points
 - Sidebar bottom `Profile` button.
 - `Settings → Backup → Open Profiles & Kids Mode`.
