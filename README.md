@@ -106,6 +106,8 @@ Debug builds have no playlist limit. To work on accounts and Premium, build with
 cd snapshot-builder && python3 -m unittest
 ```
 
+`tools/check.py` runs both, and skips them if nothing they read has changed since they last passed.
+
 Apple apps use the shared code as `SlateCore.xcframework`. To check it still builds (macOS with Xcode):
 
 ```bash

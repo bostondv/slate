@@ -130,7 +130,7 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         // Room and Robolectric tests mostly wait on their own database: run test classes side by side
-        unitTests.all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4) }
+        unitTests.all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2) }
     }
 
     signingConfigs {

@@ -13,12 +13,15 @@ tasks.register("slateLint") {
     group = "verification"
     description = "Enforces SLATE architecture and Factory/Saville design system rules."
 
+    // Captured here: the configuration cache cannot keep a reference to this script
+    val root = layout.projectDirectory.asFile
+
     doLast {
-        val srcRoot = file("app/src/main/java")
-        val coreSrcRoot = file("slate-core/src")
-        val uiComponentsDir = file("app/src/main/java/com/slate/tv/ui/components")
-        val uiScreensDir = file("app/src/main/java/com/slate/tv/ui/screens")
-        val slateFocusableFile = file("app/src/main/java/com/slate/tv/ui/components/SlateFocusable.kt")
+        val srcRoot = root.resolve("app/src/main/java")
+        val coreSrcRoot = root.resolve("slate-core/src")
+        val uiComponentsDir = root.resolve("app/src/main/java/com/slate/tv/ui/components")
+        val uiScreensDir = root.resolve("app/src/main/java/com/slate/tv/ui/screens")
+        val slateFocusableFile = root.resolve("app/src/main/java/com/slate/tv/ui/components/SlateFocusable.kt")
 
         val rawColorAllowlist = setOf(
             "SlateTheme.kt",
@@ -35,7 +38,7 @@ tasks.register("slateLint") {
             return if (idx >= 0) line.substring(0, idx) else line
         }
 
-        fun relPath(f: File): String = f.relativeTo(projectDir).path
+        fun relPath(f: File): String = f.relativeTo(root).path
 
         // Rule 1: Ban Modifier.shadow( / .shadow( in ui/components/
         val shadowRegex = Regex("""(?:Modifier\s*\.)?shadow\s*\(""")
