@@ -2,11 +2,8 @@ package com.slate.tv.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,10 +70,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.slate.tv.data.db.DownloadEntity
@@ -86,6 +87,7 @@ import com.slate.tv.data.download.downloadState
 import com.slate.tv.data.download.downloadStatus
 import com.slate.tv.data.download.fraction
 import com.slate.tv.data.download.nextUnwatched
+import com.slate.tv.data.download.tileMark
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.EpisodeModel
 import com.slate.tv.domain.MediaCardModel
@@ -98,7 +100,7 @@ import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.TitleDetailModel
 import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.ActionMenu
-import com.slate.tv.ui.components.CalmScroll
+import com.slate.tv.ui.components.DownloadBadgeMark
 import com.slate.tv.ui.components.DownloadBar
 import com.slate.tv.ui.components.IconActionButton
 import com.slate.tv.ui.components.LocalDownloads
@@ -128,9 +130,7 @@ import com.slate.tv.ui.components.arriving
 import com.slate.tv.ui.components.cleanSynopsis
 import com.slate.tv.ui.components.formatRuntime
 import com.slate.tv.ui.components.holdsSideways
-import com.slate.tv.ui.components.onHeldSelect
 import com.slate.tv.ui.components.progressLine
-import com.slate.tv.ui.components.rememberAsLastFocused
 import com.slate.tv.ui.theme.SlateShapes
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
@@ -783,7 +783,7 @@ private fun DetailHeader(
     }
 }
 
-/** Season tabs, with the season's downloads beside them, over a list of its episodes. */
+/** Season tabs, with the season's downloads beside them, over a shelf of its episodes. */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeBrowser(
@@ -807,10 +807,9 @@ private fun EpisodeBrowser(
         episodes.indexOfFirst { it.episodeId == model.resumeEpisodeId }.takeIf { it >= 0 }
             ?: episodes.indexOfFirst { !it.completed }.coerceAtLeast(0)
     }
-    // Starts with a row of context above the episode to watch next
-    val rowState = remember(selectedSeason) { LazyListState((next - 1).coerceAtLeast(0)) }
+    val rowState = remember(selectedSeason) { LazyListState(next.coerceAtLeast(0)) }
     val seasonState = remember { LazyListState((seasons.indexOf(selectedSeason) - 2).coerceAtLeast(0)) }
-    // The page hears a focused row or tab as the whole block, so tabs and list stay on screen together
+    // The page hears a focused card or tab as the whole block, so tabs and shelf stay on screen together
     var blockSize by remember { mutableStateOf(IntSize.Zero) }
     val wholeBlock = remember {
         object : BringIntoViewResponder {
@@ -842,7 +841,8 @@ private fun EpisodeBrowser(
                 state = seasonState,
                 modifier = Modifier
                     .weight(1f)
-                    .focusProperties { enter = { seasonRequester } },
+                    .focusProperties { enter = { seasonRequester } }
+                    .holdsSideways(),
                 contentPadding = PaddingValues(start = DetailEdge - SlateSpace.s12),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s4),
             ) {
@@ -875,53 +875,52 @@ private fun EpisodeBrowser(
                 }
             }
         }
-        CalmScroll(after = 0.dp) {
-            LazyColumn(
-                state = rowState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(EpisodeRowHeight * episodes.size.coerceAtMost(EPISODE_ROWS))
-                    // Only for arriving by D-pad: a closing menu returns to the row it came from
-                    .focusProperties {
-                        enter = {
-                            if (it == FocusDirection.Down || it == FocusDirection.Up) episodeRequester else FocusRequester.Default
-                        }
-                        // Up from the first row goes to the season being shown, not the button above the row's end
-                        exit = { if (it == FocusDirection.Up) seasonRequester else FocusRequester.Default }
-                    },
-                contentPadding = PaddingValues(start = DetailEdge - SlateSpace.s10, end = SlateSize.edgeEnd - SlateSpace.s10),
-            ) {
-                items(episodes, key = { it.episodeId }) { episode ->
-                    EpisodeRow(
-                        episode = episode,
-                        download = downloads?.row(key, episode.episodeId),
-                        onClick = {
-                            val row = downloads?.row(key, episode.episodeId)
-                            if (row?.downloadState == DownloadState.FAILED) {
-                                downloads.perform(DownloadChoice.RETRY, key, episode, sourceIndex)
-                            } else {
-                                onPlay(episode)
-                            }
-                        },
-                        onLongClick = { onMenu(episode) },
-                        modifier = if (episodes.getOrNull(next) === episode) {
-                            Modifier.focusRequester(episodeRequester)
-                        } else {
-                            Modifier
-                        },
-                    )
+        RowScroll { LazyRow(
+            state = rowState,
+            modifier = Modifier
+                // Only for arriving by D-pad: a closing menu returns to the card it came from
+                .focusProperties {
+                    enter = {
+                        if (it == FocusDirection.Down || it == FocusDirection.Up) episodeRequester else FocusRequester.Default
+                    }
+                    // Up from any card goes to the season being shown, not the button above the row's end
+                    exit = { if (it == FocusDirection.Up) seasonRequester else FocusRequester.Default }
                 }
+                .holdsSideways(),
+            contentPadding = PaddingValues(
+                start = DetailEdge,
+                end = SlateSize.edgeEnd,
+                top = SlateSpace.s12,
+                bottom = SlateSpace.s8,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(SlateSize.posterGap),
+        ) {
+            items(episodes, key = { it.episodeId }) { episode ->
+                EpisodeCard(
+                    episode = episode,
+                    download = downloads?.row(key, episode.episodeId),
+                    onClick = {
+                        val row = downloads?.row(key, episode.episodeId)
+                        if (row?.downloadState == DownloadState.FAILED) {
+                            downloads.perform(DownloadChoice.RETRY, key, episode, sourceIndex)
+                        } else {
+                            onPlay(episode)
+                        }
+                    },
+                    onLongClick = { onMenu(episode) },
+                    modifier = if (episodes.getOrNull(next) === episode) {
+                        Modifier.focusRequester(episodeRequester)
+                    } else {
+                        Modifier
+                    },
+                )
             }
-        }
+        } }
     }
 }
 
-private val EpisodeRowHeight = 58.dp
-private const val EPISODE_ROWS = 6
-
-/** A still, the episode's name and length, and at the far end what its download is doing. */
 @Composable
-private fun EpisodeRow(
+private fun EpisodeCard(
     episode: EpisodeModel,
     download: DownloadEntity?,
     onClick: () -> Unit,
@@ -929,78 +928,80 @@ private fun EpisodeRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val ink = if (focused) colors.ctaPrimaryInk else colors.inkPrimary
-    val quiet = if (focused) colors.ctaPrimaryInk else colors.inkSecondary
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(EpisodeRowHeight)
-            .background(if (focused) colors.ctaPrimaryBg else Color.Transparent, SlateShapes.md)
-            .rememberAsLastFocused()
-            .onHeldSelect(onLongClick)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = SlateSpace.s10),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s14),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(80.dp, 45.dp)
-                .background(colors.cardElevated)
-                .progressLine(
-                    if (episode.completed) 0f else episode.progressFraction,
-                    colors.inkPrimary,
-                    colors.inkPrimary.copy(alpha = 0.26f),
-                ),
+    val mark = remember(download) { download?.let { tileMark(listOf(it)) } }
+    val watched = if (episode.completed) 0f else episode.progressFraction
+    // A download's line takes the place of the watched one while it is under way
+    val line = mark?.fraction?.takeIf { it > 0f } ?: watched
+    val failed = download?.downloadState == DownloadState.FAILED
+    val downloadLabel = when {
+        download == null -> ""
+        failed -> "Failed · Select to retry"
+        else -> downloadStatus(download)
+    }
+    val facts = listOf(episode.durationLabel, if (episode.completed) "Watched" else "")
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+    val meta = buildAnnotatedString {
+        append(facts)
+        if (downloadLabel.isNotBlank()) {
+            if (facts.isNotEmpty()) append(" · ")
+            if (failed) {
+                withStyle(SpanStyle(color = colors.stateLive)) { append(downloadLabel) }
+            } else {
+                append(downloadLabel)
+            }
+        }
+    }
+    Column(modifier = Modifier.width(SlateSize.liveCardWidth)) {
+        val label = "${episode.episodeNumber}. ${episode.title}"
+        SlateFocusableCard(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            containerColor = colors.cardElevated,
+            modifier = modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .semantics { contentDescription = label },
         ) {
-            if (episode.stillUrl.isNotBlank()) {
-                SizedImage(
-                    url = episode.stillUrl,
-                    widthPx = 160,
-                    heightPx = 90,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "${episode.episodeNumber}. ${episode.title}",
-                style = SlateTheme.typography.cardTitle,
-                color = ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = listOf(episode.durationLabel, if (episode.completed) "Watched" else "")
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · "),
-                style = SlateTheme.typography.metaTabular,
-                color = quiet,
-                maxLines = 1,
-            )
-        }
-        if (download != null) {
-            val failed = download.downloadState == DownloadState.FAILED
-            Column(horizontalAlignment = Alignment.End) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .progressLine(line, colors.inkPrimary, colors.canvas.copy(alpha = 0.6f), inset = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    text = when {
-                        failed -> "Failed · Select to retry"
-                        download.downloadState == DownloadState.DOWNLOADED -> "✓ Downloaded"
-                        else -> downloadStatus(download)
-                    },
-                    style = SlateTheme.typography.metaTabular,
-                    color = if (failed && !focused) colors.stateLive else quiet,
-                    maxLines = 1,
+                    text = "Episode ${episode.episodeNumber}",
+                    style = SlateTheme.typography.cardTitle,
+                    color = colors.inkSecondary,
+                    textAlign = TextAlign.Center,
                 )
-                if (download.downloadState == DownloadState.DOWNLOADING) {
-                    Spacer(Modifier.height(SlateSpace.s6))
-                    DownloadBar(download.fraction ?: 0f, ink, ink.copy(alpha = 0.22f))
+                if (episode.stillUrl.isNotBlank()) {
+                    SizedImage(
+                        url = episode.stillUrl,
+                        widthPx = 416,
+                        heightPx = 234,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
+                if (mark != null) DownloadBadgeMark(mark, Modifier.align(Alignment.BottomEnd))
             }
         }
+        Text(
+            text = label,
+            style = SlateTheme.typography.cardTitle,
+            color = colors.inkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = SlateSpace.s10),
+        )
+        Text(
+            text = meta,
+            style = SlateTheme.typography.metaTabular,
+            color = colors.inkMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

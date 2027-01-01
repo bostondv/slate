@@ -6,7 +6,7 @@
 - **Watched:** history keeps one place per series. Watched on the page means finished through the last episode, after which `Play` starts from the first. Holding OK on an episode opens `Play` and one mark: `Mark as watched`, `Mark all up to here as watched`, `Mark as not watched` or `Mark as not watched from here`, whichever is true of what it will do.
 - **Plex, Jellyfin and Emby titles:** the default profile's progress and watched marks are sent to the server, and `Play` resumes from the server's position when it is newer than this TV's.
 - **Thumbs:** pressing the chosen thumb again clears it. Thumbs up counts towards suggestions like several viewings; thumbs down takes the title off suggestion shelves (Home, Discover, More like this), never off Search, browse, Saved or Continue Watching, and never empties a shelf.
-- **Series:** season tabs, `Download season` and `Next 3 unwatched`, then a list of episode rows (still, number and title, length, watched, progress, download state) under a title that shows once the header scrolls away; moving down from the tabs lands on the next episode to watch. Holding OK on a row adds the download actions that apply. OK on a failed row retries.
+- **Series:** season tabs, `Download season` and `Next 3 unwatched`, then a horizontal shelf of 16:9 episode cards (still, progress line, download mark, number and title, length, watched, download state) under a title that shows once the header scrolls away; moving down from the tabs lands on the next episode to watch. Holding OK on a card adds the download actions that apply. OK on a failed card retries.
 - **Film download button:** `Download` (with the size when the source allows 2+ connections) / `Queued` / `Downloading 40%` / `Paused …` / `Failed · Retry` / `Downloaded`; once started, OK opens only the actions that apply. On Free the button, the season buttons and the episode menu keep their names with a lock, and open the Premium screen; Kids profiles without Premium get no new downloads.
 - **Next episode:** a series still going shows `Next episode · S23 E7 · Thursday, January 7` under the facts, or `Season 4 · Coming Friday, May 7` when the next episode opens a new season. Either can be reminded of with `Remind me` (not on Kids).
 - **Cast shelf:** below the header and episodes, above `More like this`. Portrait photos (initials when there is none) with name and part; directors and creators come last, marked `Director` / `Creator`, and someone who also acts appears once with both.
@@ -21,7 +21,7 @@
 
 ## D-pad & runtime checks
 - **Nothing moves on the way back:** open and leave the same title from a Home shelf several times: focus returns to the card and the shelf stays at the same height each time.
-- **Back from the player:** focus is on what started it, an episode row included, not on the season tab.
+- **Back from the player:** focus is on what started it, an episode card included, not on the season tab.
 - **Viewport framing:** On initial open AND when returning from Player or a related Detail screen, the title and actions stay fully inside the viewport.
 - **Header stays at the top:** moving `LEFT` / `RIGHT` across the header buttons never scrolls the page; `UP` from any shelf brings the title back.
 - **Cast and person:** `OK` on a face opens the person; `BACK` returns to the same face. Opening a title there and pressing `BACK` returns to the same card.
