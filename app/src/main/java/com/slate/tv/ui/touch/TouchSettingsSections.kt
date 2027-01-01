@@ -1,5 +1,7 @@
 package com.slate.tv.ui.touch
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -583,5 +585,21 @@ internal fun AboutSection(env: TouchEnv) {
         SettingsRow("Trailers from", value = "YouTube", help = "Trailers play in YouTube's own player, under its terms: youtube.com/t/terms")
     }
     if (source.ratingsLabel.isNotEmpty()) SettingsRow("Ratings from", value = source.ratingsLabel, help = source.ratingsCredit)
+    if (source.availabilityLabel.isNotEmpty()) {
+        SettingsRow(
+            label = "Availability from",
+            value = source.availabilityLabel,
+            help = source.availabilityCredit,
+            onClick = if (source.availabilityUrl.isNotEmpty()) {
+                {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(source.availabilityUrl)))
+                    }
+                }
+            } else {
+                null
+            },
+        )
+    }
     SettingsRow("Privacy", value = "On this $device", help = "Your playlist details and history stay on your network.")
 }

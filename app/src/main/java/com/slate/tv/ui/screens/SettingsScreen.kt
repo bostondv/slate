@@ -759,6 +759,9 @@ fun SettingsScreen(
             if (source.ratingsLabel.isNotEmpty()) {
                 rows += SettingRow("ratings", "Ratings from", source.ratingsLabel, source.ratingsCredit)
             }
+            if (source.availabilityLabel.isNotEmpty()) {
+                rows += SettingRow("availability", "Availability from", source.availabilityLabel, source.availabilityCredit)
+            }
             rows += SettingRow("privacy", "Privacy", "On this TV", "Your playlist details and history stay on your network.")
         }
     }

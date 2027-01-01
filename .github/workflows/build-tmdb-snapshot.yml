@@ -94,13 +94,41 @@ jobs:
           key: tvdb-${{ github.run_id }}
           restore-keys: tvdb-
 
+      # Durable Movie of the Night availability cache; never published to catalog.getslate.fyi
+      - name: Restore availability cache
+        id: motn-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: motn-cache.json.gz
+          key: motn-${{ github.run_id }}
+          restore-keys: motn-
+
       - name: Build TheTVDB catalogue
         env:
           TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+          MOTN_API_KEY: ${{ secrets.MOTN_API_KEY }}
         run: |
           python3 snapshot-builder/build_tvdb_snapshot.py --mode "${{ inputs.mode || 'full' }}" \
-            --out catalog.json.gz --cache tvdb-cache.json.gz --extras-out extras.json.gz --ids-out series-ids.json
+            --out catalog.json.gz --cache tvdb-cache.json.gz --motn-cache motn-cache.json.gz \
+            --extras-out extras.json.gz --ids-out series-ids.json
           cat manifest.json
+
+      - name: Save availability cache
+        if: always() && hashFiles('motn-cache.json.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: motn-cache.json.gz
+          key: motn-${{ github.run_id }}
+
+      # Backup copy that outlives actions/cache eviction (90 days), never uploaded as a catalogue file
+      - name: Archive availability cache
+        if: always() && hashFiles('motn-cache.json.gz') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: motn-cache
+          path: motn-cache.json.gz
+          retention-days: 90
+          if-no-files-found: ignore
 
       # A day without new ratings or episodes must not hold back the catalogue; the last step still reports it
       - name: Build the ratings

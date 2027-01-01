@@ -16,6 +16,9 @@ enum class CatalogSource(
     val filmRatingNote: String = "",
     val ratingsLabel: String = "",
     val ratingsCredit: String = "",
+    val availabilityLabel: String = "",
+    val availabilityCredit: String = "",
+    val availabilityUrl: String = "",
 ) {
     TMDB(
         seedAsset = "catalog_seed.json.gz",
@@ -33,6 +36,10 @@ enum class CatalogSource(
         ratingsLabel = "TVmaze and Wikidata",
         ratingsCredit = "Series ratings and episode dates from TVmaze, tvmaze.com (CC BY-SA 4.0). Films show critics' averages from Wikidata. " +
             "Titles without either show your playlist's rating.",
+        availabilityLabel = "Movie of the Night",
+        availabilityCredit = "Streaming availability information is provided by Streaming Availability API by Movie of the Night. " +
+            "https://www.movieofthenight.com/about/api",
+        availabilityUrl = "https://www.movieofthenight.com/about/api",
     ),
     NONE(seedAsset = "", label = "", credit = ""),
     ;

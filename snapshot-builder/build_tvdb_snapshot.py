@@ -26,6 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import urllib.error
 import urllib.request
 
+import motn_availability
 import tvdb_extras
 from build_snapshot import (
     KEYWORD_MIN_VOTES,
@@ -500,6 +501,10 @@ def save_cache(path: Optional[Path], records: Dict[str, Any]) -> None:
 def build(
     mode: str, out_path: Path, workers: int, cache_path: Optional[Path], copy_android_seed: bool,
     extras_path: Optional[Path] = None, ids_path: Optional[Path] = None,
+    motn_cache_path: Optional[Path] = None,
+    motn_budget: int = motn_availability.DEFAULT_MONTHLY_BUDGET,
+    motn_backfill_pages: int = motn_availability.DEFAULT_BACKFILL_PAGES,
+    motn_max_adds: int = motn_availability.DEFAULT_MAX_ADDS,
 ) -> Dict[str, Any]:
     started = time.time()
     client = TvdbClient.login(load_api_key("TVDB_API_KEY"))
@@ -551,6 +556,47 @@ def build(
                 print(f"[tvdb] {PATHS[media_type]}: {len(candidates)} could be coming soon")
 
     save_cache(cache_path, kept)
+    if motn_cache_path is not None:
+        try:
+            motn_cache = motn_availability.load_cache(motn_cache_path)
+            motn_report: Dict[str, Any] = {
+                "requests_this_run": 0,
+                "requests_used_month": int(motn_cache.get("requests_used") or 0),
+                "budget_limit": motn_budget,
+                "quota_headers": dict(motn_cache.get("last_quota_headers") or {}),
+                "changes": {},
+                "backfill": {},
+            }
+            motn_key = ""
+            try:
+                motn_key = load_api_key("MOTN_API_KEY")
+            except RuntimeError:
+                print("[motn] MOTN_API_KEY not set; using cached availability only")
+            if motn_key:
+                motn_report = motn_availability.sync(
+                    motn_availability.MotnClient(motn_key),
+                    motn_cache,
+                    budget_limit=motn_budget,
+                    backfill_pages=motn_backfill_pages,
+                )
+            motn_availability.save_cache(motn_cache_path, motn_cache)
+            merge_stats = motn_availability.apply_to_items(items, motn_cache)
+            existing_ids = {int(item["id"]) for item in items}
+            added_items = motn_availability.fetch_missing_from_tvdb(
+                client,
+                merge_stats["missing_entries"],
+                artwork_types,
+                trim_record,
+                build_item,
+                today,
+                existing_ids,
+                max_adds=motn_max_adds,
+                done_mask=motn_availability.complete_bits(motn_cache),
+            )
+            items += added_items
+            motn_availability.log_summary(motn_report, merge_stats, added=len(added_items))
+        except Exception as error:
+            print(f"[motn] failed (non-fatal): {type(error).__name__}: {error}", file=sys.stderr)
     items.sort(key=lambda item: (-item["p"], -item["vc"], item["t"], item["id"]))
     manifest = write_snapshot_artifacts(
         items=items, out_path=out_path, mode=mode, copy_android_seed=copy_android_seed, android_seed_path=SEED_PATH,
@@ -579,10 +625,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--cache", type=Path, help="Keeps fetched titles here, so the next run asks only for changed ones")
     parser.add_argument("--extras-out", type=Path, help="Also write cast, trailers and coming titles here")
     parser.add_argument("--ids-out", type=Path, help="Also write the series' TheTVDB and IMDb ids here, for build_episodes.py")
+    parser.add_argument("--motn-cache", type=Path, help="Durable Movie of the Night availability cache (not published)")
+    parser.add_argument("--motn-budget", type=int, default=motn_availability.DEFAULT_MONTHLY_BUDGET, help="Hard monthly MOTN request cap")
+    parser.add_argument("--motn-backfill-pages", type=int, default=motn_availability.DEFAULT_BACKFILL_PAGES, help="Max MOTN backfill pages per run")
+    parser.add_argument("--motn-max-adds", type=int, default=motn_availability.DEFAULT_MAX_ADDS, help="Max missing MOTN titles to add from TheTVDB per run")
     parser.add_argument("--copy-android-seed", action="store_true", help=f"Also write {SEED_PATH.name} (and the extras seed) into the app's assets")
     args = parser.parse_args(argv)
     try:
-        build(args.mode, args.out, max(1, args.workers), args.cache, args.copy_android_seed, args.extras_out, args.ids_out)
+        build(
+            args.mode, args.out, max(1, args.workers), args.cache, args.copy_android_seed, args.extras_out, args.ids_out,
+            args.motn_cache, args.motn_budget, args.motn_backfill_pages, args.motn_max_adds,
+        )
     except RuntimeError as error:
         print(f"[tvdb] {error}", file=sys.stderr)
         return 1
