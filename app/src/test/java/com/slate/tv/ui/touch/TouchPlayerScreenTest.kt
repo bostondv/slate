@@ -1,6 +1,12 @@
 package com.slate.tv.ui.touch
 
+import android.media.AudioManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,6 +27,7 @@ import com.slate.tv.ui.theme.SlateTheme
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +43,7 @@ class TouchPlayerScreenTest {
 
     private val fx = KidsLiveFixture()
     private var exits = 0
+    private var shown by mutableStateOf(true)
     private val manager by lazy { SlatePlayerManager(fx.context, resolveStreamUrl = { awaitCancellation() }) }
 
     private val request = PlaybackRequest(
@@ -72,7 +80,7 @@ class TouchPlayerScreenTest {
     }
 
     private fun show() {
-        compose.setContent { SlateTheme { TouchPlayer(manager, fx.repository, request, actions) } }
+        compose.setContent { SlateTheme { if (shown) TouchPlayer(manager, fx.repository, request, actions) } }
         compose.waitForIdle()
     }
 
@@ -119,5 +127,42 @@ class TouchPlayerScreenTest {
         compose.onNodeWithContentDescription("Screen locked").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Lock screen").assertExists()
+    }
+
+    @Test
+    fun `dragging up on the left brightens this window, and leaving puts it back`() {
+        show()
+        val window = compose.activity.window
+        val before = window.attributes.screenBrightness
+        compose.onRoot().performTouchInput {
+            swipe(Offset(width * 0.25f, height * 0.7f), Offset(width * 0.25f, height * 0.2f))
+        }
+        compose.waitForIdle()
+        assertTrue(window.attributes.screenBrightness > 0.5f)
+        compose.runOnUiThread { shown = false }
+        compose.waitForIdle()
+        assertEquals(before, window.attributes.screenBrightness)
+    }
+
+    @Test
+    fun `dragging on the right sets the media volume, unless the screen is locked`() {
+        val audio = compose.activity.getSystemService(AudioManager::class.java)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 5, 0)
+        show()
+        fun dragUp() {
+            compose.onRoot().performTouchInput {
+                swipe(Offset(width * 0.8f, height * 0.7f), Offset(width * 0.8f, height * 0.2f))
+            }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithContentDescription("Lock screen").performClick()
+        compose.waitForIdle()
+        dragUp()
+        assertEquals(5, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+
+        compose.onNodeWithContentDescription("Screen locked").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        dragUp()
+        assertTrue(audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 5)
     }
 }

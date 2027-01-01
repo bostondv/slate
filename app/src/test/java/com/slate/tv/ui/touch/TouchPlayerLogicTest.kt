@@ -158,4 +158,26 @@ class TouchPlayerLogicTest {
         assertEquals("Settings", view.title)
         assertFalse(view.canGoBack)
     }
+
+    @Test
+    fun `a drag seeks sideways and sets brightness or volume by half`() {
+        assertEquals(Swipe.SEEK, swipeFor(20f, 5f, 100f, 1000f, seekable = true))
+        assertEquals(null, swipeFor(20f, 5f, 100f, 1000f, seekable = false))
+        assertEquals(Swipe.BRIGHTNESS, swipeFor(5f, -20f, 100f, 1000f, seekable = false))
+        assertEquals(Swipe.VOLUME, swipeFor(5f, 20f, 900f, 1000f, seekable = true))
+    }
+
+    @Test
+    fun `a sideways drag stays inside the video`() {
+        assertEquals(90_000L, swipeSeekTargetMs(30_000L, 500f, 1000f, 600_000L))
+        assertEquals(0L, swipeSeekTargetMs(30_000L, -1000f, 1000f, 600_000L))
+        assertEquals(40_000L, swipeSeekTargetMs(30_000L, 1000f, 1000f, 40_000L))
+    }
+
+    @Test
+    fun `dragging up raises a level and stops at the ends`() {
+        assertEquals(0.75f, swipeLevel(0.5f, -100f, 500f), 0.001f)
+        assertEquals(1f, swipeLevel(0.5f, -1000f, 500f), 0.001f)
+        assertEquals(0f, swipeLevel(0.5f, 1000f, 500f), 0.001f)
+    }
 }

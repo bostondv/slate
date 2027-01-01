@@ -454,6 +454,8 @@ internal fun TouchPlayer(
         tune(item.channelKey)
     }
 
+    val swipes = rememberSwipeState()
+
     val skip = rememberSkipOffer(repository, request, uiState.positionMs)
 
     val inPip = rememberPictureInPicture(
@@ -653,9 +655,15 @@ internal fun TouchPlayer(
 
         val chrome = controlsVisible && error == null && stillAsk == null && !lock.locked
         val canSkip by rememberUpdatedState(seekable)
-        // Tap shows or hides the controls; a double tap at either side skips
+        // Tap shows or hides the controls; a double tap at either side skips; a drag seeks or sets a level
         Box(
-            frame.pointerInput(Unit) {
+            frame.swipeGestures(
+                swipes,
+                seekable = { canSkip },
+                position = { latestState.positionMs },
+                duration = { latestState.durationMs },
+                onSeek = { playerManager.seekTo(it) },
+            ).pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = { offset ->
                         val jump = doubleTapSkipMs(offset.x, size.width.toFloat(), canSkip)
@@ -732,6 +740,7 @@ internal fun TouchPlayer(
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = SlateSpace.s48),
                 )
             }
+            swipes.label?.let { PlayerChip(text = it, modifier = Modifier.align(Alignment.Center)) }
             if (skippedSeconds != 0) {
                 PlayerChip(
                     text = seekLabel(skippedSeconds),

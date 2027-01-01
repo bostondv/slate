@@ -9,6 +9,7 @@ import com.slate.tv.player.PanelRow
 internal const val UNLOCK_HOLD_MS = 1_500L
 internal const val LOCK_HINT_MS = 3_000L
 internal const val SKIP_TAP_MS = 10_000L
+internal const val SWIPE_SEEK_SPAN_MS = 120_000L
 private const val PIP_WIDEST = 2.39f
 private const val PIP_TALLEST = 0.4185f
 
@@ -39,6 +40,30 @@ internal fun doubleTapSkipMs(x: Float, width: Float, seekable: Boolean): Long? =
     x > width * 0.6f -> SKIP_TAP_MS
     else -> null
 }
+
+/** What a drag across the picture changes. */
+internal enum class Swipe { SEEK, BRIGHTNESS, VOLUME }
+
+/**
+ * A drag that set off by ([dx], [dy]) from [startX]: sideways seeks, up or down is brightness on the left half
+ * and volume on the right. None when there is nothing to seek.
+ */
+internal fun swipeFor(dx: Float, dy: Float, startX: Float, width: Float, seekable: Boolean): Swipe? = when {
+    width <= 0f -> null
+    kotlin.math.abs(dx) > kotlin.math.abs(dy) -> Swipe.SEEK.takeIf { seekable }
+    startX < width / 2f -> Swipe.BRIGHTNESS
+    else -> Swipe.VOLUME
+}
+
+/** Where a sideways drag of [dragX] from [startMs] lands: the whole width is two minutes. */
+internal fun swipeSeekTargetMs(startMs: Long, dragX: Float, width: Float, durationMs: Long): Long {
+    if (width <= 0f || durationMs <= 0L) return startMs
+    return (startMs + (dragX / width * SWIPE_SEEK_SPAN_MS).toLong()).coerceIn(0L, durationMs)
+}
+
+/** A 0–1 level after a drag of [dragY]; up is more, and most of the height covers the whole range. */
+internal fun swipeLevel(start: Float, dragY: Float, height: Float): Float =
+    if (height <= 0f) start else (start - dragY / (height * 0.8f)).coerceIn(0f, 1f)
 
 internal fun scrubFraction(x: Float, width: Float): Float = if (width <= 0f) 0f else (x / width).coerceIn(0f, 1f)
 
