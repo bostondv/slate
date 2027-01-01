@@ -189,8 +189,12 @@ class SlateRepository(
     private val _syncProgress = MutableStateFlow(SyncProgress())
     override val syncProgress: StateFlow<SyncProgress> = _syncProgress.asStateFlow()
 
+    /** Syncs before a daily taste rebuild so another device's fresh picks win. Wired by [SlateApp]. */
+    @Volatile
+    var syncBeforeTasteRebuild: (suspend () -> Unit)? = null
+
     private val activity = UserActivityStore(database) { profileId }
-    private val taste = TasteStore(database, scope)
+    private val taste = TasteStore(database, scope, syncBeforeRebuild = { syncBeforeTasteRebuild?.invoke() })
     private val pinAttempts = PinAttempts(prefs)
 
     private val syncer = CatalogSyncer(

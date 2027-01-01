@@ -10,6 +10,7 @@ import com.slate.tv.data.db.TastePicksEntity
 import com.slate.tv.data.db.VodItemEntity
 import com.slate.tv.domain.KidsFilter
 import com.slate.tv.domain.MediaType
+import com.slate.tv.domain.RowEngine
 import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.domain.TasteCredit
 import com.slate.tv.domain.TasteKind
@@ -17,6 +18,7 @@ import com.slate.tv.domain.TastePicks
 import com.slate.tv.domain.TasteProfile
 import com.slate.tv.domain.TasteScorer
 import com.slate.tv.domain.TasteShelves
+import com.slate.tv.domain.VoteTaste
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,7 @@ internal class TasteStore(
     private val database: SlateDatabase,
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
+    private val syncBeforeRebuild: (suspend () -> Unit)? = null,
 ) {
     private val dao = database.tasteDao()
 
@@ -67,17 +70,77 @@ internal class TasteStore(
                     val kept = stored[type.name]?.let { TastePicks.decode(it.record) }
                     val picks = when {
                         kept == null -> build(type, pool).also { save(profileId, type, resetAtMs, it) }
-                        // Show what is kept, and have the new shelves ready for the next visit
+                        // Show what is kept immediately; check the account before rebuilding so another device's fresh picks win
                         kept.isStale(nowMs) -> kept.also {
-                            scope.launch(Dispatchers.Default) { save(profileId, type, resetAtMs, build(type, pool)) }
+                            scope.launch(Dispatchers.Default) {
+                                rebuildIfStillDue(profileId, type, resetAtMs, isKids, pool)
+                            }
                         }
                         else -> kept
                     }
-                    TasteShelves.rows(type, picks, pool, history, votes, isKids)
+                    rowsWithLocalFill(type, picks, pool, history, signals.saved, votes, signals.credits, profile, resetAtMs, nowMs, isKids)
                 }
             }
             Taste(TasteScorer(profile, pools.values.flatten()), rows, resetAtMs)
         }
+
+    private suspend fun rebuildIfStillDue(
+        profileId: Long,
+        type: MediaType,
+        resetAtMs: Long,
+        isKids: Boolean,
+        pool: List<VodItemEntity>,
+    ) {
+        syncBeforeRebuild?.invoke()
+        val afterMs = now()
+        val currentRows = dao.getAll(profileId)
+        val currentResetAt = currentRows.maxOfOrNull { it.resetAtMs } ?: 0L
+        if (currentResetAt != resetAtMs) return
+        val currentPicks = currentRows.firstOrNull { it.mediaType == type.name }?.let { TastePicks.decode(it.record) }
+        if (currentPicks != null && !currentPicks.isStale(afterMs)) return
+        val fresh = signals(profileId, isKids, currentResetAt, afterMs)
+        if (fresh.profile.isThin) return
+        val built = TasteShelves.build(
+            type, pool, fresh.profile, fresh.history, fresh.saved, fresh.votes, fresh.credits,
+            currentResetAt, afterMs, isKids,
+        )
+        save(profileId, type, currentResetAt, built)
+    }
+
+    /**
+     * Shows [picks] with this device's titles. If a synced shelf drops under 4 titles because this device lacks
+     * some of its ids, fills it locally for display without writing the fill back to Room or syncing it.
+     */
+    private fun rowsWithLocalFill(
+        type: MediaType,
+        picks: TastePicks,
+        pool: List<VodItemEntity>,
+        history: List<WatchHistoryEntity>,
+        saved: List<SavedItemEntity>,
+        votes: List<TitleVoteEntity>,
+        credits: List<TasteCredit>,
+        profile: TasteProfile,
+        resetAtMs: Long,
+        nowMs: Long,
+        isKids: Boolean,
+    ): List<ShelfRowModel> {
+        val shown = TasteShelves.rows(type, picks, pool, history, votes, isKids)
+        if (shown.size >= picks.shelves.size) return shown
+        val disliked = VoteTaste.disliked(votes)
+        val byId = shown.associateBy { it.id }
+        val local by lazy {
+            val built = TasteShelves.build(type, pool, profile, history, saved, votes, credits, resetAtMs, nowMs, isKids)
+            TasteShelves.rows(type, built, pool, history, votes, isKids)
+        }
+        return picks.shelves.mapNotNull { shelf ->
+            val rowId = shelf.kind.rowId(type, shelf.basisId)
+            byId[rowId] ?: run {
+                val anchorDisliked = shelf.kind == TasteKind.BECAUSE && "${type.name}:tmdb:${shelf.basisId}" in disliked
+                if (anchorDisliked) return@mapNotNull null
+                local.firstOrNull { shelf.kind.owns(it) && it.vodItems.size >= RowEngine.MIN_VOD_ROW_ITEMS }
+            }
+        }
+    }
 
     /** The profile's taste measured against [pool], for ordering titles rather than building shelves. */
     suspend fun scorer(profileId: Long, isKids: Boolean, pool: List<VodItemEntity>): TasteScorer =

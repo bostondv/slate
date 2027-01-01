@@ -109,8 +109,17 @@ interface TasteDao {
     @Query("SELECT * FROM taste_picks WHERE profileId = :profileId")
     suspend fun getAll(profileId: Long): List<TastePicksEntity>
 
+    @Query("SELECT * FROM taste_picks WHERE profileId = :profileId AND mediaType = :mediaType")
+    suspend fun get(profileId: Long, mediaType: String): TastePicksEntity?
+
+    @Query("SELECT * FROM taste_picks")
+    suspend fun getAllEntries(): List<TastePicksEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(rows: List<TastePicksEntity>)
+
+    @Query("DELETE FROM taste_picks WHERE profileId = :profileId AND mediaType = :mediaType")
+    suspend fun delete(profileId: Long, mediaType: String)
 
     @Query("DELETE FROM taste_picks WHERE profileId = :profileId")
     suspend fun deleteForProfile(profileId: Long)

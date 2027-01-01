@@ -21,6 +21,8 @@ enum class TasteKind(
     ;
 
     fun owns(row: ShelfRowModel) = row.id.startsWith(rowPrefix)
+    fun rowId(mediaType: MediaType, basisId: Int = 0) =
+        rowPrefix + mediaType.name + if (basisId != 0) "_$basisId" else ""
 }
 
 /** One built shelf: [ids] in order (catalogue ids), and what it is based on ([basisId] and its name). */
@@ -208,7 +210,7 @@ object TasteShelves {
                 TasteKind.DIFFERENT -> "Something Different"
             }
             ShelfRowModel(
-                id = shelf.kind.rowPrefix + type + if (shelf.basisId != 0) "_${shelf.basisId}" else "",
+                id = shelf.kind.rowId(mediaType, shelf.basisId),
                 title = title,
                 mediaType = mediaType,
                 accentHex = if (mediaType == MediaType.SERIES) 0xFF8B5CF6L else 0xFF0EA5E9L,

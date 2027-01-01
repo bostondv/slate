@@ -180,6 +180,7 @@ class SlateApp : Application(), ImageLoaderFactory {
         )
 
         accountRepository = createAccountRepository(this, database, repository, secrets, okHttpClient, appScope)
+        repository.syncBeforeTasteRebuild = { accountRepository.syncForPicks() }
         accountRepository.start()
         downloads = DownloadRepository(
             context = this,

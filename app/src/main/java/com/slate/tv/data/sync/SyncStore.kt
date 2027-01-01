@@ -13,6 +13,7 @@ import com.slate.tv.data.db.ReminderEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.db.SyncAliasEntity
+import com.slate.tv.data.db.TastePicksEntity
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.db.WatchHistoryEntity
@@ -20,6 +21,9 @@ import com.slate.tv.data.remote.XtreamClient
 import com.slate.tv.data.source.SourceProtocol
 import com.slate.tv.data.repo.FOREIGN_KEY
 import com.slate.tv.data.repo.TitleLinks
+import com.slate.tv.domain.SavedTasteShelf
+import com.slate.tv.domain.TasteKind
+import com.slate.tv.domain.TastePicks
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Translates between Room rows, keyed by this TV's ids, and records keyed the same on every TV. */
@@ -35,6 +39,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
     private val vodDao = database.vodDao()
     private val syncDao = database.syncDao()
     private val linkDao = database.titleLinkDao()
+    private val tasteDao = database.tasteDao()
     private val titles = TitleLinks(database)
 
     override var playlistsChanged = false
@@ -227,6 +232,29 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             }
             add(Collections.KIDS, k.profileId, key, "${k.profileId}|${k.kind}|${k.targetKey}", JSONObject().put("allowed", true), null)
         }
+        for (t in tasteDao.getAllEntries()) {
+            val picks = TastePicks.decode(t.record)
+            val content = JSONObject().apply {
+                if (picks != null) {
+                    put("builtAt", picks.builtAtMs)
+                    put(
+                        "shelves",
+                        JSONArray(
+                            picks.shelves.map { shelf ->
+                                JSONObject()
+                                    .put("kind", shelf.kind.name)
+                                    .put("basisId", shelf.basisId)
+                                    .put("label", shelf.label)
+                                    .put("ids", JSONArray(shelf.ids))
+                            },
+                        ),
+                    )
+                }
+                if (t.resetAtMs > 0) put("resetAt", t.resetAtMs)
+            }
+            val changedAt = maxOf(picks?.builtAtMs ?: 0L, t.resetAtMs).takeIf { it > 0L }
+            add(Collections.PICKS, t.profileId, t.mediaType, "${t.profileId}|${t.mediaType}", content, changedAt)
+        }
         return records
     }
 
@@ -268,6 +296,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             Collections.SAVED -> savedDao.isSaved(profileId, rest)
             Collections.VOTE -> voteDao.get(profileId, rest) != null
             Collections.REMINDER -> reminderDao.get(profileId, rest) != null
+            Collections.PICKS -> tasteDao.get(profileId, rest) != null
             Collections.FAVORITE -> prefsDao.get(profileId, rest)?.isFavorite == true
             Collections.GROUP -> groupDao.getAll(profileId).any { it.syncId == rest }
             Collections.KIDS -> kidsDao.getForProfile(profileId)
@@ -294,6 +323,7 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             ->
                 applyProfileRecord(collection, plainKey, json, deleted, ids)
             Collections.GROUP -> applyGroup(plainKey, json, deleted, ids)
+            Collections.PICKS -> applyPicks(plainKey, json, deleted, ids)
             else -> "" // a collection this version does not know; leave it alone
         }
     }
@@ -410,6 +440,45 @@ internal class SyncStore(database: SlateDatabase, private val actions: SyncActio
             }
         }
         return "$profileId|$local"
+    }
+
+    private suspend fun applyPicks(plainKey: String, json: JSONObject, deleted: Boolean, ids: Ids): String? {
+        val profileId = ids.profilesBySync[plainKey.substringBefore(SEPARATOR)]
+            ?: return if (deleted) "" else null
+        val mediaType = plainKey.substringAfter(SEPARATOR)
+        if (mediaType != "MOVIE" && mediaType != "SERIES") return ""
+        if (deleted) {
+            tasteDao.delete(profileId, mediaType)
+            return "$profileId|$mediaType"
+        }
+        val existing = tasteDao.get(profileId, mediaType)
+        val existingResetAt = existing?.resetAtMs ?: 0L
+        val incomingResetAt = json.optLong("resetAt")
+        val incomingBuiltAt = json.optLong("builtAt")
+        val shelvesJson = json.optJSONArray("shelves")
+        val incomingPicks = if (incomingBuiltAt > 0L && shelvesJson != null) {
+            val shelves = (0 until shelvesJson.length()).mapNotNull { i ->
+                val obj = shelvesJson.optJSONObject(i) ?: return@mapNotNull null
+                val kind = TasteKind.entries.firstOrNull { it.name == obj.optString("kind") } ?: return@mapNotNull null
+                val idsJson = obj.optJSONArray("ids") ?: JSONArray()
+                val shelfIds = (0 until idsJson.length()).mapNotNull { j -> idsJson.opt(j)?.toString()?.toIntOrNull() }
+                SavedTasteShelf(kind, obj.optInt("basisId"), obj.optString("label"), shelfIds)
+            }
+            TastePicks(incomingBuiltAt, shelves)
+        } else {
+            null
+        }
+        // A newer reset on this device must not be undone by picks built without knowing about it
+        if (existingResetAt > incomingResetAt) {
+            keptMine += Collections.PICKS to "$profileId|$mediaType"
+            return "$profileId|$mediaType"
+        }
+        val keptRecord = when {
+            incomingPicks != null && incomingPicks.builtAtMs > incomingResetAt -> incomingPicks.encode()
+            else -> ""
+        }
+        tasteDao.upsert(listOf(TastePicksEntity(profileId, mediaType, incomingResetAt, keptRecord)))
+        return "$profileId|$mediaType"
     }
 
     private suspend fun applyGroup(plainKey: String, json: JSONObject, deleted: Boolean, ids: Ids): String? {

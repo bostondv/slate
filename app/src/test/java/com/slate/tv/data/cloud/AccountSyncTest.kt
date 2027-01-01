@@ -12,6 +12,7 @@ import com.slate.tv.data.db.ProfileEntity
 import com.slate.tv.data.db.ReminderEntity
 import com.slate.tv.data.db.SavedItemEntity
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.db.TastePicksEntity
 import com.slate.tv.data.db.TitleLinkEntity
 import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.data.repo.TitleLinks
@@ -22,6 +23,9 @@ import com.slate.tv.data.sync.Collections
 import com.slate.tv.data.sync.SyncActions
 import com.slate.tv.data.sync.SyncStore
 import com.slate.tv.domain.RowEngine
+import com.slate.tv.domain.SavedTasteShelf
+import com.slate.tv.domain.TasteKind
+import com.slate.tv.domain.TastePicks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,7 +67,10 @@ class AccountSyncTest {
         val settings = HashMap<String, String>()
         val actions = object : SyncActions {
             override suspend fun deletePlaylist(id: Long) = db.playlistDao().deleteById(id)
-            override suspend fun deleteProfile(id: Long) = db.profileDao().delete(id)
+            override suspend fun deleteProfile(id: Long) {
+                db.profileDao().delete(id)
+                db.tasteDao().deleteForProfile(id)
+            }
             override fun settings() = settings.toMap()
             override suspend fun applySetting(name: String, value: String) {
                 settings[name] = value
@@ -783,6 +790,154 @@ class AccountSyncTest {
         assertTrue(a.account.plan.value.premium)
         assertTrue(cloud.syncPosts > beforeSyncPosts)
         assertEquals(SyncStatus.Phase.IDLE, a.account.syncStatus.value.phase)
+    }
+
+    @Test
+    fun `taste picks sync across two TVs with the same rows`() = runBlocking<Unit> {
+        val first = tv("first")
+        val second = tv("second")
+        listOf(first, second).forEach { seedProfile(it) }
+        val builtAt = cloud.now
+        val picks = TastePicks(
+            builtAtMs = builtAt,
+            shelves = listOf(
+                SavedTasteShelf(TasteKind.PICKS, 0, "", listOf(10, 11, 12, 13, 14)),
+                SavedTasteShelf(TasteKind.BECAUSE, 99, "Arrival", listOf(20, 21, 22, 23)),
+            ),
+        )
+        first.db.tasteDao().upsert(listOf(TastePicksEntity(1, "MOVIE", 0L, picks.encode())))
+        first.link()
+        second.link()
+        second.sync()
+
+        val synced = second.db.tasteDao().get(1, "MOVIE")
+        assertNotNull(synced)
+        assertEquals(0L, synced!!.resetAtMs)
+        assertEquals(picks, TastePicks.decode(synced.record))
+        assertTrue(second.db.syncDao().dirty().isEmpty())
+    }
+
+    @Test
+    fun `both TVs building picks at once settle on the later build`() = runBlocking<Unit> {
+        val first = tv("first")
+        val second = tv("second")
+        listOf(first, second).forEach { seedProfile(it) }
+        val earlier = TastePicks(
+            builtAtMs = cloud.now - 5_000,
+            shelves = listOf(SavedTasteShelf(TasteKind.PICKS, 0, "", listOf(1, 2, 3, 4))),
+        )
+        val later = TastePicks(
+            builtAtMs = cloud.now,
+            shelves = listOf(SavedTasteShelf(TasteKind.PICKS, 0, "", listOf(5, 6, 7, 8))),
+        )
+        first.db.tasteDao().upsert(listOf(TastePicksEntity(1, "MOVIE", 0L, earlier.encode())))
+        second.db.tasteDao().upsert(listOf(TastePicksEntity(1, "MOVIE", 0L, later.encode())))
+
+        first.link()
+        second.link()
+        first.sync()
+        second.sync()
+
+        val onFirst = TastePicks.decode(first.db.tasteDao().get(1, "MOVIE")!!.record)
+        val onSecond = TastePicks.decode(second.db.tasteDao().get(1, "MOVIE")!!.record)
+        assertEquals(later, onFirst)
+        assertEquals(later, onSecond)
+    }
+
+    @Test
+    fun `resetting recommendations syncs and older picks do not come back`() = runBlocking<Unit> {
+        val first = tv("first")
+        val second = tv("second")
+        listOf(first, second).forEach { seedProfile(it) }
+        val initial = TastePicks(
+            builtAtMs = cloud.now - 10_000,
+            shelves = listOf(SavedTasteShelf(TasteKind.PICKS, 0, "", listOf(1, 2, 3, 4))),
+        )
+        first.db.tasteDao().upsert(listOf(TastePicksEntity(1, "MOVIE", 0L, initial.encode())))
+        first.link()
+        second.link()
+        second.sync()
+        assertEquals(initial, TastePicks.decode(second.db.tasteDao().get(1, "MOVIE")!!.record))
+
+        // First TV resets recommendations
+        val resetAt = cloud.now + 5_000
+        cloud.now = resetAt
+        first.db.tasteDao().upsert(
+            listOf(
+                TastePicksEntity(1, "MOVIE", resetAt, ""),
+                TastePicksEntity(1, "SERIES", resetAt, ""),
+            ),
+        )
+        // Second TV rebuilds picks without knowing about the reset (resetAtMs still 0)
+        val staleBuild = TastePicks(
+            builtAtMs = resetAt + 1_000,
+            shelves = listOf(SavedTasteShelf(TasteKind.PICKS, 0, "", listOf(9, 10, 11, 12))),
+        )
+        second.db.tasteDao().upsert(listOf(TastePicksEntity(1, "MOVIE", 0L, staleBuild.encode())))
+
+        first.sync()
+        second.sync()
+        first.sync()
+        second.sync()
+
+        assertEquals(resetAt, first.db.tasteDao().get(1, "MOVIE")!!.resetAtMs)
+        assertEquals("", first.db.tasteDao().get(1, "MOVIE")!!.record)
+        assertEquals(resetAt, second.db.tasteDao().get(1, "MOVIE")!!.resetAtMs)
+        assertEquals("", second.db.tasteDao().get(1, "MOVIE")!!.record)
+        assertEquals(resetAt, second.db.tasteDao().get(1, "SERIES")!!.resetAtMs)
+    }
+
+    @Test
+    fun `deleting a profile deletes its synced picks records`() = runBlocking<Unit> {
+        val first = tv("first")
+        val second = tv("second")
+        listOf(first, second).forEach { seedProfile(it, "Home", 1) }
+        seedProfile(first, "Kids", 2)
+        val picks = TastePicks(
+            builtAtMs = cloud.now,
+            shelves = listOf(SavedTasteShelf(TasteKind.PICKS, 0, "", listOf(1, 2, 3, 4))),
+        )
+        first.db.tasteDao().upsert(
+            listOf(
+                TastePicksEntity(2, "MOVIE", 0L, picks.encode()),
+                TastePicksEntity(2, "SERIES", 0L, picks.encode()),
+            ),
+        )
+        first.link()
+        second.link()
+        second.sync()
+        assertEquals(2, second.db.tasteDao().getAll(2).size)
+
+        first.actions.deleteProfile(2)
+        first.sync()
+        second.sync()
+        assertTrue(second.db.tasteDao().getAll(2).isEmpty())
+        assertTrue(
+            first.db.syncDao().states().filter { it.collection == Collections.PICKS }.all { it.deleted },
+        )
+    }
+
+    @Test
+    fun `syncForPicks is a no-op when unlinked or on a free plan`() = runBlocking<Unit> {
+        val unlinked = tv("unlinked")
+        val beforeUnlinked = cloud.syncPosts
+        unlinked.account.syncForPicks()
+        assertEquals(beforeUnlinked, cloud.syncPosts)
+
+        cloud.limitsEnforced = true
+        cloud.premium = false
+        val free = tv("free")
+        seedProfile(free)
+        free.account.refresh()
+        free.account.startLinking("Living Room")
+        val waiting = withTimeout(5_000) { free.account.linking.first { it is LinkingState.Waiting } } as LinkingState.Waiting
+        cloud.approve(waiting.code)
+        withTimeout(5_000) { free.account.linking.first { it is LinkingState.Linked } }
+        withTimeout(5_000) { free.account.syncStatus.first { it.phase == SyncStatus.Phase.PAUSED } }
+
+        val beforeFree = cloud.syncPosts
+        free.account.syncForPicks()
+        assertEquals(beforeFree, cloud.syncPosts)
     }
 }
 

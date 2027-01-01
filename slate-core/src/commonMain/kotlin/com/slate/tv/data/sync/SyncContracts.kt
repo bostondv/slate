@@ -57,6 +57,7 @@ object Collections {
     const val GROUP = "channel_group"
     const val VOTE = "vote"
     const val REMINDER = "reminder"
+    const val PICKS = "picks"
 
     /** Playlists and profiles first: the other records are keyed by them. */
     val IDENTITIES = setOf(PLAYLIST, PROFILE)
@@ -79,6 +80,6 @@ data class LocalRecord(
 
     companion object {
         /** Content fields that hold a clock time and travel in server time. */
-        val TIME_FIELDS = listOf("lastWatched", "savedAt", "hidden", "votedAt", "remindedAt")
+        val TIME_FIELDS = listOf("lastWatched", "savedAt", "hidden", "votedAt", "remindedAt", "builtAt", "resetAt")
     }
 }

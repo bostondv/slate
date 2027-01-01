@@ -81,7 +81,7 @@ class DefaultAccountRepository(
         val observer = object : InvalidationTracker.Observer(
             arrayOf(
                 "playlists", "profiles", "watch_history", "saved_items", "title_votes", "channel_prefs", "kids_live_allow",
-                "custom_groups", "custom_group_channels",
+                "custom_groups", "custom_group_channels", "taste_picks",
             ),
         ) {
             override fun onInvalidated(tables: Set<String>) = noteLocalChange()
@@ -356,6 +356,17 @@ class DefaultAccountRepository(
 
     // ---- Sync
 
+    /**
+     * Pulls fresh records before a daily taste rebuild, bounded so a slow or offline network never stalls it.
+     * No-op when not linked or on a plan without sync.
+     */
+    suspend fun syncForPicks(timeoutMs: Long = SYNC_FOR_PICKS_TIMEOUT_MS) {
+        if (secrets.get(TOKEN) == null) return
+        if (_syncStatus.value.phase == SyncStatus.Phase.PAUSED) return
+        if (!_plan.value.premium && _plan.value.limitsEnforced) return
+        withTimeoutOrNull(timeoutMs) { syncNow() }
+    }
+
     override suspend fun syncNow() {
         val token = secrets.get(TOKEN) ?: return
         val secret = secrets.get(SECRET) ?: return
@@ -501,6 +512,7 @@ class DefaultAccountRepository(
         const val REMOVED = "removed_remotely"
         const val DAY_MS = 24L * 60 * 60 * 1000
         const val CONFIG_TTL_MS = 5L * 60 * 1000
+        const val SYNC_FOR_PICKS_TIMEOUT_MS = 5_000L
         const val FREE_PLAYLISTS = 1
     }
 }
