@@ -13,9 +13,10 @@ Read [references/features/README.md](references/features/README.md) and open onl
 
 ## 2. Static & unit gates (always run first)
 
+While iterating, run only the tests for what you changed (`heavy ./gradlew --no-watch-fs :app:testDebugUnitTest --tests '*Name*'`). On the final code:
+
 ```bash
-export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-./gradlew --no-watch-fs slateLint testDebugUnitTest :slate-core:jvmTest
+tools/check.py    # the required checks; skips if these exact inputs already passed
 ```
 
 - Fix every `slateLint` violation (focus layout shift, raw colors, shadows, `GlobalScope`) and unit/Compose invariant test failure before touching a device.
@@ -32,15 +33,14 @@ Look through the screenshots it saves after a UI change. Update the matching flo
 ## 3. Target & safety rules
 
 - **Default device:** `ANDROID_SERIAL=emulator-5554` (`slate_google_tv` AVD).
-- **Phone and tablet:** a phone AVD on its own serial, never the TV one. For a tablet, `adb shell wm size 2560x1600` and `wm density 320` on the same AVD (`wm size reset`, `wm density reset` after). Check portrait, landscape and each form factor the change touches.
+- **Phone and tablet:** their own AVDs (`emulator-5560`, `emulator-5562`), never the TV one. Check portrait, landscape and each form factor the change touches. Apple: `tools/emu up phone --ios` or `tablet --ios` (TV needs the tvOS runtime).
 - **Physical TVs:** NEVER install on, wake, or send input to a physical TV (any adb serial that isn't `emulator-…`) unless the user explicitly asks.
-- **Boot emulator if offline:**
+- **Boot only what you need, when you need it:**
   ```bash
-  adb devices | grep -q emulator-5554 || \
-    /opt/homebrew/share/android-commandlinetools/emulator/emulator \
-      -avd slate_google_tv -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
-  ANDROID_SERIAL=emulator-5554 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'
+  tools/emu up tv        # or phone, tablet; prints the serial once booted
+  tools/emu status
   ```
+  They run headless on the host GPU, without snapshots.
 - **Install fresh build:** `./gradlew --no-watch-fs assembleRelease` (or `assembleDebug` for inner-loop) then `ANDROID_SERIAL=emulator-5554 adb install -r <apk>` and `am start -W -n com.slate.tv/.MainActivity`.
 
 ## 4. Drive & inspect (Android CLI + ADB)
@@ -68,13 +68,14 @@ Prefer structured inspection over blind clicking:
 
 ## 5. What usually lies (never treat as proof)
 
-- **Emulator frame times:** Software GPU (`swiftshader_indirect`) inflates frame times dramatically. Emulator proves layout, focus, and behavior — NEVER 60fps. Measure real FPS/jank only via Macrobenchmark on physical TV hardware when explicitly approved.
+- **Emulator frame times:** Emulator rendering says nothing about TV hardware. It proves layout, focus, and behavior — NEVER 60fps. Measure real FPS/jank only via Macrobenchmark on physical TV hardware when explicitly approved.
 - **Silent focus loss:** A screen can look fine in a screenshot while no element is focused or focus is trapped behind a modal scrim. Always confirm focused node bounds via `android layout` AND send a follow-up D-pad key to prove focus moves.
 - **Touch taps hiding D-pad traps:** Never use `input tap` to bypass a text field, modal, or drawer; TV users only have a remote.
 - **Exit 0 with empty output:** Confirm the target screen actually rendered the expected state, not just that `adb` exited 0.
 
 ## 6. Clean up & keep the map current
 
+- Shut down every emulator and simulator you started: `tools/emu down tv` (likewise `phone`, `tablet`, `--ios`). Leave one another session is using.
 - Delete any temporary profiles, favorites, or search entries created during verification.
 - Keep `references/features/` evergreen and behavior-level: update the matching file in the same commit whenever intended behavior, tabs, or focus rules change.
 

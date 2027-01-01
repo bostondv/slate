@@ -10,7 +10,7 @@ tools/e2e/run.py --list               # what would run
 python3 -m unittest discover -s tools/e2e   # the runner's own tests
 ```
 
-Needs a booted TV emulator (`--serial` or `ANDROID_SERIAL`, default `emulator-5554`), JDK 17, ffmpeg and,
+Needs a booted TV emulator (`tools/emu up tv`; `--serial` or `ANDROID_SERIAL`, default `emulator-5554`), JDK 17, ffmpeg and,
 for the first build, the Android SDK. The runner builds `com.slate.tv.perf` with no catalogue, so no seed or
 key is needed, starts its own mock provider with the demo titles, and clears that app before each flow. It
 refuses any device that is not an emulator and never touches `com.slate.tv`. It waits for another run or UI

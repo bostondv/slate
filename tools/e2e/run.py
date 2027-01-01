@@ -13,6 +13,7 @@ import datetime
 import fcntl
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -160,6 +161,9 @@ def main():
     if args.list or not names:
         print("\n".join(names) if names else "no flow is affected by these changes")
         return
+    # One heavy job at a time on machines that have the lock; it passes nested calls straight through
+    if shutil.which("heavy") and not os.environ.get("HEAVY_HELD"):
+        os.execvp("heavy", ["heavy", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
 
     emulator = Emulator(args.serial)
     # One run per emulator: two would clear each other's app

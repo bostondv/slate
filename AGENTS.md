@@ -51,17 +51,18 @@ Agents run these themselves. CI repeats them on pull requests and before a relea
 
 Releases are made by hand with `tools/release/release.sh` (see the README). Never run it, start the Release workflow or add a version heading to `CHANGELOG.md` unless you were asked to cut a release. Write its notes for viewers, in plain words: what they will notice, not commit titles.
 
-Required for every code or build change:
+Required for every code or build change, once, on the final code:
+```bash
+tools/check.py
+```
+It runs the commands below, and skips them when these exact inputs (files, JDK, build environment) already passed. Report the commands and its `PASSED` or `SKIPPED` line with the time; `--force` runs them again.
 ```bash
 JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ./gradlew --no-watch-fs slateLint :app:lintDebug :app:compileDebugKotlin :app:testDebugUnitTest :slate-core:jvmTest
-```
-If `snapshot-builder/` changed:
-```bash
 cd snapshot-builder && python3 -m unittest
 ```
 Changes to Home rails, `MediaCards.kt`, `GuideGrid.kt`, `LiveTvScreen.kt`, `SearchScreen.kt`, `DetailScreen.kt` or their models must keep the [Compose stability bar](ARCHITECTURE.md#compose-stability). Audit with:
 ```bash
-./gradlew --no-watch-fs :app:compileReleaseKotlin -Pslate.composeReports=true --rerun-tasks
+./gradlew --no-watch-fs :app:compileReleaseKotlin -Pslate.composeReports=true --rerun
 ```
 UI, focus, player, sync or navigation changes also require the verify skill (below). Markdown-only changes need no checks.
 
@@ -69,11 +70,16 @@ UI, focus, player, sync or navigation changes also require the verify skill (bel
 
 ## 3. Build, Lint & Verification Rules
 
+- **While iterating, run only the tests for what you are changing**, such as `:app:testDebugUnitTest --tests '*GuideGrid*'`. Save the full required checks for the final code.
+- **Never pass `--rerun-tasks`.** To rerun one task, put `--rerun` after it.
+- **One heavy job at a time:** where `heavy` is installed, prefix every Gradle build or test and emulator test with it (`heavy ./gradlew …`). `tools/check.py` and `tools/e2e/run.py` already do. Never run a long-lived emulator under it.
+- **Waiting:** run long commands as background tasks and act on their completion notification. No `sleep` polling loops.
+
 - **JDK 17 is required for every Gradle command:**
   ```bash
   export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
   ```
 - **Always pass `--no-watch-fs` to `./gradlew`** to avoid macOS file-watcher issues.
 - **Verification skill & feature map (`.agents/skills/verify/`):** Before claiming UI, focus, player, sync, or navigation work complete, follow [`.agents/skills/verify/SKILL.md`](.agents/skills/verify/SKILL.md) and exercise the matching file(s) in [`.agents/skills/verify/references/features/`](.agents/skills/verify/references/features/README.md). Update the affected feature file in the same commit whenever a screen's behavior, tabs, or focus rules change.
-- **Emulator testing:** Run ADB / instrumentation / visual verification **only** against `ANDROID_SERIAL=emulator-5554`.
+- **Emulator testing:** Run ADB / instrumentation / visual verification **only** on emulators and simulators, started with `tools/emu up tv|phone|tablet [--ios]` (TV: `ANDROID_SERIAL=emulator-5554`). Shut down what you started (`tools/emu down …`) when done.
 - **Secrets hygiene:** Never print, log, echo, or commit `.env` contents, Xtream credentials, or playlist URLs.

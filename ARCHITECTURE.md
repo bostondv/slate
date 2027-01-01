@@ -147,7 +147,7 @@ SLATE follows **Factory Records / Saville Archival Catalog Discipline** ([DESIGN
 Audit with compiler reports from a clean release compile:
 
 ```bash
-./gradlew --no-watch-fs :app:compileReleaseKotlin -Pslate.composeReports=true --rerun-tasks
+./gradlew --no-watch-fs :app:compileReleaseKotlin -Pslate.composeReports=true --rerun
 ```
 
 Reports land in `app/build/compose_reports/` (`*-classes.txt`, `*-composables.txt`) and totals in `app/build/compose_metrics/`.

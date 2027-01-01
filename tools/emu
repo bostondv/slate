@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Start and stop the test emulators and simulators. Off, they cost no memory.
+
+    tools/emu up phone|tablet|tv [--ios]     # boot headless, print the adb serial or simulator id
+    tools/emu down phone|tablet|tv [--ios]
+    tools/emu status
+
+Android emulators never load or save snapshots. A missing AVD is created from an installed system image.
+SLATE_EMU_GPU (default host) and SLATE_EMU_MEMORY (MB, default 2048) override the defaults.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+AVD_HOME = Path(os.environ.get("ANDROID_AVD_HOME", Path.home() / ".android/avd"))
+SDKS = [p for p in (os.environ.get("ANDROID_HOME"), "/opt/homebrew/share/android-commandlinetools",
+                    str(Path.home() / "Library/Android/sdk")) if p]
+PHONE_IMAGE = "system-images/android-36/google_apis_playstore/arm64-v8a/"
+TV_IMAGE = "system-images/android-34/google-tv/arm64-v8a/"
+# role: AVD, console port, image, screen width, height, density, iOS runtime, simulator name
+ROLES = {
+    "tv": ("slate_google_tv", 5554, TV_IMAGE, 1920, 1080, 320, "tvOS", "Apple TV"),
+    "phone": ("medium_phone", 5560, PHONE_IMAGE, 1080, 2400, 420, "iOS", "iPhone 17"),
+    "tablet": ("slate_tablet", 5562, PHONE_IMAGE, 2560, 1600, 320, "iOS", "iPad mini (A17 Pro)"),
+}
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, capture_output=True, text=True, errors="replace", **kwargs)
+
+
+def sdk_with(relative):
+    for sdk in SDKS:
+        if os.path.exists(os.path.join(sdk, relative)):
+            return sdk
+    sys.exit("%s is not installed in %s" % (relative, " or ".join(SDKS)))
+
+
+def adb(serial, *args):
+    return run(os.path.join(sdk_with("platform-tools/adb"), "platform-tools/adb"), "-s", serial, *args, timeout=60)
+
+
+def running():
+    """AVD name -> serial of every running emulator."""
+    devices = run(os.path.join(sdk_with("platform-tools/adb"), "platform-tools/adb"), "devices").stdout
+    found = {}
+    for serial in re.findall(r"^(emulator-\d+)\s", devices, re.M):
+        name = adb(serial, "emu", "avd", "name").stdout.split("\n")[0].strip()
+        found[name] = serial
+    return found
+
+
+def create(role):
+    avd, _, image, width, height, density = ROLES[role][:6]
+    directory = AVD_HOME / (avd + ".avd")
+    if (directory / "config.ini").is_file():
+        return
+    sdk_with(image)
+    directory.mkdir(parents=True, exist_ok=True)
+    tag = image.split("/")[2]
+    config = {
+        "AvdId": avd, "abi.type": "arm64-v8a", "hw.cpu.arch": "arm64", "hw.cpu.ncore": 4, "hw.ramSize": 2048,
+        "image.sysdir.1": image, "tag.id": tag, "PlayStore.enabled": "yes" if "playstore" in tag else "no",
+        "hw.lcd.width": width, "hw.lcd.height": height, "hw.lcd.density": density,
+        "hw.initialOrientation": "portrait" if height > width else "landscape", "hw.keyboard": "yes",
+        "hw.dPad": "yes" if role == "tv" else "no", "hw.gpu.enabled": "yes", "hw.gpu.mode": "auto",
+        "disk.dataPartition.size": "6G", "hw.sdCard": "no", "hw.camera.back": "none", "hw.camera.front": "none",
+        "fastboot.forceColdBoot": "yes", "vm.heapSize": 256,
+    }
+    (directory / "config.ini").write_text("".join("%s=%s\n" % item for item in config.items()))
+    (AVD_HOME / (avd + ".ini")).write_text("avd.ini.encoding=UTF-8\npath=%s\ntarget=%s\n" % (directory, image.split("/")[1]))
+    print("created AVD %s" % avd, file=sys.stderr)
+
+
+def up(role):
+    avd, port, image = ROLES[role][:3]
+    serial = running().get(avd)
+    if serial is None:
+        serial = "emulator-%d" % port
+        if serial in running().values():
+            sys.exit("%s is taken by another AVD" % serial)
+        create(role)
+        sdk = sdk_with(image)
+        log = AVD_HOME / (avd + ".log")
+        with open(log, "w") as out:
+            process = subprocess.Popen(
+                [os.path.join(sdk_with("emulator/emulator"), "emulator/emulator"), "-avd", avd, "-port", str(port),
+                 "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot",
+                 "-gpu", os.environ.get("SLATE_EMU_GPU", "host"),
+                 "-memory", os.environ.get("SLATE_EMU_MEMORY", "2048")],
+                env={**os.environ, "ANDROID_SDK_ROOT": sdk, "ANDROID_HOME": sdk},
+                stdout=out, stderr=out, start_new_session=True)
+    else:
+        process = None
+    for _ in range(300):
+        if adb(serial, "shell", "getprop", "sys.boot_completed").stdout.strip() == "1":
+            print(serial)
+            return
+        if process and process.poll() is not None:
+            sys.exit("the emulator exited; see %s" % log)
+        time.sleep(1)
+    sys.exit("%s did not boot in 5 minutes" % serial)
+
+
+def down(role):
+    serial = running().get(ROLES[role][0])
+    if serial is None:
+        print("%s is off" % role)
+        return
+    adb(serial, "emu", "kill")
+    for _ in range(60):
+        if ROLES[role][0] not in running():
+            print("%s is off" % role)
+            return
+        time.sleep(1)
+    sys.exit("%s did not stop" % serial)
+
+
+def simctl(*args, check=True):
+    xcode = "/Applications/Xcode.app/Contents/Developer"
+    env = dict(os.environ)
+    if os.path.isdir(xcode):
+        env.setdefault("DEVELOPER_DIR", xcode)
+    result = run("xcrun", "simctl", *args, env=env)
+    if check and result.returncode:
+        sys.exit("simctl %s: %s" % (args[0], result.stderr.strip()))
+    return result.stdout
+
+
+def simulator(role):
+    """The simulator for a role, on the newest installed runtime."""
+    system, name = ROLES[role][6:]
+    devices = json.loads(simctl("list", "-j", "devices", "available"))["devices"]
+    for runtime in sorted(devices, reverse=True):
+        if ".%s-" % system in runtime:
+            for device in devices[runtime]:
+                if device["name"] == name or (system == "tvOS" and device["name"].startswith(name)):
+                    return device
+    return None
+
+
+def require_simulator(role):
+    device = simulator(role)
+    if device is None:
+        system, name = ROLES[role][6:]
+        sys.exit("no %s simulator: install the %s runtime in Xcode > Settings > Components" % (name, system))
+    return device
+
+
+def status():
+    live = running()
+    for role, (avd, *_) in ROLES.items():
+        directory = AVD_HOME / (avd + ".avd")
+        size = run("du", "-sh", str(directory)).stdout.split("\t")[0].strip() if directory.is_dir() else "not created"
+        print("android %-6s %-16s %-14s disk %s" % (role, avd, live.get(avd, "off"), size))
+    for role in ROLES:
+        device = simulator(role)
+        name, state = (device["name"], device["state"]) if device else ("-", "no runtime")
+        print("ios     %-6s %-20s %s" % (role, name, state))
+
+
+def main(argv):
+    ios = "--ios" in argv
+    argv = [a for a in argv if a != "--ios"]
+    if argv == ["status"]:
+        return status()
+    if len(argv) != 2 or argv[0] not in ("up", "down") or argv[1] not in ROLES:
+        sys.exit(__doc__)
+    action, role = argv
+    if not ios:
+        return up(role) if action == "up" else down(role)
+    device = require_simulator(role)
+    if action == "up":
+        if device["state"] != "Booted":
+            simctl("boot", device["udid"])
+        simctl("bootstatus", device["udid"])
+        print(device["udid"])
+    else:
+        if device["state"] != "Shutdown":
+            simctl("shutdown", device["udid"])
+        print("%s is off" % role)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
