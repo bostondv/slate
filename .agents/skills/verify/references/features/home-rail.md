@@ -2,7 +2,7 @@
 
 ## What exists
 - A Featured banner (picture, title, facts, `Play` and `Details`) above type-pure shelves; it scrolls away with the page. The title stays the same for four hours, then the next of six takes its turn. Cards carry no text (only the download mark and line); one caption names the focused card, starting at that card's left edge.
-- `Popular new` shelves hold only titles that premiered in the last year. `New and well-rated` movies / series rank that year's releases rated 7.2+ (40+ votes) by rating and age, not popularity. `New seasons` holds older series with an episode in the last six months. A shelf with fewer than four titles is left out.
+- `Popular new` shelves hold only titles that premiered in the last year. `New and well-rated` movies / series rank that year's releases rated 7.2+ (40+ votes) by rating and age, not popularity. `New seasons` holds older series with an episode in the last six months. `Popular` movies / series fade popularity with age (release date for movies, latest episode date for series) so new popular titles lead while older ones can still fill a short row; `Trending` (on weekly-chart catalogues) keeps its weekly chart order. A shelf with fewer than four titles is left out.
 - `Continue watching` uses the same posters as every other shelf, with a progress line.
 - Sync and sync errors show as one quiet line over the banner that never moves content. While loading, the spinner.
 

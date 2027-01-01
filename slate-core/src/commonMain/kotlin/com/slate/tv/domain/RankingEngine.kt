@@ -12,6 +12,8 @@ object RankingEngine {
     private const val PRIOR_MEAN_RATING = 6.5f
     private const val RECENCY_HALF_LIFE_DAYS = 180.0
     private const val MIN_RECENCY_FLOOR = 0.05
+    private const val POPULAR_DECAY_DAYS = 365.0
+    private const val MIN_POPULAR_FLOOR = 0.02
     private const val NEW_RELEASE_DAYS = 365L
     private const val NEW_SEASON_DAYS = 180L
     private const val WELL_RATED_MIN_RATING = 7.2f
@@ -124,6 +126,17 @@ object RankingEngine {
     fun computeTopRatedScore(item: VodItemEntity): Float {
         val voteScale = log10((item.voteCount.coerceAtLeast(0) + 10).toDouble()).toFloat()
         return computeBayesianRating(item.voteCount, item.voteAverage) * voteScale
+    }
+
+    /**
+     * Popularity faded with age so "Popular" rows surface new and popular titles while older ones
+     * can still fill a short row. Uses release date for movies, latest episode date (falling back
+     * to release date) for series.
+     */
+    fun computePopularScore(item: VodItemEntity, nowEpochMs: Long = currentTimeMillis()): Float {
+        val date = if (item.mediaType == "SERIES") item.latestReleaseDate.ifBlank { item.releaseDate } else item.releaseDate
+        val days = max(0L, daysSinceRelease(date, item.releaseYear, nowEpochMs)).toDouble()
+        return (item.popularity * max(MIN_POPULAR_FLOOR, exp(-days / POPULAR_DECAY_DAYS))).toFloat()
     }
 
     fun computeTrendingScore(item: VodItemEntity): Float {

@@ -200,8 +200,13 @@ object RowEngine {
             sortCue = popularCue,
             items = gatedMovies
                 .sortedByDescendingOnce {
-                    val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
-                    RankingEngine.computeTrendingScore(it) * bitBoost * RankingEngine.computeAffinityBoost(it, affinities)
+                    val score = if (hasWeeklyChart) {
+                        val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
+                        RankingEngine.computeTrendingScore(it) * bitBoost
+                    } else {
+                        RankingEngine.computePopularScore(it, nowEpochMs)
+                    }
+                    score * RankingEngine.computeAffinityBoost(it, affinities)
                 },
             basePriority = 94f,
             lastWatchedByKey = lastWatchedByKey,
@@ -215,8 +220,13 @@ object RowEngine {
             sortCue = popularCue,
             items = gatedSeries
                 .sortedByDescendingOnce {
-                    val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
-                    RankingEngine.computeTrendingScore(it) * bitBoost * RankingEngine.computeAffinityBoost(it, affinities)
+                    val score = if (hasWeeklyChart) {
+                        val bitBoost = if ((it.microGenreMask and MicroGenreBits.TRENDING_WEEK) != 0L) 2.5f else 1.0f
+                        RankingEngine.computeTrendingScore(it) * bitBoost
+                    } else {
+                        RankingEngine.computePopularScore(it, nowEpochMs)
+                    }
+                    score * RankingEngine.computeAffinityBoost(it, affinities)
                 },
             basePriority = 93f,
             lastWatchedByKey = lastWatchedByKey,
@@ -521,7 +531,13 @@ object RowEngine {
                     mediaType,
                     accent,
                     popularCue,
-                    gated.sortedByDescendingOnce { RankingEngine.computeTrendingScore(it) },
+                    gated.sortedByDescendingOnce {
+                        if (hasWeeklyChart) {
+                            RankingEngine.computeTrendingScore(it)
+                        } else {
+                            RankingEngine.computePopularScore(it, nowEpochMs)
+                        }
+                    },
                     lastWatchedByKey = lastWatchedByKey,
                 )
                 addRowIfViable(

@@ -57,7 +57,9 @@ object ServiceShelves {
             .sortedWith(compareByDescending<VodItemEntity> { it.latestReleaseDate }.thenByDescending { it.popularity })
         val popular = suggestable
             .filter { RankingEngine.computeBayesianRating(it.voteCount, it.voteAverage) >= POPULAR_MIN_RATING }
-            .sortedByDescending { it.popularity }
+            .map { it to RankingEngine.computePopularScore(it, nowEpochMs) }
+            .sortedByDescending { it.second }
+            .map { it.first }
         val topRated = suggestable.filter { it.voteCount >= TOP_RATED_MIN_VOTES && it.voteAverage > 0f }
             .sortedWith(compareByDescending<VodItemEntity> { it.voteAverage }.thenByDescending { it.voteCount })
 

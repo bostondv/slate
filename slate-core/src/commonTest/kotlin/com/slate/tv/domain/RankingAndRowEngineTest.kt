@@ -155,6 +155,80 @@ class RankingAndRowEngineTest {
     }
 
     @Test
+    fun `popular score fades popularity with age for movies and series while trending keeps weekly order`() {
+        val recentMovie = makeVod(1, "MOVIE", releaseDate = "2026-11-01", year = 2026, popularity = 50f, microGenreMask = 0L)
+        val oldMovie = makeVod(2, "MOVIE", releaseDate = "2018-01-01", year = 2018, popularity = 300f, microGenreMask = 0L)
+        val fillerMovies = (3..6).map { makeVod(it, "MOVIE", releaseDate = "2015-01-01", year = 2015, popularity = 10f, microGenreMask = 0L) }
+        val movies = listOf(oldMovie, recentMovie) + fillerMovies
+
+        val recentSeries = makeVod(11, "SERIES", releaseDate = "2019-01-01", year = 2019, popularity = 50f, microGenreMask = 0L)
+            .copy(latestReleaseDate = "2026-11-01")
+        val oldSeries = makeVod(12, "SERIES", releaseDate = "2018-01-01", year = 2018, popularity = 300f, microGenreMask = 0L)
+            .copy(latestReleaseDate = "")
+        val fillerSeries = (13..16).map { makeVod(it, "SERIES", releaseDate = "2015-01-01", year = 2015, popularity = 10f, microGenreMask = 0L) }
+        val series = listOf(oldSeries, recentSeries) + fillerSeries
+
+        assertTrue(RankingEngine.computePopularScore(recentMovie, nowMs) > RankingEngine.computePopularScore(oldMovie, nowMs))
+        assertTrue(RankingEngine.computePopularScore(recentSeries, nowMs) > RankingEngine.computePopularScore(oldSeries, nowMs))
+
+        // TVDB ("Popular") rows fade popularity with age and keep older titles to fill the row
+        val (_, tvdbHome) = RowEngine.buildHomeFeed(
+            movies = movies, series = series, liveChannels = emptyList(), epgByChannelId = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            nowEpochMs = nowMs, catalogSource = CatalogSource.TVDB,
+        )
+        val tvdbPopMovies = tvdbHome.first { it.id == "trending_movies" }.vodItems.map { it.itemKey }
+        val tvdbPopSeries = tvdbHome.first { it.id == "trending_series" }.vodItems.map { it.itemKey }
+        assertTrue(tvdbPopMovies.indexOf(recentMovie.itemKey) < tvdbPopMovies.indexOf(oldMovie.itemKey))
+        assertTrue(tvdbPopSeries.indexOf(recentSeries.itemKey) < tvdbPopSeries.indexOf(oldSeries.itemKey))
+        assertTrue(oldMovie.itemKey in tvdbPopMovies)
+        assertTrue(oldSeries.itemKey in tvdbPopSeries)
+
+        val (_, tvdbMovieDiscover) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            nowEpochMs = nowMs, catalogSource = CatalogSource.TVDB,
+        )
+        val tvdbSecMovies = tvdbMovieDiscover.first { it.id == "sec_trend_MOVIE" }.vodItems.map { it.itemKey }
+        assertEquals(recentMovie.itemKey, tvdbSecMovies.first())
+        assertTrue(oldMovie.itemKey in tvdbSecMovies)
+
+        val (_, tvdbSeriesDiscover) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.SERIES, subTab = CatalogSubTab.DISCOVER, items = series, categories = emptyList(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            nowEpochMs = nowMs, catalogSource = CatalogSource.TVDB,
+        )
+        val tvdbSecSeries = tvdbSeriesDiscover.first { it.id == "sec_trend_SERIES" }.vodItems.map { it.itemKey }
+        assertEquals(recentSeries.itemKey, tvdbSecSeries.first())
+        assertTrue(oldSeries.itemKey in tvdbSecSeries)
+
+        // TMDB ("Trending") rows keep their existing ordering unchanged
+        val (_, tmdbHome) = RowEngine.buildHomeFeed(
+            movies = movies, series = series, liveChannels = emptyList(), epgByChannelId = emptyMap(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            nowEpochMs = nowMs, catalogSource = CatalogSource.TMDB,
+        )
+        val tmdbTrendMovies = tmdbHome.first { it.id == "trending_movies" }.vodItems.map { it.itemKey }
+        val tmdbTrendSeries = tmdbHome.first { it.id == "trending_series" }.vodItems.map { it.itemKey }
+        assertTrue(tmdbTrendMovies.indexOf(oldMovie.itemKey) < tmdbTrendMovies.indexOf(recentMovie.itemKey))
+        assertTrue(tmdbTrendSeries.indexOf(oldSeries.itemKey) < tmdbTrendSeries.indexOf(recentSeries.itemKey))
+
+        val (_, tmdbMovieDiscover) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.MOVIE, subTab = CatalogSubTab.DISCOVER, items = movies, categories = emptyList(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            nowEpochMs = nowMs, catalogSource = CatalogSource.TMDB,
+        )
+        assertEquals(oldMovie.itemKey, tmdbMovieDiscover.first { it.id == "sec_trend_MOVIE" }.vodItems.first().itemKey)
+
+        val (_, tmdbSeriesDiscover) = RowEngine.buildCatalogSectionFeed(
+            mediaType = MediaType.SERIES, subTab = CatalogSubTab.DISCOVER, items = series, categories = emptyList(),
+            watchHistory = emptyList(), savedItems = emptyList(), affinities = emptyMap(),
+            nowEpochMs = nowMs, catalogSource = CatalogSource.TMDB,
+        )
+        assertEquals(oldSeries.itemKey, tmdbSeriesDiscover.first { it.id == "sec_trend_SERIES" }.vodItems.first().itemKey)
+    }
+
+    @Test
     fun `popular new score prioritizes recent trending high vote titles`() {
         val recentHit = makeVod(1, releaseDate = "2026-12-01", voteCount = 2000, voteAverage = 8.2f, microGenreMask = MicroGenreBits.TRENDING_WEEK)
         val oldHit = makeVod(2, releaseDate = "2010-06-01", year = 2010, voteCount = 2000, voteAverage = 8.2f, microGenreMask = 0L)
