@@ -24,12 +24,14 @@ data class SearchFocus(
 
 /**
  * [showingResults] is true once there is text, so the list under the keys is result groups
- * ([groupSizes], empty groups left out) rather than [historySize] recent searches.
+ * ([groupSizes], empty groups left out) rather than [historySize] recent searches. Before that, the rows
+ * of picks ([pickSizes]) follow the recent searches: [SearchFocus.group] 0 is those, 1 the first row.
  */
 data class SearchContext(
     val showingResults: Boolean,
     val groupSizes: List<Int> = emptyList(),
     val historySize: Int = 0,
+    val pickSizes: List<Int> = emptyList(),
 )
 
 sealed interface SearchAction {
@@ -37,6 +39,7 @@ sealed interface SearchAction {
     data class Press(val key: SearchKey) : SearchAction
     data class OpenResult(val group: Int, val item: Int) : SearchAction
     data class RunHistory(val index: Int) : SearchAction
+    data class OpenPick(val row: Int, val item: Int) : SearchAction
     data object ClearHistory : SearchAction
 }
 
@@ -106,6 +109,8 @@ fun searchMove(focus: SearchFocus, direction: SearchDirection, context: SearchCo
         SearchZone.KEYS -> onKeys(focus, direction, context)
         SearchZone.LIST -> if (context.showingResults) {
             onResults(focus, direction, context)
+        } else if (focus.group > 0 && context.pickSizes.isNotEmpty()) {
+            onPicks(focus, direction, context)
         } else {
             onHistory(focus, direction, context)
         }
@@ -128,8 +133,12 @@ private fun onKeys(focus: SearchFocus, direction: SearchDirection, context: Sear
         SearchDirection.LEFT -> if (index == 0) toRail(focus) else SearchOutcome(focus.copy(key = index - 1))
         SearchDirection.RIGHT -> SearchOutcome(focus.copy(key = (index + 1).coerceAtMost(keys.lastIndex)))
         SearchDirection.DOWN -> {
-            val hasList = if (context.showingResults) context.groupSizes.isNotEmpty() else context.historySize > 0
-            SearchOutcome(if (hasList) focus.copy(zone = SearchZone.LIST, group = 0, item = 0) else focus)
+            val first = when {
+                context.showingResults -> 0.takeIf { context.groupSizes.isNotEmpty() }
+                context.historySize > 0 -> 0
+                else -> 1.takeIf { context.pickSizes.isNotEmpty() }
+            }
+            SearchOutcome(if (first != null) focus.copy(zone = SearchZone.LIST, group = first, item = 0) else focus)
         }
         SearchDirection.OK -> {
             val key = keys[index]
@@ -165,7 +174,7 @@ private fun onResults(focus: SearchFocus, direction: SearchDirection, context: S
 /** Two columns of six, newest at top left; "Clear history" is one past the last entry. */
 private fun onHistory(focus: SearchFocus, direction: SearchDirection, context: SearchContext): SearchOutcome {
     val size = context.historySize
-    if (size == 0) return SearchOutcome(focus.copy(zone = SearchZone.KEYS, item = 0))
+    if (size == 0) return SearchOutcome(focus.copy(zone = SearchZone.KEYS, group = 0, item = 0))
     val item = focus.item.coerceIn(0, size)
     val onClear = item == size
     fun at(target: Int) = SearchOutcome(focus.copy(item = target))
@@ -176,7 +185,10 @@ private fun onHistory(focus: SearchFocus, direction: SearchDirection, context: S
             item % HISTORY_COLUMN != 0 -> at(item - 1)
             else -> SearchOutcome(focus.copy(zone = SearchZone.KEYS, item = 0))
         }
-        SearchDirection.DOWN -> at(if (onClear || bottomOfColumn) size else item + 1)
+        SearchDirection.DOWN -> when {
+            onClear && context.pickSizes.isNotEmpty() -> SearchOutcome(focus.copy(group = 1, item = 0))
+            else -> at(if (onClear || bottomOfColumn) size else item + 1)
+        }
         SearchDirection.LEFT -> if (!onClear && item >= HISTORY_COLUMN) at(item - HISTORY_COLUMN) else toRail(focus)
         SearchDirection.RIGHT ->
             if (!onClear && item < HISTORY_COLUMN && size > HISTORY_COLUMN) {
@@ -188,5 +200,27 @@ private fun onHistory(focus: SearchFocus, direction: SearchDirection, context: S
             focus.copy(item = item),
             if (onClear) SearchAction.ClearHistory else SearchAction.RunHistory(item),
         )
+    }
+}
+
+private fun onPicks(focus: SearchFocus, direction: SearchDirection, context: SearchContext): SearchOutcome {
+    val sizes = context.pickSizes
+    val group = focus.group.coerceIn(1, sizes.size)
+    val size = sizes[group - 1]
+    val item = focus.item.coerceIn(0, size - 1)
+    val here = focus.copy(group = group, item = item)
+    return when (direction) {
+        SearchDirection.LEFT -> if (item == 0) toRail(here) else SearchOutcome(here.copy(item = item - 1))
+        SearchDirection.RIGHT -> SearchOutcome(here.copy(item = (item + 1).coerceAtMost(size - 1)))
+        SearchDirection.DOWN -> SearchOutcome(if (group < sizes.size) here.copy(group = group + 1, item = 0) else here)
+        SearchDirection.UP -> SearchOutcome(
+            when {
+                group > 1 -> here.copy(group = group - 1, item = 0)
+                // Back up onto "Clear history", under the recent searches
+                context.historySize > 0 -> here.copy(group = 0, item = context.historySize)
+                else -> here.copy(zone = SearchZone.KEYS, group = 0, item = 0)
+            },
+        )
+        SearchDirection.OK -> SearchOutcome(here, SearchAction.OpenPick(group - 1, item))
     }
 }

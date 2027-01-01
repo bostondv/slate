@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -87,6 +88,7 @@ import com.slate.tv.data.download.fraction
 import com.slate.tv.data.download.nextUnwatched
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.EpisodeModel
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PersonKey
 import com.slate.tv.domain.ShelfCardStyle
@@ -137,6 +139,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 
 /** Detail covers the rail, so its left edge includes the rail's width. */
 private val DetailEdge = SlateSize.railCollapsed + SlateSize.edgeStart
@@ -184,6 +188,8 @@ fun DetailScreen(
     var isLoading by remember(itemKey) { mutableStateOf(true) }
     var detail by remember(itemKey) { mutableStateOf<TitleDetailModel?>(null) }
     var sourceIndex by remember(itemKey) { mutableIntStateOf(0) }
+    // The rest of "More like this" arrives after the page; null until it has
+    var similar by remember(itemKey) { mutableStateOf<List<MediaCardModel>?>(null) }
     var showSources by remember(itemKey) { mutableStateOf(false) }
     var selectedSeason by remember(itemKey) { mutableIntStateOf(1) }
     var menuEpisode by remember(itemKey) { mutableStateOf<EpisodeModel?>(null) }
@@ -217,6 +223,10 @@ fun DetailScreen(
         isLoading = false
     }
 
+    LaunchedEffect(itemKey, refreshNonce, detail?.relatedPlayable) {
+        similar = repository.moreLikeThis(itemKey, detail?.relatedPlayable ?: return@LaunchedEffect)
+    }
+
     LaunchedEffect(detail?.card?.itemKey) {
         if (detail == null) return@LaunchedEffect
         withFrameNanos { }
@@ -230,7 +240,13 @@ fun DetailScreen(
                 if (runCatching { relatedRestoreRequester.requestFocus() }.isSuccess) return@LaunchedEffect
             }
         }
-        val restoreIdx = detail?.relatedPlayable.orEmpty().indexOfFirst { it.itemKey == restoreRelatedKey }
+        var restoreIdx = detail?.relatedPlayable.orEmpty().indexOfFirst { it.itemKey == restoreRelatedKey }
+        if (restoreRelatedKey != null && restoreIdx < 0 && restorePerson == null) {
+            // It was one of the added titles, which may still be on the way
+            val added = snapshotFlow { similar }.filterNotNull().first()
+            restoreIdx = (detail?.relatedPlayable.orEmpty() + added).indexOfFirst { it.itemKey == restoreRelatedKey }
+            withFrameNanos { }
+        }
         if (restoreRelatedKey != null && restoreIdx >= 0) {
             // Unwinding More like this: land on the card that launched the child title
             listState.scrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
@@ -391,9 +407,9 @@ fun DetailScreen(
                             }
                         }
 
-                        if (below >= 2 && model.relatedPlayable.isNotEmpty()) {
+                        if (below >= 2 && (model.relatedPlayable.isNotEmpty() || !similar.isNullOrEmpty())) {
                             item(key = "more_like_this", contentType = "related") {
-                                val row = remember(model.relatedPlayable) {
+                                val row = remember(model.relatedPlayable, similar) {
                                     ShelfRowModel(
                                         id = "related",
                                         title = "More like this",
@@ -401,7 +417,7 @@ fun DetailScreen(
                                         accentHex = 0L,
                                         sortCue = "",
                                         cardStyle = ShelfCardStyle.POSTER_2_3,
-                                        vodItems = model.relatedPlayable,
+                                        vodItems = model.relatedPlayable + similar.orEmpty(),
                                     )
                                 }
                                 ShelfRowSection(

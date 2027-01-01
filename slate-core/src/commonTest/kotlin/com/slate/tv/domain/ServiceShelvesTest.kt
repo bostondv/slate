@@ -118,4 +118,23 @@ class ServiceShelvesTest {
         assertEquals(ProviderBits.PRESTIGE_CABLE, ProviderBits.ofCompany("Showtime (US)"))
         assertEquals(0L, ProviderBits.ofCompany("Some Studio"))
     }
+
+    @Test
+    fun picksFollowNewAndLeaveTheOtherShelvesAsTheyWere() {
+        val items = (1..6).map { vod(it, released = "2026-05-0$it") }
+        val picks = ShelfRowModel(
+            "taste_picks_MOVIE", "Picks for You", MediaType.MOVIE, 0, "", ShelfCardStyle.POSTER_2_3,
+            vodItems = items.take(4).map { RowEngine.toMediaCard(it) },
+        )
+        val plain = build(items)
+        val own = ServiceShelves.build(MediaType.MOVIE, netflix, items, now, picks = picks)
+        assertEquals("Picks for You on Netflix", own.shelves[1].title)
+        assertEquals(plain.shelves, own.shelves.filterNot { it.id.endsWith("_picks") })
+
+        // No New shelf: still not the first row, and never the only one
+        val old = (1..6).map { vod(it) }
+        assertEquals(1, ServiceShelves.build(MediaType.MOVIE, netflix, old, now, picks = picks).shelves
+            .indexOfFirst { it.id.endsWith("_picks") })
+        assertTrue(ServiceShelves.build(MediaType.MOVIE, netflix, old.take(1), now, picks = picks).shelves.isEmpty())
+    }
 }

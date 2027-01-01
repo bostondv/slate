@@ -20,6 +20,8 @@ object ServiceShelves {
     /**
      * [items] may hold any title; only [mediaType]'s on [provider] are used. [comingSoon] is already limited to
      * the service. [disliked] titles are not suggested, but stay in [ServiceFeed.all].
+     * [picks] is the profile's Picks shelf built from this service's titles; it goes after "New", never first.
+     * The other shelves don't depend on the profile's taste.
      */
     fun build(
         mediaType: MediaType,
@@ -29,6 +31,7 @@ object ServiceShelves {
         lastWatchedByKey: Map<String, Long> = emptyMap(),
         disliked: Set<String> = emptySet(),
         comingSoon: ShelfRowModel? = null,
+        picks: ShelfRowModel? = null,
     ): ServiceFeed {
         val onService = items.filter { it.mediaType == mediaType.name && (it.providerMask and provider.bit) != 0L }
         val suggestable = onService.filter { it.itemKey !in disliked && RankingEngine.passesQualityGate(it, nowEpochMs) }
@@ -79,7 +82,7 @@ object ServiceShelves {
                 shelf("genre_$genreId", RowEngine.GENRE_LABELS.getValue(genreId), "Popular & Recent", ranked)
             }
 
-        val shelves = listOfNotNull(
+        val generic = listOfNotNull(
             shelf("new", "New", "Newest First", premieres),
             shelf("seasons", "New seasons", "Recently Updated", newSeasons),
             shelf("popular", "Popular", "Most Popular", popular),
@@ -87,6 +90,17 @@ object ServiceShelves {
             comingSoon?.takeIf { it.vodItems.size >= MIN_ITEMS }
                 ?.copy(title = "Coming soon on ${provider.label}", accentHex = provider.accentHex),
         ) + genres
+        // After "New", which leads when there is one; with no other shelf there is nothing to follow
+        val shelves = if (picks == null || generic.isEmpty()) {
+            generic
+        } else {
+            val own = picks.copy(
+                id = "svc_${provider.id}_${mediaType.name}_picks",
+                title = "Picks for You on ${provider.label}",
+                accentHex = provider.accentHex,
+            )
+            generic.take(1) + own + generic.drop(1)
+        }
 
         val all = onService
             .sortedWith(

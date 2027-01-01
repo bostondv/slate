@@ -87,6 +87,7 @@ import com.slate.tv.domain.TitleNormalizer
 import com.slate.tv.domain.UpcomingShelves
 import com.slate.tv.domain.TitleState
 import com.slate.tv.domain.ShelfCardStyle
+import com.slate.tv.domain.SimilarTitles
 import com.slate.tv.domain.TasteKind
 import com.slate.tv.domain.TasteScorer
 import com.slate.tv.domain.VoteTaste
@@ -963,6 +964,10 @@ class SlateRepository(
             val history = watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80)
             val votes = titleVoteDao.getAll(profileId)
             val comingSoon = if (isKids) null else upcoming.comingSoon(mediaType, profileId, providerBit)
+            val picks = taste.picksFor(
+                profileId, isKids, mediaType, provider.id,
+                items.filter { it.providerMask and provider.bit != 0L },
+            )
             withContext(Dispatchers.Default) {
                 ServiceShelves.build(
                     mediaType = mediaType,
@@ -972,6 +977,7 @@ class SlateRepository(
                     lastWatchedByKey = history.associate { it.itemKey to it.lastWatchedAtMs },
                     disliked = VoteTaste.disliked(votes),
                     comingSoon = comingSoon,
+                    picks = picks,
                 )
             }
         }
@@ -2260,6 +2266,58 @@ class SlateRepository(
     override suspend fun setVote(itemKey: String, mediaType: MediaType, vote: Int) {
         activity.setVote(itemKey, mediaType, vote)
     }
+
+    override suspend fun moreLikeThis(itemKey: String, shown: List<MediaCardModel>): List<MediaCardModel> =
+        withContext(Dispatchers.IO) {
+            if (shown.size >= SimilarTitles.ROW_SIZE) return@withContext emptyList()
+            val isKids = isKidsProfileActive()
+            val vod = vodDao.getItem(itemKey) ?: return@withContext emptyList()
+            val tmdbId = vod.tmdbId ?: return@withContext emptyList()
+            if (isKids && !KidsFilter.isSafeForKids(vod)) return@withContext emptyList()
+            val pool = matchedTitles(vod.mediaType, isKids)
+            val credits = database.tasteDao().creditsAround(vod.mediaType, listOf(tmdbId))
+            val votes = titleVoteDao.getAll(profileId)
+            val scorer = taste.scorer(profileId, isKids, pool)
+            withContext(Dispatchers.Default) {
+                val own = credits.filter { it.tmdbId == tmdbId }.mapTo(HashSet()) { it.personId }
+                val shared = credits.filter { it.personId in own }.groupBy { it.tmdbId }
+                    .mapValues { (_, rows) -> rows.distinctBy { it.personId }.size }
+                SimilarTitles.added(
+                    title = vod,
+                    shown = shown.map { it.itemKey },
+                    pool = pool,
+                    sharedPeople = shared,
+                    disliked = VoteTaste.disliked(votes),
+                    scorer = scorer,
+                    nowEpochMs = System.currentTimeMillis(),
+                    isKids = isKids,
+                ).map { RowEngine.toMediaCard(it) }
+            }
+        }
+
+    override suspend fun searchPicks(): List<ShelfRowModel> = withContext(Dispatchers.IO) {
+        if (playlistDao.getActivePlaylists().isEmpty()) return@withContext emptyList()
+        val isKids = isKidsProfileActive()
+        val pools = listOf(MediaType.MOVIE, MediaType.SERIES).associateWith { matchedTitles(it.name, isKids) }
+        taste.load(profileId, isKids, pools).rows.filter { TasteKind.PICKS.owns(it) }.map {
+            it.copy(title = if (it.mediaType == MediaType.MOVIE) "Movie Picks for You" else "Series Picks for You")
+        }
+    }
+
+    override suspend fun recommendedOrder(cards: List<MediaCardModel>): List<MediaCardModel> =
+        withContext(Dispatchers.IO) {
+            val items = cards.map { it.itemKey }.chunked(900).flatMap { vodDao.getItemsByKeys(it) }
+            val scorer = taste.scorer(profileId, isKidsProfileActive(), items)
+            val byKey = items.associateBy { it.itemKey }
+            withContext(Dispatchers.Default) { scorer.nudged(cards) { byKey[it.itemKey] } }
+        }
+
+    private suspend fun matchedTitles(mediaType: String, isKids: Boolean): List<VodItemEntity> =
+        if (isKids) {
+            vodDao.getAllActiveKidsMatchedItemsByMediaType(mediaType).filter { KidsFilter.isSafeForKids(it) }
+        } else {
+            vodDao.getAllActiveMatchedItemsByMediaType(mediaType)
+        }
 
     override suspend fun resetRecommendations() = withContext(Dispatchers.IO) {
         taste.reset(profileId)

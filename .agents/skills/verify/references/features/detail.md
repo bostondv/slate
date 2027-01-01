@@ -10,7 +10,7 @@
 - **Film download button:** `Download` (with the size when the source allows 2+ connections) / `Queued` / `Downloading 40%` / `Paused …` / `Failed · Retry` / `Downloaded`; once started, OK opens only the actions that apply. On Free the button, the season buttons and the episode menu keep their names with a lock, and open the Premium screen; Kids profiles without Premium get no new downloads.
 - **Next episode:** a series still going shows `Next episode · S23 E7 · Thursday, January 7` under the facts, or `Season 4 · Coming Friday, May 7` when the next episode opens a new season. Either can be reminded of with `Remind me` (not on Kids).
 - **Cast shelf:** below the header and episodes, above `More like this`. Portrait photos (initials when there is none) with name and part; directors and creators come last, marked `Director` / `Creator`, and someone who also acts appears once with both.
-- **Related titles:** `More like this` shelf that pushes onto the Detail stack.
+- **Related titles:** `More like this` shelf that pushes onto the Detail stack. The catalogue's own list comes first (the franchise, then similar titles), watched or not, without thumbs-down titles. Titles close by shared people, genres and mood, or that list this one as similar, are added after it up to 15; they arrive a moment later and move nothing already there. Taste only orders near-ties among the added ones. With nothing close enough the row stays short, or is absent.
 - **Person page:** opened from the cast shelf. Photo, name, counts, then `Movies` and `Series` shelves of this playlist's titles (newest first, no camera-only copies, Kids filter). It sits on the Detail stack (`PERSON:<id>`), so title → person → title chains go on without limit. With nothing to show it says `Nothing else here` and offers `Back`.
 - **Trailer:** YouTube's IFrame player in a WebView, full screen in its own window with nothing of Slate's over it. `OK` / play-pause toggles, `LEFT` / `RIGHT` skip 10 s, `BACK` closes onto `Trailer`, and it closes by itself at the end or when Slate leaves the screen. Captions and YouTube's control bar are off. An error, no playback within 15 s or no WebView shows `Trailer can't play here` with `Open in YouTube` (when a YouTube app can take it) and `Close`.
 - **Not out yet:** the same page with `Coming Friday 18 December 2026`, the company, `Remind me` / `Reminder set` (first focus), `Save`/`Saved`, `Trailer`, the cast, and a note (`Set a reminder to see it on Home and Library when it arrives.`; once set, `You'll see it on Home and Library when it arrives.`) No play, sources or episodes.
@@ -31,6 +31,7 @@
 - **Actions & `More sources`:** `Save` toggles and syncs with Library; the source panel traps focus, `BACK` closes it back onto `More sources`, and `OK` plays that source.
 - **Series seasons & episodes:** Switching seasons updates episodes cleanly; pressing `DPAD_UP` from the first episode lands on the selected season tab.
 - **Recursive `More Like This` history:** Opening Related Title B → Related Title C → pressing `BACK` unwinds C → B → A → origin screen cleanly with focus restored at each hop.
+- **Added related titles:** `BACK` from one opened near the end of `More like this` returns to that same card.
 - **Synopsis polish:** Synopsis truncates cleanly without double ellipses.
 
 ## What usually lies

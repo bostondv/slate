@@ -87,6 +87,7 @@ import com.slate.tv.ui.components.RowScroll
 import com.slate.tv.ui.components.ShelfCaption
 import com.slate.tv.ui.components.SizedImage
 import com.slate.tv.ui.components.SlateLoadingState
+import com.slate.tv.ui.components.displayRowTitle
 import com.slate.tv.ui.components.focusRing
 import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
@@ -136,6 +137,8 @@ fun SearchScreen(
     var results by remember { mutableStateOf(SearchResultsModel()) }
     var onNow by remember { mutableStateOf<Map<String, GuideProgrammeModel>>(emptyMap()) }
     var history by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Shown before anything is typed; none for a profile there is too little to go on
+    var picks by remember { mutableStateOf<List<ResultGroup.Titles>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var listening by remember { mutableStateOf(false) }
@@ -275,6 +278,10 @@ fun SearchScreen(
     }
 
     LaunchedEffect(Unit) { history = repository.getSearchHistory() }
+    // Again on coming back from a title: what was watched or turned down there drops out
+    LaunchedEffect(covered) {
+        if (!covered) picks = repository.searchPicks().map { ResultGroup.Titles(it.title, it.vodItems) }
+    }
 
     LaunchedEffect(query) {
         val trimmed = query.trim()
@@ -335,6 +342,7 @@ fun SearchScreen(
         showingResults = showingResults,
         groupSizes = if (loading) emptyList() else groups.map { it.size },
         historySize = history.size,
+        pickSizes = picks.map { it.size },
     )
 
     fun edit(text: String) {
@@ -367,6 +375,8 @@ fun SearchScreen(
                 }
             }
             is SearchAction.RunHistory -> history.getOrNull(action.index)?.let { run(it) }
+            is SearchAction.OpenPick ->
+                picks.getOrNull(action.row)?.cards?.getOrNull(action.item)?.let { onOpenDetail(it.itemKey) }
             SearchAction.ClearHistory -> {
                 focus = SearchFocus()
                 scope.launch {
@@ -385,8 +395,9 @@ fun SearchScreen(
     }
 
     fun resultAt(at: SearchFocus): MediaCardModel? {
-        if (at.zone != SearchZone.LIST || !showingResults) return null
-        return (groups.getOrNull(at.group) as? ResultGroup.Titles)?.cards?.getOrNull(at.item)
+        if (at.zone != SearchZone.LIST) return null
+        val group = if (showingResults) groups.getOrNull(at.group) else picks.getOrNull(at.group - 1)
+        return (group as? ResultGroup.Titles)?.cards?.getOrNull(at.item)
     }
 
     fun handleKey(event: AndroidKeyEvent): Boolean {
@@ -477,14 +488,34 @@ fun SearchScreen(
         )
         voiceMessage?.let { Hint(it) }
 
-        when (contentState) {
-            SearchContentState.EmptyHistory -> Hint("Find movies, series and live channels.")
-            SearchContentState.History -> History(
+        val recent: @Composable () -> Unit = {
+            History(
                 entries = history,
-                focused = focus.item.takeIf { focus.zone == SearchZone.LIST },
-                onFocused = { focus = focus.copy(zone = SearchZone.LIST, item = it) },
-                onClick = { move(SearchDirection.OK, focus.copy(zone = SearchZone.LIST, item = it)) },
+                focused = focus.item.takeIf { focus.zone == SearchZone.LIST && focus.group == 0 },
+                onFocused = { focus = focus.copy(zone = SearchZone.LIST, group = 0, item = it) },
+                onClick = { move(SearchDirection.OK, focus.copy(zone = SearchZone.LIST, group = 0, item = it)) },
             )
+        }
+        // Recent searches, then the rows of picks. Further down, the focused row takes the top.
+        val beforeTyping: @Composable (hasHistory: Boolean) -> Unit = { hasHistory ->
+            Results(
+                groups = picks,
+                onNow = onNow,
+                focus = focus,
+                firstGroup = 1,
+                counted = false,
+                header = recent.takeIf { hasHistory },
+                onFocused = { group, item -> focus = focus.copy(zone = SearchZone.LIST, group = group, item = item) },
+                onClick = { group, item ->
+                    move(SearchDirection.OK, focus.copy(zone = SearchZone.LIST, group = group, item = item))
+                },
+            )
+        }
+
+        when (contentState) {
+            SearchContentState.EmptyHistory ->
+                if (picks.isEmpty()) Hint("Find movies, series and live channels.") else beforeTyping(false)
+            SearchContentState.History -> if (picks.isEmpty()) recent() else beforeTyping(true)
             SearchContentState.TooShort -> Hint("Keep typing.")
             SearchContentState.Loading -> SlateLoadingState(
                 message = "Searching…",
@@ -732,9 +763,15 @@ private fun Results(
     focus: SearchFocus,
     onFocused: (group: Int, item: Int) -> Unit,
     onClick: (group: Int, item: Int) -> Unit,
+    /** The [SearchFocus.group] of the first of [groups]. */
+    firstGroup: Int = 0,
+    counted: Boolean = true,
+    /** Above the groups until focus is in one of them. */
+    header: (@Composable () -> Unit)? = null,
 ) {
     val colors = SlateTheme.colors
-    val current = focus.group.coerceIn(0, groups.lastIndex)
+    val inGroups = focus.zone == SearchZone.LIST && focus.group >= firstGroup
+    val current = (focus.group - firstGroup).coerceIn(0, groups.lastIndex)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -742,6 +779,8 @@ private fun Results(
             .clipToBounds()
             .wrapContentHeight(align = Alignment.Top, unbounded = true),
     ) {
+        // Moved out of view rather than removed, like the groups above
+        header?.let { Box(Modifier.movedOutOfView(inGroups)) { it() } }
         groups.forEachIndexed { groupIndex, group ->
             val isCurrent = groupIndex == current
             val item = if (isCurrent) focus.item.coerceIn(0, group.size - 1) else 0
@@ -753,18 +792,18 @@ private fun Results(
                     rowState.scrollToItem((item - 1).coerceAtMost(group.size - visible).coerceAtLeast(0))
                 }
             }
-            fun active(index: Int) = focus.zone == SearchZone.LIST && isCurrent && index == item
+            fun active(index: Int) = inGroups && isCurrent && index == item
 
             // Groups above stay composed, only moved out of view: removing the focused poster
             // would drop focus back to the mic before the next group could take it
-            Column(modifier = Modifier.movedOutOfView(groupIndex < current)) {
+            Column(modifier = Modifier.movedOutOfView((header == null || inGroups) && groupIndex < current)) {
             Row(
                 modifier = Modifier.padding(start = SlateSize.edgeStart, top = SlateSpace.s12, bottom = SlateSpace.s10),
                 horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Text(group.title, style = searchText(16, FontWeight.Bold), color = colors.inkPrimary)
-                Text("${group.size}", style = searchText(14), color = colors.inkSecondary)
+                Text(displayRowTitle(group.title), style = searchText(16, FontWeight.Bold), color = colors.inkPrimary)
+                if (counted) Text("${group.size}", style = searchText(14), color = colors.inkSecondary)
             }
             RowScroll { LazyRow(
                 state = rowState,
@@ -773,22 +812,23 @@ private fun Results(
             ) {
                 when (group) {
                     is ResultGroup.Titles -> itemsIndexed(group.cards, key = { _, card -> card.itemKey }) { index, card ->
-                        Poster(card, active(index), { onFocused(groupIndex, index) }, { onClick(groupIndex, index) })
+                        val at = groupIndex + firstGroup
+                        Poster(card, active(index), { onFocused(at, index) }, { onClick(at, index) })
                     }
                     is ResultGroup.Channels -> itemsIndexed(group.channels, key = { _, it -> it.channelKey }) { index, channel ->
                         ChannelResult(
                             channel = channel,
                             programme = onNow[channel.epgChannelId],
                             active = active(index),
-                            onFocused = { onFocused(groupIndex, index) },
-                            onClick = { onClick(groupIndex, index) },
+                            onFocused = { onFocused(groupIndex + firstGroup, index) },
+                            onClick = { onClick(groupIndex + firstGroup, index) },
                         )
                     }
                 }
             } }
             if (group is ResultGroup.Titles) {
                 ShelfCaption(
-                    card = rememberUpdatedState(group.cards.getOrNull(item).takeIf { isCurrent && focus.zone == SearchZone.LIST }),
+                    card = rememberUpdatedState(group.cards.getOrNull(item).takeIf { isCurrent && inGroups }),
                     row = rowState,
                     startPadding = SlateSize.edgeStart,
                     modifier = Modifier.padding(top = SlateSpace.s8),

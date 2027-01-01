@@ -196,6 +196,19 @@ class TasteScorer(val profile: TasteProfile, pool: List<VodItemEntity>) {
     fun isOutsideUsual(item: VodItemEntity): Boolean =
         strongGenres.isNotEmpty() && TasteProfile.genreIds(item).take(2).none { it in strongGenres }
 
+    /**
+     * [list] in the order it came, moved a little by taste: two titles swap only when they start within about a
+     * tenth of the list of each other. A thin profile, or a title [itemOf] doesn't know, changes nothing.
+     */
+    fun <T> nudged(list: List<T>, itemOf: (T) -> VodItemEntity?): List<T> {
+        if (profile.isThin) return list
+        val reach = NUDGE * list.size
+        return list.withIndex()
+            .map { (index, value) -> value to index - reach * (itemOf(value)?.let(::match) ?: 0f).coerceIn(-1f, 1f) }
+            .sortedBy { it.second }
+            .map { it.first }
+    }
+
     fun genre(id: Int): Float = genres[id] ?: 0f
 
     fun provider(bit: Long): Float = if (profile.isThin) 0f else providers[bit] ?: 0f
@@ -216,6 +229,7 @@ class TasteScorer(val profile: TasteProfile, pool: List<VodItemEntity>) {
 
     companion object {
         private const val STRONG_GENRES = 3
+        private const val NUDGE = 0.05f
 
         val NONE = TasteScorer(TasteProfile.NONE, emptyList())
 

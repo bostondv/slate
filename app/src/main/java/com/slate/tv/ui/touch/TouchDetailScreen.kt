@@ -72,6 +72,7 @@ import com.slate.tv.data.download.fraction
 import com.slate.tv.data.download.nextUnwatched
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.EpisodeModel
+import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.PersonKey
 import com.slate.tv.domain.ShelfCardStyle
@@ -149,6 +150,12 @@ fun TouchDetailScreen(env: TouchEnv, itemKey: String, onBack: () -> Unit, modifi
             }
         }
         loading = false
+    }
+
+    // The rest of "More like this" arrives after the page
+    var similar by remember(itemKey) { mutableStateOf<List<MediaCardModel>>(emptyList()) }
+    LaunchedEffect(itemKey, uiState.refreshNonce, detail?.relatedPlayable) {
+        similar = repository.moreLikeThis(itemKey, detail?.relatedPlayable ?: return@LaunchedEffect)
     }
 
     // Something was marked: show it in place, without moving the season or the chosen source
@@ -240,6 +247,7 @@ fun TouchDetailScreen(env: TouchEnv, itemKey: String, onBack: () -> Unit, modifi
         onPlayEpisode = { viewModel.playVod(card.itemKey, source, it) },
         onEpisodeMenu = { menuEpisode = it },
         modifier = modifier,
+        similar = similar,
     )
 
     val downloads = LocalDownloads.current
@@ -355,6 +363,8 @@ internal fun TouchDetailPage(
     onPlayEpisode: (EpisodeModel) -> Unit,
     onEpisodeMenu: (EpisodeModel) -> Unit,
     modifier: Modifier = Modifier,
+    /** Added to "More like this" after the title's own related titles. */
+    similar: List<MediaCardModel> = emptyList(),
 ) {
     val colors = SlateTheme.colors
     val card = model.card
@@ -384,9 +394,9 @@ internal fun TouchDetailPage(
     }
     fun LazyListScope.below() {
         if (faces.isNotEmpty()) item(key = "cast") { CastRow(faces) { onOpen(PersonKey.of(it)) } }
-        if (model.relatedPlayable.isNotEmpty()) {
+        if (model.relatedPlayable.isNotEmpty() || similar.isNotEmpty()) {
             item(key = "related") {
-                val row = remember(model.relatedPlayable) {
+                val row = remember(model.relatedPlayable, similar) {
                     ShelfRowModel(
                         id = "related",
                         title = "More like this",
@@ -394,7 +404,7 @@ internal fun TouchDetailPage(
                         accentHex = 0L,
                         sortCue = "",
                         cardStyle = ShelfCardStyle.POSTER_2_3,
-                        vodItems = model.relatedPlayable,
+                        vodItems = model.relatedPlayable + similar,
                     )
                 }
                 TouchFeedShelf(row = row, onOpen = onOpen, onPlayVod = onOpen, onPlayLive = {})

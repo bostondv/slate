@@ -58,6 +58,18 @@ interface SlateRepositoryContract {
     // Discovery & Row Engine
     suspend fun buildHomeFeed(): Pair<HeroStageModel?, List<ShelfRowModel>>
 
+    /**
+     * What "More like this" adds after [shown], the title's own related titles. Asked for separately so those
+     * never wait for it.
+     */
+    suspend fun moreLikeThis(itemKey: String, shown: List<MediaCardModel>): List<MediaCardModel> = emptyList()
+
+    /** "Picks for You" for movies and for series, for Search before anything is typed. */
+    suspend fun searchPicks(): List<ShelfRowModel> = emptyList()
+
+    /** A catalogue grid's "Recommended" order: [cards] as they came, moved a little by taste. */
+    suspend fun recommendedOrder(cards: List<MediaCardModel>): List<MediaCardModel> = cards
+
     /** "Reset recommendations": the active profile's history, saves and votes so far stop shaping what is suggested. */
     suspend fun resetRecommendations() {}
 

@@ -64,6 +64,7 @@ import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.SearchResultsModel
+import com.slate.tv.domain.ShelfRowModel
 import com.slate.tv.ui.components.LocalCardMenu
 import com.slate.tv.ui.components.formatRuntime
 import com.slate.tv.ui.screens.SEARCH_DEBOUNCE_MS
@@ -93,6 +94,7 @@ fun TouchSearchScreen(env: TouchEnv, onBack: () -> Unit, modifier: Modifier = Mo
     var results by remember { mutableStateOf(SearchResultsModel()) }
     var onNow by remember { mutableStateOf<Map<String, GuideProgrammeModel>>(emptyMap()) }
     var history by remember { mutableStateOf<List<String>>(emptyList()) }
+    var picks by remember { mutableStateOf<List<ShelfRowModel>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var voiceMessage by remember { mutableStateOf<String?>(null) }
@@ -128,6 +130,8 @@ fun TouchSearchScreen(env: TouchEnv, onBack: () -> Unit, modifier: Modifier = Mo
     }
 
     LaunchedEffect(Unit) { history = repository.getSearchHistory() }
+    val nonce = env.viewModel.uiState.collectAsState().value.refreshNonce
+    LaunchedEffect(nonce) { picks = repository.searchPicks() }
     // The keyboard is for a new search, not for coming back to one
     LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
 
@@ -180,6 +184,8 @@ fun TouchSearchScreen(env: TouchEnv, onBack: () -> Unit, modifier: Modifier = Mo
             results = results,
             onNow = onNow,
             history = history,
+            picks = picks,
+            onPlayVod = { env.viewModel.playVod(it) },
             onOpen = {
                 focusManager.clearFocus()
                 record(query)
@@ -262,6 +268,9 @@ internal fun TouchSearchContent(
     onRun: (String) -> Unit,
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Shown under the recent searches before anything is typed. */
+    picks: List<ShelfRowModel> = emptyList(),
+    onPlayVod: (itemKey: String) -> Unit = {},
 ) {
     val tablet = LocalFormFactor.current == FormFactor.TABLET
     val listState = rememberLazyListState()
@@ -292,12 +301,22 @@ internal fun TouchSearchContent(
         }
     }
 
+    fun LazyListScope.picks() {
+        items(picks, key = { it.id }) { row ->
+            TouchFeedShelf(row = row, onOpen = onOpen, onPlayVod = onPlayVod, onPlayLive = onPlayLive)
+        }
+    }
+
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = keyboard + SlateSpace.s24)) {
             when (state) {
-                SearchContentState.EmptyHistory -> item { Hint("Find movies, series and live channels.") }
-                SearchContentState.History -> recent()
+                SearchContentState.EmptyHistory ->
+                    if (picks.isEmpty()) item { Hint("Find movies, series and live channels.") } else picks()
+                SearchContentState.History -> {
+                    recent()
+                    picks()
+                }
                 SearchContentState.TooShort -> item { Hint("Keep typing.") }
                 SearchContentState.Loading -> item { TouchLoading(Modifier.fillMaxWidth().heightIn(min = 120.dp)) }
                 is SearchContentState.Error -> item { Hint(state.message) }

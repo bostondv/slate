@@ -216,7 +216,9 @@ private fun Browse(env: TouchEnv, mediaType: MediaType, tab: CatalogSubTab, relo
         if (tab == CatalogSubTab.PROVIDERS) {
             Service(env, mediaType, ProviderBits.MAJOR_PROVIDERS.first { it.id == selectedKey }, reload, nonce, grid)
         } else {
-            Grid(env, mediaType, shown?.takeIf { it.first == selectedKey }?.second, grid)
+            // A folder keeps the playlist's own order
+            val cards = shown?.takeIf { it.first == selectedKey }?.second
+            Grid(env, mediaType, cards, grid, byTaste = tab != CatalogSubTab.FOLDERS)
         }
     }
 
@@ -290,7 +292,14 @@ private fun PickRow(label: String, picked: Boolean, onClick: () -> Unit) {
 
 /** How many there are and the order they are in, over the posters. Null [cards] is still loading. */
 @Composable
-private fun Grid(env: TouchEnv, mediaType: MediaType, cards: List<MediaCardModel>?, state: LazyGridState) {
+private fun Grid(
+    env: TouchEnv,
+    mediaType: MediaType,
+    cards: List<MediaCardModel>?,
+    state: LazyGridState,
+    /** Whether "Recommended" leans on the profile's taste. */
+    byTaste: Boolean = true,
+) {
     if (cards == null) {
         TouchLoading(Modifier.fillMaxSize())
         return
@@ -302,7 +311,14 @@ private fun Grid(env: TouchEnv, mediaType: MediaType, cards: List<MediaCardModel
     val colors = SlateTheme.colors
     var sort by rememberTab("touch_catalog_sort", CatalogSort.NEWEST)
     var sorting by rememberSaveable { mutableStateOf(false) }
-    val sorted = remember(cards, sort) { sortCards(cards, sort) }
+    val nudge = byTaste && sort == CatalogSort.PLAYLIST
+    val nonce = env.viewModel.uiState.collectAsState().value.refreshNonce
+    // Null until taste has been applied, so the posters don't jump once they are up
+    var recommended by remember(cards) { mutableStateOf<List<MediaCardModel>?>(null) }
+    LaunchedEffect(cards, nudge, nonce) {
+        if (nudge) recommended = env.repository.recommendedOrder(cards)
+    }
+    val sorted = remember(cards, sort, recommended) { if (nudge) recommended else sortCards(cards, sort) }
     val noun = when {
         mediaType == MediaType.SERIES -> "series"
         cards.size == 1 -> "movie"
@@ -322,7 +338,11 @@ private fun Grid(env: TouchEnv, mediaType: MediaType, cards: List<MediaCardModel
                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = colors.inkPrimary, modifier = Modifier.size(20.dp))
             }
         }
-        TouchPosterGrid(sorted, onOpen = { env.viewModel.openDetail(it.itemKey) }, modifier = Modifier.weight(1f), state = state)
+        if (sorted == null) {
+            TouchLoading(Modifier.weight(1f).fillMaxWidth())
+        } else {
+            TouchPosterGrid(sorted, onOpen = { env.viewModel.openDetail(it.itemKey) }, modifier = Modifier.weight(1f), state = state)
+        }
     }
     if (sorting) {
         TouchMenuSheet(
