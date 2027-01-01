@@ -1223,14 +1223,21 @@ def _enrich_candidate(client: TmdbClient, entry: Dict[str, Any], mode: str) -> O
     )
 
 
-def serialize_snapshot(items: List[Dict[str, Any]], generated_at_ms: int) -> bytes:
+def serialize_snapshot(
+    items: List[Dict[str, Any]],
+    generated_at_ms: int,
+    tags: Optional[Sequence[str]] = None,
+) -> bytes:
     """Serialize the catalog snapshot payload to compact UTF-8 JSON bytes."""
-    payload = {
+    payload: Dict[str, Any] = {
         "version": SCHEMA_VERSION,
         "generated_at_ms": generated_at_ms,
         "count": len(items),
-        "items": items,
     }
+    # Put the shared tag list before `items` so streaming readers resolve indices in a single pass.
+    if tags:
+        payload["tags"] = list(tags)
+    payload["items"] = items
     return json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
@@ -1242,10 +1249,11 @@ def write_snapshot_artifacts(
     generated_at_ms: Optional[int] = None,
     copy_android_seed: bool = False,
     android_seed_path: Optional[Path] = None,
+    tags: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Write gzipped catalog snapshot, manifest.json, and optional Android seed copy."""
     ts_ms = generated_at_ms if generated_at_ms is not None else int(time.time() * 1000)
-    raw_bytes = serialize_snapshot(items, ts_ms)
+    raw_bytes = serialize_snapshot(items, ts_ms, tags=tags)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     gz_bytes = gzip.compress(raw_bytes, compresslevel=9)

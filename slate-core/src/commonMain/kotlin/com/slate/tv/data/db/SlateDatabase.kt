@@ -45,7 +45,7 @@ import com.slate.tv.platform.currentTimeMillis
         DownloadEntity::class,
         TastePicksEntity::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2, spec = SlateDatabase.Migration1To2::class),
@@ -63,6 +63,7 @@ import com.slate.tv.platform.currentTimeMillis
         AutoMigration(from = 13, to = 14),
         AutoMigration(from = 14, to = 15),
         AutoMigration(from = 15, to = 16),
+        AutoMigration(from = 16, to = 17),
     ],
 )
 @ConstructedBy(SlateDatabaseConstructor::class)

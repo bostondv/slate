@@ -54,6 +54,24 @@ class TvdbCatalogueTest {
         val matrix = read().first()
         assertEquals("Keanu Reeves, Carrie-Anne Moss", matrix.castCsv)
         assertEquals("tt0133093", matrix.imdbId)
+        assertEquals("", matrix.tagsCsv)
+    }
+
+    @Test
+    fun `content tags resolve from the shared list and stay empty when absent`() = runBlocking {
+        val withTags = """
+            {"version":1,"tags":["heist","time travel","small town"],"items":[
+            {"id":603,"t":"M","ti":"The Matrix","nt":"matrix","rd":"1999-03-31","ld":"1999-03-31","y":1999,"rt":136,"p":30.1,"va":0,"vc":9000,
+             "g":[28,878],"pm":0,"mm":0,"c":"R","pp":"$ART/m_t.jpg","bp":"$ART/m.jpg","ov":"A hacker.","ca":"","im":"tt0133093","rec":[604],"tg":[0,2,99]},
+            {"id":1000000169,"t":"S","ti":"Little Known","nt":"little known","rd":"2020-01-01","ld":"2021-01-01","y":2020,"rt":50,"p":2,"va":0,"vc":60,
+             "g":[18],"pm":0,"mm":0,"c":"","pp":"$ART/l_t.jpg","bp":"","ov":"","ca":"","im":"","rec":[]}]}
+        """.trimIndent()
+        val rows = ArrayList<TmdbCatalogEntity>()
+        TmdbSnapshotClient(h.context).parseSnapshotStream(withTags.byteInputStream()) { rows += it }
+        assertEquals(listOf("heist,small town", ""), rows.map { it.tagsCsv })
+        val copy = RawProviderVodEntry("1", "MOVIE", "The Matrix (1999)", "mp4", "http://x/1.mp4", "", "1", "Movies", providerRating = 8.2f)
+        val matched = CatalogMatcher(rows).matchAndCollapse(playlistId = 1L, entries = listOf(copy), preferredLanguage = "EN").items.single()
+        assertEquals("heist,small town", matched.tagsCsv)
     }
 
     @Test

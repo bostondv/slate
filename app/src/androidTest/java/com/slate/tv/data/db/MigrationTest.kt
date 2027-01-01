@@ -97,4 +97,25 @@ class MigrationTest {
             db.query("SELECT * FROM taste_picks").use { assertEquals(0, it.count) }
         }
     }
+
+    @Test
+    fun v16ToV17AddsTagsCsvAndKeepsCatalogueAndVodRows() = runTest {
+        helper.createDatabase(dbName, 16).apply {
+            execSQL(
+                "INSERT INTO tmdb_catalog (tmdbId, mediaType, canonicalTitle, normalizedTitle, releaseDate, latestReleaseDate, " +
+                    "releaseYear, runtime, popularity, voteAverage, voteCount, genreIdsCsv, providerMask, microGenreMask, " +
+                    "certification, posterPath, backdropPath, recommendedIdsCsv, overview, castCsv, detailFetchedAtMs, imdbId) " +
+                    "VALUES (603, 'MOVIE', 'The Matrix', 'matrix', '1999-03-31', '1999-03-31', 1999, 136, 30.0, 0.0, 9000, " +
+                    "'28,878', 0, 0, 'R', '', '', '604', '', '', 0, 'tt0133093')",
+            )
+            close()
+        }
+        helper.runMigrationsAndValidate(dbName, 17, true).use { db ->
+            db.query("SELECT tagsCsv FROM tmdb_catalog WHERE tmdbId = 603").use {
+                assertTrue(it.moveToFirst())
+                assertEquals("", it.getString(0))
+            }
+            db.query("SELECT tagsCsv FROM vod_items").use { assertEquals(0, it.count) }
+        }
+    }
 }

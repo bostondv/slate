@@ -17,13 +17,14 @@ class SimilarTitlesTest {
         votes: Int = 500,
         rating: Float = 7f,
         type: String = "MOVIE",
+        tags: String = "",
     ) = VodItemEntity(
         itemKey = "$type:tmdb:$id", playlistId = 1, mediaType = type, tmdbId = id, matchConfidence = 2,
         title = "Title $id", normalizedTitle = "title $id", releaseYear = 2015, releaseDate = "2015-01-01",
         latestReleaseDate = "2015-01-01", categoryId = "", categoryName = "", posterUrl = "", backdropUrl = "",
         voteAverage = rating, voteCount = votes, popularity = 10f, runtime = 100, genreIdsCsv = genres,
         providerMask = 0, microGenreMask = 0, recommendedIdsCsv = recs, bestSourceId = "", bestQualityLabel = "",
-        sourceCount = 1, allSourcesAreCam = false, qualityScore = 0f, addedEpochSec = 0,
+        sourceCount = 1, allSourcesAreCam = false, qualityScore = 0f, addedEpochSec = 0, tagsCsv = tags,
     )
 
     private fun scorerFor(liked: List<VodItemEntity>, pool: List<VodItemEntity>) = TasteScorer(
@@ -98,5 +99,18 @@ class SimilarTitlesTest {
         assertEquals(items.toSet(), nudged.toSet())
         assertTrue(nudged != items)
         nudged.forEachIndexed { index, item -> assertTrue(kotlin.math.abs(items.indexOf(item) - index) <= 10) }
+    }
+
+    @Test
+    fun tagsLiftTheClosestMatchAmongTitlesSharingTheSameGenres() {
+        val title = vod(1, "80,53", tags = "heist,small town")
+        // Many crime thrillers with higher ratings share only the genres.
+        val genericPeers = (2..10).map { vod(it, "80,53", rating = 9f, votes = 5000) }
+        val tagMatch = vod(11, "80,53", rating = 6.5f, votes = 300, tags = "heist,small town")
+        val partialMatch = vod(12, "80,53", rating = 6.5f, votes = 300, tags = "heist,espionage")
+        val pool = listOf(title) + genericPeers + listOf(partialMatch, tagMatch)
+        val result = added(title, pool)
+        assertEquals(11, result[0])
+        assertEquals(12, result[1])
     }
 }

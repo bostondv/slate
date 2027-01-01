@@ -70,6 +70,39 @@ NEW_TITLE_RANK_STEP = 15
 # Similar titles: how many of the cast count as leads, and how many titles may share a tag before it says too little.
 LEAD_ACTORS = 4
 COMMON_TRAIT = 400
+# Exported content tags per title: rarest useful tags pointing into one shared list in the snapshot file.
+MAX_TITLE_TAGS = 5
+MIN_TAG_TITLES = 2
+MAX_TAG_TITLES = COMMON_TRAIT
+
+# Tags that describe format, awards, release metadata, or broad genres rather than what a title is about.
+USELESS_TAGS = frozenset({
+    "based on a book", "based on a novel", "based on a comic", "based on a comic book",
+    "based on a true story", "based on a video game", "based on a play", "based on a podcast",
+    "based on a tv series", "based on a movie", "based on a true event", "based on a magazine article",
+    "based on a newspaper article", "based on a short story", "based on a song", "based on a manga",
+    "based on a webcomic", "based on a radio program", "biography fiction", "biography non fiction",
+    "adaptation", "remake", "reboot", "sequel", "prequel", "spin off", "spinoff", "miniseries",
+    "mini series", "limited series", "anthology", "docuseries", "standalone", "franchise", "original",
+    "feature film", "short film", "tv movie", "made for tv", "direct to video", "live action",
+    "black and white", "found footage", "silent film", "musical", "animated", "animation", "anime",
+    "cgi", "stop motion",
+    "critically acclaimed", "award winner", "oscar winner", "emmy winner", "golden globe winner",
+    "cult classic", "classic", "underrated", "overrated", "banned", "controversial", "popular",
+    "fan favorite", "acclaimed", "box office hit", "blockbuster", "flop", "sleeper hit",
+    "aftercreditsstinger", "duringcreditsstinger", "no dialogue", "narrator", "voice over",
+    "breaking the fourth wall", "nonlinear timeline", "multiple storylines", "twist ending",
+    "cliffhanger", "open ending", "happy ending", "sad ending", "bittersweet ending",
+    "ensemble cast", "all star cast", "one man show", "two hander", "single location",
+    "bottle episode", "crossover", "holiday special", "pilot", "finale", "remastered",
+    "director's cut", "extended cut", "unrated", "censored", "uncensored",
+    "drama", "comedy", "action", "adventure", "thriller", "horror", "romance", "crime",
+    "mystery", "fantasy", "science fiction", "sci fi", "documentary", "family", "children",
+    "kids", "adult", "mature", "teen", "young adult", "dark", "lighthearted", "funny",
+    "scary", "sad", "happy", "emotional", "intense", "suspenseful", "exciting", "entertaining",
+    "interesting", "boring", "slow", "fast paced", "serious", "silly", "weird", "strange",
+    "unique", "realistic", "surreal",
+})
 
 # TheTVDB genre name to the TMDB genre ids the app's genre filters and rows use.
 MOVIE_GENRES: Dict[str, Tuple[int, ...]] = {
@@ -411,6 +444,62 @@ def similar_titles(facts_by_id: Dict[int, Dict[str, Any]], limit: int = MAX_RECO
     return result
 
 
+def _is_useful_tag(tag: str) -> bool:
+    return (
+        len(tag) >= 2
+        and tag not in USELESS_TAGS
+        and tag not in MOVIE_GENRES
+        and tag not in SERIES_GENRES
+    )
+
+
+def attach_tags(
+    items: Sequence[Dict[str, Any]],
+    raw_tags_by_item: Dict[Tuple[str, int], Sequence[str]],
+    max_per_title: int = MAX_TITLE_TAGS,
+    min_titles: int = MIN_TAG_TITLES,
+    max_titles: int = MAX_TAG_TITLES,
+) -> List[str]:
+    """Attach each title's rarest useful tags as indices into one shared tag list.
+
+    Mutates items in place by adding optional `tg` (omitted when empty). Does not touch `rec`.
+    Returns the shared tag list ordered most-frequently-used first so common tags get the smallest indices.
+    """
+    counts: Dict[str, int] = {}
+    cleaned: Dict[Tuple[str, int], List[str]] = {}
+    for item in items:
+        key = (item["t"], item["id"])
+        tags = sorted({tag for tag in (_key(t) for t in raw_tags_by_item.get(key, ())) if _is_useful_tag(tag)})
+        if tags:
+            cleaned[key] = tags
+            for tag in tags:
+                counts[tag] = counts.get(tag, 0) + 1
+
+    eligible = {tag for tag, count in counts.items() if min_titles <= count <= max_titles}
+    if not eligible:
+        return []
+
+    chosen_by_key: Dict[Tuple[str, int], List[str]] = {}
+    used_counts: Dict[str, int] = {}
+    for key, tags in cleaned.items():
+        picked = sorted(
+            (tag for tag in tags if tag in eligible),
+            key=lambda tag: (counts[tag], tag),
+        )[:max_per_title]
+        if picked:
+            chosen_by_key[key] = picked
+            for tag in picked:
+                used_counts[tag] = used_counts.get(tag, 0) + 1
+
+    tag_list = sorted(used_counts, key=lambda tag: (-used_counts[tag], tag))
+    tag_index = {tag: idx for idx, tag in enumerate(tag_list)}
+    for item in items:
+        picked = chosen_by_key.get((item["t"], item["id"]))
+        if picked:
+            item["tg"] = sorted(tag_index[tag] for tag in picked)
+    return tag_list
+
+
 def assemble(media_type: str, ranked: Iterable[Dict[str, Any]], today: date) -> List[Dict[str, Any]]:
     """Rows for one media type from facts in popularity order, each linked to its franchise, then to similar titles."""
     items: Dict[int, Dict[str, Any]] = {}
@@ -514,6 +603,7 @@ def build(
     items: List[Dict[str, Any]] = []
     # For the extras file: what each catalogue title and each not yet out was built from
     listed: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    raw_tags_by_item: Dict[Tuple[str, int], List[str]] = {}
     coming: List[Tuple[str, Dict[str, Any]]] = []
     today = date.today()
 
@@ -541,8 +631,10 @@ def build(
             found = [record for record in records if record]
             rows = assemble(media_type, found, today)
             items += rows
+            by_id = {title_id(record): record for record in reversed(found)}
+            for row in rows:
+                raw_tags_by_item[(media_type, row["id"])] = by_id[row["id"]].get("tags", [])
             if extras_path or ids_path:
-                by_id = {title_id(record): record for record in reversed(found)}
                 listed.update({(media_type, row["id"]): by_id[row["id"]] for row in rows})
             if extras_path:
                 # Most of these aren't popular enough for the catalogue yet. One that fails to load is only left out.
@@ -602,8 +694,10 @@ def build(
         except Exception as error:
             print(f"[motn] failed (non-fatal): {type(error).__name__}: {error}", file=sys.stderr)
     items.sort(key=lambda item: (-item["p"], -item["vc"], item["t"], item["id"]))
+    tag_list = attach_tags(items, raw_tags_by_item)
     manifest = write_snapshot_artifacts(
         items=items, out_path=out_path, mode=mode, copy_android_seed=copy_android_seed, android_seed_path=SEED_PATH,
+        tags=tag_list or None,
     )
     if ids_path:
         tvdb_extras.write_series_ids(ids_path, listed)

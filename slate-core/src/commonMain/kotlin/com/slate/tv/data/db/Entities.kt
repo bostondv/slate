@@ -71,6 +71,8 @@ data class TmdbCatalogEntity(
     val detailFetchedAtMs: Long = 0,
     /** From TheTVDB's catalogue, for Skip intro. Empty with TMDB, which is asked for it when needed. */
     @ColumnInfo(defaultValue = "''") val imdbId: String = "",
+    /** Comma-separated content tags from TheTVDB's catalogue (empty for TMDB). */
+    @ColumnInfo(defaultValue = "''") val tagsCsv: String = "",
 )
 
 /**
@@ -117,6 +119,8 @@ data class VodItemEntity(
     val addedEpochSec: Long,
     /** US MPAA / TV rating from the TMDB snapshot ("PG-13", "TV-Y"); "" when unknown. */
     @ColumnInfo(defaultValue = "''") val certification: String = "",
+    /** Comma-separated content tags from TheTVDB's catalogue (empty for TMDB). */
+    @ColumnInfo(defaultValue = "''") val tagsCsv: String = "",
 )
 
 @Entity(

@@ -14,6 +14,7 @@ Slate matches a playlist against a file of film and series details. Two builders
 | US age rating (Kids shows only rated titles) | Most films | About a quarter of films |
 | Weekly chart | Yes | No: rows say "Popular" instead of "Trending" |
 | Related titles | TMDB's recommendations | The rest of the franchise, then titles sharing tags, leads and genres |
+| Content tags | Not included | Up to 5 rarest useful tags per title (`tg` indices into top-level `tags`, added before `items`) |
 | Cast and description | Looked up when a title opens | In the file |
 
 ## Build TheTVDB's file

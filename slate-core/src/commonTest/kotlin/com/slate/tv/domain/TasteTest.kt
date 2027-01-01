@@ -32,6 +32,7 @@ class TasteTest {
         recs: String = "",
         certification: String = "PG-13",
         mood: Long = 0L,
+        tags: String = "",
     ) = VodItemEntity(
         itemKey = "$type:tmdb:$id", playlistId = 1, mediaType = type, tmdbId = id, matchConfidence = 2,
         title = "Title $id", normalizedTitle = "title $id", releaseYear = released.take(4).toInt(),
@@ -40,6 +41,7 @@ class TasteTest {
         runtime = 100, genreIdsCsv = genres, providerMask = ProviderBits.NETFLIX, microGenreMask = mood,
         recommendedIdsCsv = recs, bestSourceId = "1:$id", bestQualityLabel = "1080p", sourceCount = 1,
         allSourcesAreCam = false, qualityScore = rating, addedEpochSec = 0, certification = certification,
+        tagsCsv = tags,
     )
 
     /** 30 crime thrillers, 30 comedies, 30 dramas. */
@@ -271,4 +273,15 @@ class TasteTest {
 
     private fun assertNoThreeTaste(rows: List<ShelfRowModel>) =
         assertTrue(rows.windowed(3).none { three -> three.all(TasteShelves::isTaste) }, rows.map { it.id }.toString())
+
+    @Test
+    fun `rare content tags outweigh common ones in the taste profile`() {
+        val pool = (1..30).map { vod(it, "18", tags = "common") } +
+            vod(31, "18", tags = "common,heist") +
+            vod(32, "18", tags = "common,heist") +
+            vod(33, "18", tags = "heist")
+        val scorer = TasteScorer(profile(votes = listOf(up(31), up(32), up(1)), items = pool), pool)
+        assertTrue(scorer.tag("heist") > scorer.tag("common"))
+        assertTrue(scorer.match(pool[32]) > scorer.match(pool[0]))
+    }
 }

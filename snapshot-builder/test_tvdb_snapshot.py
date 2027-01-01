@@ -208,5 +208,113 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(load_api_key("TVDB_API_KEY", env), "two")
 
 
+class TagTests(unittest.TestCase):
+    def test_selects_rarest_useful_tags_and_skips_noise_singletons_and_common_ones(self):
+        items = [{"t": "M", "id": i, "rec": []} for i in range(1, 7)]
+        raw = {
+            ("M", 1): [
+                "heist", "time travel", "small town", "espionage", "courtroom", "outer space",
+                "only one title", "based on a book", "critically acclaimed", "drama", "too common", "x",
+            ],
+            ("M", 2): ["heist", "time travel", "small town", "espionage", "courtroom", "outer space", "too common"],
+            ("M", 3): ["time travel", "small town", "espionage", "courtroom", "outer space", "too common"],
+            ("M", 4): ["small town", "espionage", "courtroom", "outer space", "too common"],
+            ("M", 5): ["espionage", "courtroom", "outer space", "too common"],
+            ("M", 6): ["too common"],
+        }
+        # Set max_titles=5 so "too common" (6 titles) is dropped while the others stay.
+        tag_list = tvdb.attach_tags(items, raw, max_per_title=5, min_titles=2, max_titles=5)
+        self.assertNotIn("only one title", tag_list)
+        self.assertNotIn("based on a book", tag_list)
+        self.assertNotIn("critically acclaimed", tag_list)
+        self.assertNotIn("drama", tag_list)
+        self.assertNotIn("too common", tag_list)
+        self.assertNotIn("x", tag_list)
+        # Item 1 had 6 eligible tags; it keeps the 5 rarest (dropping "outer space", count=5).
+        picked_1 = {tag_list[i] for i in items[0]["tg"]}
+        self.assertEqual(picked_1, {"heist", "time travel", "small town", "espionage", "courtroom"})
+        self.assertEqual(len(items[0]["tg"]), 5)
+        # Item 6 had only the too-common tag, so `tg` is omitted.
+        self.assertNotIn("tg", items[5])
+        # Every index points to a valid entry in the shared list.
+        for row in items:
+            for idx in row.get("tg", []):
+                self.assertIn(idx, range(len(tag_list)))
+
+    def test_rec_list_is_unchanged_when_tags_are_attached(self):
+        def facts(tvdb_id, tmdb, title, tags, lists=()):
+            return tvdb.trim_record("M", movie(
+                id=tvdb_id, name=title, translations={},
+                tagOptions=[{"name": t} for t in tags],
+                lists=[{"id": x, "isOfficial": True} for x in lists],
+                remoteIds=[{"id": tmdb, "sourceName": "TheMovieDB.com"}],
+            ), TYPES)
+
+        source = [
+            facts(1, "1", "One", ["heist", "time travel"], lists=[99]),
+            facts(2, "2", "Two", ["heist", "time travel"]),
+            facts(3, "3", "Three", ["heist"]),
+            facts(4, "4", "Four", ["time travel"], lists=[99]),
+        ]
+        before = tvdb.assemble("M", source, TODAY)
+        expected_recs = {row["id"]: list(row["rec"]) for row in before}
+        after = tvdb.assemble("M", source, TODAY)
+        raw_tags = {("M", int(f["tmdb"])): f["tags"] for f in source}
+        tag_list = tvdb.attach_tags(after, raw_tags)
+        self.assertTrue(tag_list)
+        self.assertEqual({row["id"]: row["rec"] for row in after}, expected_recs)
+
+    def test_tags_appear_before_items_and_preserve_additive_format(self):
+        items = [{"id": 1, "t": "M", "ti": "A", "nt": "a", "rd": "2020-01-01", "ld": "2020-01-01",
+                  "y": 2020, "rt": 90, "p": 10.0, "va": 0, "vc": 100, "g": [18], "pm": 0, "mm": 0,
+                  "c": "", "pp": "p", "bp": "", "ov": "", "ca": "", "im": "", "rec": [2]},
+                 {"id": 2, "t": "M", "ti": "B", "nt": "b", "rd": "2020-01-01", "ld": "2020-01-01",
+                  "y": 2020, "rt": 90, "p": 9.0, "va": 0, "vc": 90, "g": [18], "pm": 0, "mm": 0,
+                  "c": "", "pp": "p", "bp": "", "ov": "", "ca": "", "im": "", "rec": [1]}]
+        raw = {("M", 1): ["heist", "small town"], ("M", 2): ["heist", "small town"]}
+        tag_list = tvdb.attach_tags(items, raw)
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "catalog.json.gz"
+            manifest = tvdb.write_snapshot_artifacts(items=items, out_path=out, mode="quick", tags=tag_list)
+            raw_json = gzip.decompress(out.read_bytes()).decode("utf-8")
+            self.assertLess(raw_json.index('"tags"'), raw_json.index('"items"'))
+            payload = json.loads(raw_json)
+            self.assertEqual(payload["version"], 1)
+            self.assertEqual(payload["count"], 2)
+            self.assertEqual(payload["tags"], tag_list)
+            self.assertEqual(manifest["count"], 2)
+            # Without tags (TMDB path), the `tags` key is omitted entirely.
+            out_plain = Path(folder) / "plain.json.gz"
+            tvdb.write_snapshot_artifacts(items=items, out_path=out_plain, mode="quick")
+            self.assertNotIn('"tags"', gzip.decompress(out_plain.read_bytes()).decode("utf-8"))
+
+    def test_compressed_tag_overhead_stays_under_one_mb_on_full_scale(self):
+        # 19,000 titles, 5 tags each from a 2,500-tag shared list (realistic full TheTVDB scale).
+        tag_pool = [f"theme word {i}" for i in range(2500)]
+        base_items = [
+            {"id": i, "t": "M" if i <= 12000 else "S", "ti": f"Title {i}", "nt": f"title {i}",
+             "rd": "2020-01-01", "ld": "2020-01-01", "y": 2020, "rt": 100, "p": float(20000 - i),
+             "va": 0, "vc": 500, "g": [18, 53], "pm": 0, "mm": 0, "c": "PG-13",
+             "pp": f"https://artworks.thetvdb.com/banners/posters/{i}.jpg",
+             "bp": f"https://artworks.thetvdb.com/banners/bg/{i}.jpg",
+             "ov": "A story about people.", "ca": "Actor One, Actor Two", "im": f"tt{i:07d}",
+             "rec": [i + 1, i + 2]}
+            for i in range(1, 19001)
+        ]
+        tagged_items = [dict(item) for item in base_items]
+        raw = {
+            (item["t"], item["id"]): [tag_pool[(item["id"] * 37 + k * 53) % len(tag_pool)] for k in range(5)]
+            for item in tagged_items
+        }
+        tag_list = tvdb.attach_tags(tagged_items, raw)
+        with tempfile.TemporaryDirectory() as folder:
+            before = Path(folder) / "before.json.gz"
+            after = Path(folder) / "after.json.gz"
+            tvdb.write_snapshot_artifacts(items=base_items, out_path=before, mode="full")
+            tvdb.write_snapshot_artifacts(items=tagged_items, out_path=after, mode="full", tags=tag_list)
+            added = after.stat().st_size - before.stat().st_size
+            self.assertLess(added, 1_000_000, f"tag overhead {added} bytes exceeds 1 MB")
+
+
 if __name__ == "__main__":
     unittest.main()

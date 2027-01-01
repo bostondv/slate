@@ -286,6 +286,7 @@ class CatalogMatcher(
                     microGenreMask = catalog.microGenreMask,
                     recommendedIdsCsv = catalog.recommendedIdsCsv,
                     certification = catalog.certification,
+                    tagsCsv = catalog.tagsCsv,
                     bestSourceId = bestSource.sourceId,
                     bestQualityLabel = bestSource.qualityLabel,
                     sourceCount = rankedSources.size,

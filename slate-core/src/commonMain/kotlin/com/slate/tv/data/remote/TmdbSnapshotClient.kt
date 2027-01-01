@@ -98,23 +98,25 @@ class TmdbSnapshotClient(
         onBatch: suspend (List<TmdbCatalogEntity>) -> Unit,
     ): Int {
         var totalCount = 0
+        var tagNames: List<String> = emptyList()
         JsonReader(rawStream.gunzipIfNeeded()).use { reader ->
             when (reader.peek()) {
                 JsonToken.BEGIN_ARRAY -> {
-                    totalCount += readCatalogArray(reader, defaultMediaType = null, batchSize, onBatch)
+                    totalCount += readCatalogArray(reader, defaultMediaType = null, tagNames, batchSize, onBatch)
                 }
                 JsonToken.BEGIN_OBJECT -> {
                     reader.beginObject()
                     while (reader.hasNext()) {
                         when (reader.nextName()) {
+                            "tags" -> tagNames = reader.readStringListSafe()
                             "items", "catalog", "entries" -> {
-                                totalCount += readCatalogArray(reader, defaultMediaType = null, batchSize, onBatch)
+                                totalCount += readCatalogArray(reader, defaultMediaType = null, tagNames, batchSize, onBatch)
                             }
                             "movies" -> {
-                                totalCount += readCatalogArray(reader, defaultMediaType = "MOVIE", batchSize, onBatch)
+                                totalCount += readCatalogArray(reader, defaultMediaType = "MOVIE", tagNames, batchSize, onBatch)
                             }
                             "series", "tv" -> {
-                                totalCount += readCatalogArray(reader, defaultMediaType = "SERIES", batchSize, onBatch)
+                                totalCount += readCatalogArray(reader, defaultMediaType = "SERIES", tagNames, batchSize, onBatch)
                             }
                             else -> reader.skipValue()
                         }
@@ -198,6 +200,7 @@ class TmdbSnapshotClient(
     private suspend fun readCatalogArray(
         reader: JsonReader,
         defaultMediaType: String?,
+        tagNames: List<String>,
         batchSize: Int,
         onBatch: suspend (List<TmdbCatalogEntity>) -> Unit,
     ): Int {
@@ -213,7 +216,7 @@ class TmdbSnapshotClient(
                 reader.skipValue()
                 continue
             }
-            val entity = readCatalogObject(reader, defaultMediaType)
+            val entity = readCatalogObject(reader, defaultMediaType, tagNames)
             if (entity != null) {
                 batch.add(entity)
                 total++
@@ -233,6 +236,7 @@ class TmdbSnapshotClient(
     private fun readCatalogObject(
         reader: JsonReader,
         defaultMediaType: String?,
+        tagNames: List<String>,
     ): TmdbCatalogEntity? {
         var tmdbId = 0
         var mediaType = defaultMediaType ?: "MOVIE"
@@ -255,6 +259,7 @@ class TmdbSnapshotClient(
         var overview = ""
         var castCsv = ""
         var imdbId = ""
+        var tagsCsv = ""
 
         reader.beginObject()
         while (reader.hasNext()) {
@@ -297,6 +302,7 @@ class TmdbSnapshotClient(
                 "overview", "ov" -> overview = reader.readStringSafe()
                 "ca" -> castCsv = reader.readStringSafe()
                 "im" -> imdbId = reader.readStringSafe()
+                "tg" -> tagsCsv = reader.readTagCsvSafe(tagNames)
                 else -> reader.skipValue()
             }
         }
@@ -336,6 +342,7 @@ class TmdbSnapshotClient(
             overview = overview,
             castCsv = castCsv,
             imdbId = imdbId,
+            tagsCsv = tagsCsv,
         )
     }
 
@@ -478,4 +485,44 @@ private fun JsonReader.readIntCsvSafe(): String {
             ""
         }
     }
+}
+
+private fun JsonReader.readStringListSafe(): List<String> {
+    if (peek() != JsonToken.BEGIN_ARRAY) {
+        skipValue()
+        return emptyList()
+    }
+    val list = ArrayList<String>()
+    beginArray()
+    while (hasNext()) {
+        list.add(readStringSafe())
+    }
+    endArray()
+    return list
+}
+
+private fun JsonReader.readTagCsvSafe(tagNames: List<String>): String {
+    if (peek() != JsonToken.BEGIN_ARRAY || tagNames.isEmpty()) {
+        skipValue()
+        return ""
+    }
+    val sb = StringBuilder()
+    beginArray()
+    while (hasNext()) {
+        val index = when (peek()) {
+            JsonToken.NUMBER -> runCatching { nextInt() }.getOrDefault(-1)
+            JsonToken.STRING -> nextString().trim().toIntOrNull() ?: -1
+            else -> {
+                skipValue()
+                -1
+            }
+        }
+        val tag = tagNames.getOrNull(index)?.trim().orEmpty()
+        if (tag.isNotEmpty()) {
+            if (sb.isNotEmpty()) sb.append(',')
+            sb.append(tag)
+        }
+    }
+    endArray()
+    return sb.toString()
 }

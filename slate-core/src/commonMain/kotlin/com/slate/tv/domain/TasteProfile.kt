@@ -20,6 +20,7 @@ class TasteProfile internal constructor(
     val signalCount: Int,
     internal val genres: Map<Int, Float>,
     internal val moods: Map<Int, Float>,
+    internal val tags: Map<String, Float>,
     internal val people: Map<Int, Float>,
     /** Titles similar to ones the profile has an opinion on, keyed by [titleKey]. */
     internal val links: Map<String, Float>,
@@ -48,7 +49,7 @@ class TasteProfile internal constructor(
         /** Trending and now-playing bits say nothing about mood. */
         private const val NOT_MOODS = MicroGenreBits.TRENDING_WEEK or MicroGenreBits.NOW_PLAYING_OR_AIRING
 
-        val NONE = TasteProfile(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
+        val NONE = TasteProfile(0, emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap())
 
         fun titleKey(mediaType: String, tmdbId: Int) = "$mediaType:$tmdbId"
 
@@ -100,6 +101,7 @@ class TasteProfile internal constructor(
                 .mapValues { it.value.distinct() }
             val genres = HashMap<Int, Float>()
             val moods = HashMap<Int, Float>()
+            val tags = HashMap<String, Float>()
             val people = HashMap<Int, Float>()
             val links = HashMap<String, Float>()
             val providers = HashMap<Long, Float>()
@@ -108,6 +110,7 @@ class TasteProfile internal constructor(
             for ((item, weight) in signals) {
                 genreIds(item).forEach { genres.add(it, weight) }
                 moodBits(item).forEach { moods.add(it, weight) }
+                tagNames(item).forEach { tags.add(it, weight) }
                 ProviderBits.MAJOR_PROVIDERS.forEach { if (item.providerMask and it.bit != 0L) providers.add(it.bit, weight) }
                 item.tmdbId?.let { id -> peopleByTitle[titleKey(item.mediaType, id)]?.forEach { people.add(it, weight) } }
                 recommendedIds(item).forEach { links.add(titleKey(item.mediaType, it), weight) }
@@ -119,7 +122,7 @@ class TasteProfile internal constructor(
                 val ids = genreIds(item).distinct().sorted()
                 for (i in ids.indices) for (j in i + 1 until ids.size) pairs.add(ids[i] to ids[j], weight)
             }
-            return TasteProfile(count, genres, moods, people, links, providers, pairs, peopleByTitle)
+            return TasteProfile(count, genres, moods, tags, people, links, providers, pairs, peopleByTitle)
         }
 
         internal fun genreIds(item: VodItemEntity): List<Int> =
@@ -128,6 +131,10 @@ class TasteProfile internal constructor(
         internal fun recommendedIds(item: VodItemEntity): List<Int> =
             if (item.recommendedIdsCsv.isBlank()) emptyList()
             else item.recommendedIdsCsv.split(',').mapNotNull { it.trim().toIntOrNull() }
+
+        internal fun tagNames(item: VodItemEntity): List<String> =
+            if (item.tagsCsv.isBlank()) emptyList()
+            else item.tagsCsv.split(',').mapNotNull { it.trim().takeIf(String::isNotEmpty) }
 
         internal fun moodBits(item: VodItemEntity): List<Int> {
             var mask = item.microGenreMask and NOT_MOODS.inv()
@@ -155,6 +162,7 @@ class TasteProfile internal constructor(
 class TasteScorer(val profile: TasteProfile, pool: List<VodItemEntity>) {
     private val genres: Map<Int, Float>
     private val moods: Map<Int, Float>
+    private val tags: Map<String, Float>
     private val people = profile.people.scaled()
     private val links = profile.links.scaled()
     private val providers = profile.providers.scaled()
@@ -166,16 +174,23 @@ class TasteScorer(val profile: TasteProfile, pool: List<VodItemEntity>) {
         if (profile.isThin) {
             genres = emptyMap()
             moods = emptyMap()
+            tags = emptyMap()
         } else {
             val genreCount = HashMap<Int, Int>()
             val moodCount = HashMap<Int, Int>()
+            val tagCount = if (profile.tags.isEmpty()) null else HashMap<String, Int>()
             for (item in pool) {
                 TasteProfile.genreIds(item).forEach { genreCount[it] = (genreCount[it] ?: 0) + 1 }
                 TasteProfile.moodBits(item).forEach { moodCount[it] = (moodCount[it] ?: 0) + 1 }
+                if (tagCount != null) {
+                    TasteProfile.tagNames(item).forEach { tagCount[it] = (tagCount[it] ?: 0) + 1 }
+                }
             }
             fun rarity(count: Int) = ln(1f + pool.size.coerceAtLeast(1).toFloat() / count.coerceAtLeast(1))
             genres = profile.genres.mapValues { it.value * rarity(genreCount[it.key] ?: 0) }.scaled()
             moods = profile.moods.mapValues { it.value * rarity(moodCount[it.key] ?: 0) }.scaled()
+            tags = if (tagCount == null) emptyMap()
+            else profile.tags.mapValues { it.value * rarity(tagCount[it.key] ?: 0) }.scaled()
         }
         strongGenres = genres.entries.filter { it.value > 0f }.sortedByDescending { it.value }
             .take(STRONG_GENRES).mapTo(HashSet()) { it.key }
@@ -190,7 +205,12 @@ class TasteScorer(val profile: TasteProfile, pool: List<VodItemEntity>) {
         var person = 0f
         profile.peopleByTitle[key]?.forEach { person += people[it] ?: 0f }
         val link = links[key] ?: 0f
-        return 0.5f * genre + 0.2f * mood + 0.15f * person.coerceIn(-1f, 1f) + 0.15f * link
+        // When the catalogue has no tags (e.g. TMDB), keep the BOZ-271 weights unchanged.
+        if (tags.isEmpty()) {
+            return 0.5f * genre + 0.2f * mood + 0.15f * person.coerceIn(-1f, 1f) + 0.15f * link
+        }
+        val tag = TasteProfile.tagNames(item).averageOf { tags[it] }
+        return 0.4f * genre + 0.2f * tag + 0.15f * mood + 0.125f * person.coerceIn(-1f, 1f) + 0.125f * link
     }
 
     fun isOutsideUsual(item: VodItemEntity): Boolean =
@@ -215,7 +235,9 @@ class TasteScorer(val profile: TasteProfile, pool: List<VodItemEntity>) {
 
     fun person(id: Int): Float = if (profile.isThin) 0f else people[id] ?: 0f
 
-    private inline fun List<Int>.averageOf(value: (Int) -> Float?): Float {
+    fun tag(name: String): Float = if (profile.isThin) 0f else tags[name] ?: 0f
+
+    private inline fun <T> List<T>.averageOf(value: (T) -> Float?): Float {
         if (isEmpty()) return 0f
         var sum = 0f
         forEach { sum += value(it) ?: 0f }
