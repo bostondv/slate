@@ -12,7 +12,7 @@ Evergreen, behavior-level verification map for SLATE (`com.slate.tv`). Open only
 | 4 | Home & Shelves | [home-rail.md](home-rail.md) | Cold start, Hero banner, type-pure shelves, direct Continue Watching resume, per-row scroll preservation |
 | 5 | Live TV & 2D Guide | [live-tv-guide.md](live-tv-guide.md) | `Guide`, `All`, `Channels` + category chips, `Favorites`, sticky EPG, Watch Fullscreen, Start from Beginning in VOD, zapping |
 | 6 | Movies & Series VOD | [movies-series-vod.md](movies-series-vod.md) | `Discover`, `Genres`, `Streaming`, `All`, uncapped vertical grids, accurate media-type & Kids counts, Kids category filtering |
-| 7 | Library | [library.md](library.md) | `Continue Watching` (direct resume), `Saved`, `History`, `Channels`, profile isolation & persistence round-trips |
+| 7 | Library | [library.md](library.md) | `Continue Watching` (direct resume), `Saved`, `Channels`, profile isolation & persistence round-trips |
 | 8 | Search | [search.md](search.md) | Voice-first focus, on-screen keys, grouped results, recent searches, focus return |
 | 9 | Detail (Movie & Series) | [detail.md](detail.md) | Backdrop & metadata, `Play`/`Resume`/`Save`, `Sources` picker, Seasons/Episodes, recursive `More Like This` stack |
 | 10 | Video Player | [player.md](player.md) | VOD & Live playback, Media3/FFmpeg/VLC, player line & controls, settings panel, channel/episode rows, `Up Next`, backgrounding, error recovery |

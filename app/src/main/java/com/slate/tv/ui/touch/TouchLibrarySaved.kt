@@ -25,7 +25,7 @@ sealed interface SavedState {
     data class Ready(val shelves: List<SavedShelf>) : SavedState
 }
 
-/** Continue watching, saved titles (reminders among them), favourite channels and history, as on TV. */
+/** Continue watching, saved titles (reminders among them), and favourite channels, as on TV. */
 suspend fun loadSaved(repository: SlateRepositoryContract): SavedState = try {
     SavedState.Ready(
         LibraryGroups.flatMap { group ->

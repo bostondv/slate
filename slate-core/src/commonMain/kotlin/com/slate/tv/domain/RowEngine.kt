@@ -678,17 +678,14 @@ object RowEngine {
 
             CatalogSubTab.HISTORY -> {
                 val vodByKey = filteredAll.associateBy { it.itemKey }
+                // History holds one row per title, so a series is one poster, placed by its latest episode
                 val historyCards = watchHistory
                     .filter { it.mediaType == typeStr }
+                    .sortedByDescendingOnce { it.lastWatchedAtMs }
+                    .distinctBy { it.itemKey }
                     .map { h ->
-                        val v = vodByKey[h.itemKey]
-                        if (v != null) {
-                            toMediaCard(v, lastWatchedAtMs = h.lastWatchedAtMs).copy(
-                                progressFraction = h.progressFraction,
-                                episodeLabel = if (h.seasonNumber > 0) "S${h.seasonNumber} E${h.episodeNumber}" else "",
-                            )
-                        } else {
-                            MediaCardModel(
+                        val card = vodByKey[h.itemKey]?.let { toMediaCard(it, lastWatchedAtMs = h.lastWatchedAtMs) }
+                            ?: MediaCardModel(
                                 itemKey = h.itemKey,
                                 mediaType = mediaType,
                                 tmdbId = null,
@@ -700,10 +697,11 @@ object RowEngine {
                                 backdropUrl = h.backdropUrl,
                                 qualityBadge = "",
                                 sourceCount = 1,
-                                progressFraction = h.progressFraction,
-                                episodeLabel = if (h.seasonNumber > 0) "S${h.seasonNumber} E${h.episodeNumber}" else "",
                             )
-                        }
+                        card.copy(
+                            progressFraction = if (isUnfinished(h)) h.progressFraction else 0f,
+                            episodeLabel = if (h.seasonNumber > 0) "S${h.seasonNumber} E${h.episodeNumber}" else "",
+                        )
                     }
                 if (historyCards.isNotEmpty()) {
                     rows.add(
@@ -855,70 +853,6 @@ object RowEngine {
                 }
             }
 
-            LibrarySubTab.HISTORY -> {
-                val histSeries = watchHistory.filter { it.mediaType == "SERIES" }.map { h ->
-                    val v = vodByKey[h.itemKey]
-                    (v?.let { toMediaCard(it, lastWatchedAtMs = h.lastWatchedAtMs) } ?: MediaCardModel(
-                        itemKey = h.itemKey,
-                        mediaType = MediaType.SERIES,
-                        tmdbId = null,
-                        title = h.title,
-                        year = 0,
-                        rating = 0f,
-                        runtime = 0,
-                        posterUrl = h.posterUrl,
-                        backdropUrl = h.backdropUrl,
-                        qualityBadge = "",
-                        sourceCount = 1,
-                    )).copy(
-                        progressFraction = h.progressFraction,
-                        episodeLabel = if (h.seasonNumber > 0) "S${h.seasonNumber} E${h.episodeNumber}" else "",
-                    )
-                }
-                if (histSeries.isNotEmpty()) {
-                    rows.add(
-                        ShelfRowModel(
-                            id = "lib_hist_series",
-                            title = "Watched Series",
-                            mediaType = MediaType.SERIES,
-                            accentHex = SERIES_ACCENT,
-                            sortCue = "History",
-                            cardStyle = ShelfCardStyle.CONTINUE_16_9,
-                            vodItems = histSeries,
-                        ),
-                    )
-                }
-                val histMovies = watchHistory.filter { it.mediaType == "MOVIE" }.map { h ->
-                    val v = vodByKey[h.itemKey]
-                    (v?.let { toMediaCard(it, lastWatchedAtMs = h.lastWatchedAtMs) } ?: MediaCardModel(
-                        itemKey = h.itemKey,
-                        mediaType = MediaType.MOVIE,
-                        tmdbId = null,
-                        title = h.title,
-                        year = 0,
-                        rating = 0f,
-                        runtime = 0,
-                        posterUrl = h.posterUrl,
-                        backdropUrl = h.backdropUrl,
-                        qualityBadge = "",
-                        sourceCount = 1,
-                    )).copy(progressFraction = h.progressFraction)
-                }
-                if (histMovies.isNotEmpty()) {
-                    rows.add(
-                        ShelfRowModel(
-                            id = "lib_hist_movies",
-                            title = "Watched Movies",
-                            mediaType = MediaType.MOVIE,
-                            accentHex = MOVIE_ACCENT,
-                            sortCue = "History",
-                            cardStyle = ShelfCardStyle.CONTINUE_16_9,
-                            vodItems = histMovies,
-                        ),
-                    )
-                }
-            }
-
             LibrarySubTab.FAV_CHANNELS -> {
                 val movieByTmdb = movies.mapNotNull { m -> m.tmdbId?.let { it to m } }.toMap()
                 val favs = liveChannels.filter { it.isFavorite }.map { ch ->
@@ -1034,7 +968,10 @@ object RowEngine {
 
     /** Started or with a next episode, and not taken off Continue Watching since it was last watched. */
     fun isInContinueWatching(entry: WatchHistoryEntity) = entry.continueHiddenAtMs < entry.lastWatchedAtMs &&
-        if (entry.completed) entry.nextEpisodeId.isNotBlank() else entry.progressFraction in 0.01f..0.92f
+        if (entry.completed) entry.nextEpisodeId.isNotBlank() else isUnfinished(entry)
+
+    /** Started and not finished: what gets a progress line. */
+    private fun isUnfinished(entry: WatchHistoryEntity) = !entry.completed && entry.progressFraction in 0.01f..0.92f
 
     /** A finished episode with a successor is shown as that successor, not yet started. */
     private fun WatchHistoryEntity.upNext() = if (completed && nextEpisodeId.isNotBlank()) {

@@ -592,6 +592,8 @@ fun TouchPosterGrid(
     onOpen: (MediaCardModel) -> Unit,
     modifier: Modifier = Modifier,
     state: LazyGridState = rememberLazyGridState(),
+    /** Which menu a long press opens. */
+    shelf: CardShelf = CardShelf.OTHER,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (LocalFormFactor.current == FormFactor.TABLET) 128.dp else 104.dp),
@@ -602,7 +604,7 @@ fun TouchPosterGrid(
         verticalArrangement = Arrangement.spacedBy(SlateSpace.s12),
     ) {
         items(cards, key = { it.itemKey }) { card ->
-            TouchPoster(card, onClick = { onOpen(card) }, width = null)
+            TouchPoster(card, onClick = { onOpen(card) }, width = null, shelf = shelf, onlyCard = cards.size == 1)
         }
     }
 }

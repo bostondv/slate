@@ -60,4 +60,47 @@ class DetailTest : E2eTest() {
         back()
         awaitFocus(series)
     }
+
+    @Test
+    fun watchedFilmIsInHistory() {
+        freshHome()
+        open("Movies")
+        awaitFocus("Discover")
+        down()
+        awaitFocus("Play")
+        down()
+        await("a poster to take focus") { focus().isNotEmpty() && "Play" !in focus() }
+        val film = focus().first()
+        ok()
+        awaitFocus("Play")
+        awaitPlayback { ok() }
+        android.os.SystemClock.sleep(8_000)
+        leavePlayer { focus().any { it.startsWith("Resume") } }
+
+        // A cold start: History comes from the database, not from what this run of the app saw
+        launch()
+        awaitFocus("Play")
+        openHistory()
+        down()
+        awaitFocus(film)
+        shot("history")
+
+        ok()
+        awaitFocusStartingWith("Resume")
+        back()
+        awaitFocus(film)
+        up()
+        awaitFocus("History")
+        down()
+        awaitFocus(film)
+        left()
+        awaitFocus("Movies")
+    }
+
+    private fun openHistory() {
+        open("Movies")
+        awaitFocus("Discover")
+        moveTo("History", android.view.KeyEvent.KEYCODE_DPAD_RIGHT, 5)
+        ok()
+    }
 }

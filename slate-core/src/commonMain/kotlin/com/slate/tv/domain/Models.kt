@@ -36,7 +36,6 @@ enum class LiveSubTab(val label: String) {
 enum class LibrarySubTab(val label: String) {
     CONTINUE("Continue"),
     SAVED("Saved"),
-    HISTORY("History"),
     FAV_CHANNELS("Channels"),
 }
 

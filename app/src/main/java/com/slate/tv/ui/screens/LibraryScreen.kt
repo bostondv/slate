@@ -61,7 +61,6 @@ internal val LibraryGroups = listOf(
     LibrarySubTab.CONTINUE,
     LibrarySubTab.SAVED,
     LibrarySubTab.FAV_CHANNELS,
-    LibrarySubTab.HISTORY,
 )
 
 /** A choice made on a queued or saved download. Starting one again needs Premium. */

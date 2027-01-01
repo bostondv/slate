@@ -2,6 +2,7 @@ package com.slate.tv.data.repo
 
 import android.app.Application
 import com.slate.tv.data.db.ProfileEntity
+import com.slate.tv.data.db.WatchHistoryEntity
 import com.slate.tv.data.db.TitleVoteEntity
 import com.slate.tv.domain.CatalogSubTab
 import com.slate.tv.domain.EpisodeModel
@@ -62,12 +63,74 @@ class ActivityTest {
         repo.buildLibraryFeed(LibrarySubTab.CONTINUE).flatMap { row -> row.vodItems.map { it.itemKey } }
 
     private suspend fun history(): List<String> =
-        repo.buildLibraryFeed(LibrarySubTab.HISTORY).flatMap { row -> row.vodItems.map { it.itemKey } }
+        listOf(MediaType.SERIES, MediaType.MOVIE).flatMap { type ->
+            repo.buildCatalogSectionFeed(type, CatalogSubTab.HISTORY).second.flatMap { row -> row.vodItems.map { it.itemKey } }
+        }
 
     private suspend fun episodes() = repo.getTitleDetail(series)!!.seasons.getValue(1)
 
     private fun homeContinue() = repo.cachedHomeFeed?.second.orEmpty()
         .filter { it.cardStyle == ShelfCardStyle.CONTINUE_16_9 }.flatMap { row -> row.vodItems.map { it.itemKey } }
+
+    private suspend fun historyTab(type: MediaType) =
+        repo.buildCatalogSectionFeed(type, CatalogSubTab.HISTORY).second.flatMap { it.vodItems }
+
+    private suspend fun row(key: String, type: MediaType, atMs: Long, profile: Long = 1, fraction: Float = 0.5f) =
+        db.watchHistoryDao().upsert(
+            WatchHistoryEntity(
+                profileId = profile, itemKey = key, mediaType = type.name, title = key, posterUrl = "",
+                backdropUrl = "", positionMs = 1, durationMs = 2, progressFraction = fraction,
+                completed = fraction >= 0.92f, seasonNumber = 0, episodeNumber = 0, episodeId = "",
+                episodeTitle = "", lastWatchedAtMs = atMs,
+            ),
+        )
+
+    @Test
+    fun `History lists one media type, newest first, with a progress line only while unfinished`() = runBlocking {
+        row("MOVIE:raw:old", MediaType.MOVIE, 100, fraction = 1f)
+        row(film, MediaType.MOVIE, 300)
+        row(series, MediaType.SERIES, 400)
+        // Past the cap the other tabs read
+        repeat(100) { row("MOVIE:raw:$it", MediaType.MOVIE, 200L + it / 100) }
+
+        val films = historyTab(MediaType.MOVIE)
+        assertEquals(102, films.size)
+        assertEquals(film, films.first().itemKey)
+        assertEquals("MOVIE:raw:old", films.last().itemKey)
+        assertEquals(0.5f, films.first().progressFraction)
+        assertEquals(0f, films.last().progressFraction)
+        assertEquals(listOf(series), historyTab(MediaType.SERIES).map { it.itemKey })
+    }
+
+    @Test
+    fun `a show is one History poster, placed by its latest episode`() = runBlocking {
+        val all = episodes()
+        watch(series, 500, all[0])
+        row("SERIES:raw:other", MediaType.SERIES, System.currentTimeMillis() + 1)
+        Thread.sleep(5)
+        watch(series, 500, all[1])
+
+        val shows = historyTab(MediaType.SERIES)
+        assertEquals(listOf(series, "SERIES:raw:other"), shows.map { it.itemKey })
+        assertEquals("S1 E2", shows.first().episodeLabel)
+    }
+
+    @Test
+    fun `History is the active profile's, and a Kids profile sees only what it may`() = runBlocking {
+        watch(film, 500)
+        val other = repo.createProfile("Other", false, null, 1L)!!
+        repo.switchProfile(other.id, null)
+        assertEquals(emptyList<String>(), historyTab(MediaType.MOVIE).map { it.itemKey })
+
+        val kid = repo.createProfile("Kid", true, null, 1L)!!
+        repo.switchProfile(kid.id, null)
+        // The Matrix is rated R
+        row(film, MediaType.MOVIE, 1, profile = kid.id)
+        assertEquals(emptyList<String>(), historyTab(MediaType.MOVIE).map { it.itemKey })
+
+        repo.switchProfile(1, null)
+        assertEquals(listOf(film), historyTab(MediaType.MOVIE).map { it.itemKey })
+    }
 
     @Test
     fun `a removed title leaves Continue Watching, stays in history and returns when watched again`() = runBlocking {

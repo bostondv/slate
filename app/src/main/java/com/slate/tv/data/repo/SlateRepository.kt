@@ -1010,7 +1010,14 @@ class SlateRepository(
                 emptyList()
             }
         }
-        val historyD = async { watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80) }
+        val historyD = async {
+            if (subTab == CatalogSubTab.HISTORY) {
+                // The History tab lists everything; elsewhere recent viewing is enough
+                watchHistoryDao.getAllForProfile(profileId).filter { it.mediaType == typeStr }
+            } else {
+                watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80)
+            }
+        }
         val savedD = async { savedItemDao.getByMediaType(profileId, typeStr) }
         val comingSoonD = async {
             if (subTab == CatalogSubTab.DISCOVER && !isKids) upcoming.comingSoon(mediaType, profileId) else null
@@ -1142,7 +1149,6 @@ class SlateRepository(
             val followed = if (subTab == LibrarySubTab.CONTINUE) upcoming.followedSeries(profileId) else emptyList()
             val neededKeys = when (subTab) {
                 LibrarySubTab.CONTINUE -> (history.map { it.itemKey } + followed).distinct()
-                LibrarySubTab.HISTORY -> history.map { it.itemKey }.distinct()
                 LibrarySubTab.SAVED -> saved.map { it.itemKey }.distinct()
                 LibrarySubTab.FAV_CHANNELS -> emptyList()
             }

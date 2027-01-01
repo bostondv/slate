@@ -49,6 +49,7 @@ import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ProviderBits
 import com.slate.tv.domain.ServiceFeed
 import com.slate.tv.domain.StreamingProvider
+import com.slate.tv.ui.components.CardShelf
 import com.slate.tv.ui.components.LocalIsOnline
 import com.slate.tv.ui.components.LocalRetryNetwork
 import com.slate.tv.ui.components.MenuAction
@@ -66,12 +67,13 @@ private val TABS = listOf(
     CatalogSubTab.GENRES to "Genres",
     CatalogSubTab.PROVIDERS to "Streaming",
     CatalogSubTab.FOLDERS to "All",
+    CatalogSubTab.HISTORY to "History",
 )
 
 /** A genre, streaming service or playlist folder. */
 private data class Pick(val key: String, val label: String)
 
-/** Movies or Series: the same four tabs as the TV. */
+/** Movies or Series: the same tabs as the TV. */
 @Composable
 fun TouchCatalogScreen(env: TouchEnv, mediaType: MediaType, modifier: Modifier = Modifier) {
     val uiState by env.viewModel.uiState.collectAsState()
@@ -100,10 +102,10 @@ fun TouchCatalogScreen(env: TouchEnv, mediaType: MediaType, modifier: Modifier =
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.hairlineSubtle))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             places.SaveableStateProvider(tab.name) {
-                if (tab == CatalogSubTab.DISCOVER) {
-                    Discover(env, mediaType, total > 0, reload, uiState.refreshNonce)
-                } else {
-                    Browse(env, mediaType, tab, reload, uiState.refreshNonce)
+                when (tab) {
+                    CatalogSubTab.DISCOVER -> Discover(env, mediaType, total > 0, reload, uiState.refreshNonce)
+                    CatalogSubTab.HISTORY -> History(env, mediaType, reload)
+                    else -> Browse(env, mediaType, tab, reload, uiState.refreshNonce)
                 }
             }
         }
@@ -157,6 +159,29 @@ private fun Discover(env: TouchEnv, mediaType: MediaType, hasTitles: Boolean, re
                 )
             }
         }
+    }
+}
+
+/** Everything of this kind the profile has watched, newest first. */
+@Composable
+private fun History(env: TouchEnv, mediaType: MediaType, reload: String) {
+    var cards by remember(mediaType) { mutableStateOf<List<MediaCardModel>?>(null) }
+    val grid = rememberSaveable(mediaType, saver = LazyGridState.Saver) { LazyGridState() }
+    LaunchedEffect(mediaType, reload) {
+        cards = env.repository.buildCatalogSectionFeed(mediaType = mediaType, subTab = CatalogSubTab.HISTORY)
+            .second.flatMap { it.vodItems }
+    }
+    val shown = cards
+    val noun = if (mediaType == MediaType.MOVIE) "Movies" else "Series"
+    when {
+        shown == null -> TouchLoading(Modifier.fillMaxSize())
+        shown.isEmpty() -> Text(
+            "Nothing watched yet. $noun you watch show up here.",
+            style = TouchType.body,
+            color = SlateTheme.colors.inkSecondary,
+            modifier = Modifier.padding(horizontal = touchEdge(), vertical = SlateSpace.s16),
+        )
+        else -> TouchPosterGrid(shown, onOpen = { env.viewModel.openDetail(it.itemKey) }, state = grid, shelf = CardShelf.HISTORY)
     }
 }
 

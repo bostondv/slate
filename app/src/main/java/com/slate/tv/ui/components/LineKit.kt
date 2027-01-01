@@ -539,7 +539,7 @@ fun SlateLoadingState(
     SlateSpinner(modifier.semantics { stateDescription = message })
 }
 
-private val rememberedTabs = mutableMapOf<String, Any>()
+internal val rememberedTabs = mutableMapOf<String, Any>()
 
 /** Tabs keep their last position while the app runs. */
 @Composable
