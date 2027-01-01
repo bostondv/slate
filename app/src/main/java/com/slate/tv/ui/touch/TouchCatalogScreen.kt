@@ -339,7 +339,7 @@ private fun Grid(env: TouchEnv, mediaType: MediaType, cards: List<MediaCardModel
     }
 }
 
-/** One service's page: Featured, its shelves, then everything it has. */
+/** One service's page: its shelves, then everything it has. */
 @Composable
 private fun Service(
     env: TouchEnv,
@@ -385,16 +385,6 @@ private fun Service(
         contentPadding = PaddingValues(bottom = SlateSpace.s24),
         verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
     ) {
-        current.hero?.let { hero ->
-            item(key = "featured", contentType = "featured") {
-                TouchHero(
-                    hero = hero,
-                    onPlay = { env.viewModel.playVod(hero.itemKey) },
-                    onDetails = { env.viewModel.openDetail(hero.itemKey) },
-                    height = touchHeroHeight(compact = true),
-                )
-            }
-        }
         items(shelves, key = { it.id }, contentType = { it.cardStyle }) { row ->
             TouchFeedShelf(
                 row = row,

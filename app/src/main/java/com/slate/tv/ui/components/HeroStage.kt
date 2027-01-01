@@ -39,8 +39,6 @@ val HeroStageHeight = 264.dp
 /** Flush-top hero height behind a screen's title and tabs on Movies and Series. */
 val SectionHeroHeight = 304.dp
 
-private val ShortPictureWidth = 580.dp
-
 /** Draws the left and bottom scrims over a full-bleed picture in one pass. */
 fun Modifier.heroScrim(canvas: Color): Modifier = drawWithCache {
     val left = Brush.horizontalGradient(
@@ -72,8 +70,6 @@ fun HeroStage(
     onSourcesClick: () -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = HeroStageHeight,
-    startPadding: Dp = SlateSize.edgeStart,
-    playModifier: Modifier = Modifier,
 ) {
     val colors = SlateTheme.colors
     Box(
@@ -89,8 +85,7 @@ fun HeroStage(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    // Across the whole of a short banner the crop would cut off heads
-                    .then(if (height < HeroStageHeight) Modifier.width(ShortPictureWidth) else Modifier.fillMaxWidth())
+                    .fillMaxWidth()
                     .heroScrim(colors.canvas),
             )
         }
@@ -99,13 +94,13 @@ fun HeroStage(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .widthIn(max = 520.dp)
-                .padding(start = startPadding, bottom = SlateSpace.s12),
+                .padding(start = SlateSize.edgeStart, bottom = SlateSpace.s12),
         ) {
             Text(
                 text = hero.title,
                 style = SlateTheme.typography.displayHero,
                 color = colors.inkPrimary,
-                maxLines = if (height < HeroStageHeight) 1 else 2,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(SlateSpace.s8))
@@ -126,7 +121,7 @@ fun HeroStage(
                 val rail = LocalRailFocusRequester.current
                 SlateActionButton(
                     onClick = onPlayClick,
-                    modifier = if (rail != null) playModifier.focusProperties { left = rail } else playModifier,
+                    modifier = if (rail != null) Modifier.focusProperties { left = rail } else Modifier,
                 ) { ink -> ActionLabel(displayPlayLabel(hero.playLabel), ink, Icons.Rounded.PlayArrow) }
                 if (!hero.isLive) {
                     SlateActionButton(onClick = onSourcesClick) { ink ->

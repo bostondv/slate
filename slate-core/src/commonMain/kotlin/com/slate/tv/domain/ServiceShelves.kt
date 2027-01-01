@@ -2,9 +2,8 @@ package com.slate.tv.domain
 
 import com.slate.tv.data.db.VodItemEntity
 
-/** One streaming service's page: a Featured title, shelves, and everything it has for "Browse all". */
+/** One streaming service's page: shelves, and everything it has for "Browse all". */
 data class ServiceFeed(
-    val hero: HeroStageModel?,
     val shelves: List<ShelfRowModel>,
     val all: List<MediaCardModel>,
 )
@@ -15,7 +14,6 @@ object ServiceShelves {
     private const val MAX_ITEMS = 20
     private const val MIN_GENRE_ITEMS = 5
     private const val MAX_GENRES = 3
-    private const val FEATURED_MIN_RATING = 6.5f
     private const val POPULAR_MIN_RATING = 6.0f
     private const val TOP_RATED_MIN_VOTES = 150
 
@@ -29,7 +27,6 @@ object ServiceShelves {
         items: List<VodItemEntity>,
         nowEpochMs: Long,
         lastWatchedByKey: Map<String, Long> = emptyMap(),
-        affinities: Map<String, Float> = emptyMap(),
         disliked: Set<String> = emptySet(),
         comingSoon: ShelfRowModel? = null,
     ): ServiceFeed {
@@ -89,18 +86,12 @@ object ServiceShelves {
                 ?.copy(title = "Coming soon on ${provider.label}", accentHex = provider.accentHex),
         ) + genres
 
-        val featurable = suggestable.filter {
-            it.backdropUrl.isNotBlank() && it.voteAverage >= FEATURED_MIN_RATING && it.itemKey !in lastWatchedByKey
-        }
-        val hero = RowEngine.selectHeroStage(featurable, emptyList(), emptyList(), nowEpochMs, affinities)
-            ?.copy(providerLabel = provider.label, providerAccentHex = provider.accentHex)
-
         val all = onService
             .sortedWith(
                 compareByDescending<VodItemEntity> { it.latestReleaseDate.ifBlank { it.releaseDate } }
                     .thenByDescending { it.popularity },
             )
             .map(::card)
-        return ServiceFeed(hero, shelves, all)
+        return ServiceFeed(shelves, all)
     }
 }

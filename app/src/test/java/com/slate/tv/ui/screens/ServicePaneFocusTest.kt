@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -28,7 +32,6 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.slate.tv.data.repo.RepoHarness
-import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
 import com.slate.tv.domain.ProviderBits
@@ -39,6 +42,7 @@ import com.slate.tv.domain.SlateRepositoryContract
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.theme.SlateTheme
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -65,18 +69,20 @@ class ServicePaneFocusTest {
     )
 
     private val feed = ServiceFeed(
-        hero = HeroStageModel(
-            "hero", MediaType.MOVIE, "Hero", "Netflix", 0, "MOVIE", 8f, 2026, "100m", "", "", "Play Movie", 1, "", "",
-        ),
         shelves = listOf(shelf("First"), shelf("Second")),
         all = listOf(card("Every one")),
     )
+
+    private val entry = FocusRequester()
+    private var entryShown = false
+    private var shown by mutableStateOf(feed)
+    private var nonce by mutableIntStateOf(0)
 
     @Before
     fun show() {
         InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val repository = object : SlateRepositoryContract by harness.repository {
-            override suspend fun buildServiceFeed(mediaType: MediaType, providerBit: Long) = feed
+            override suspend fun buildServiceFeed(mediaType: MediaType, providerBit: Long) = shown
         }
         val service = FocusRequester()
         compose.setContent {
@@ -93,10 +99,11 @@ class ServicePaneFocusTest {
                             provider = ProviderBits.MAJOR_PROVIDERS.first(),
                             repository = repository,
                             syncProgress = SyncProgress(),
-                            refreshNonce = 0,
+                            refreshNonce = nonce,
                             serviceRequester = service,
                             onOpenDetail = {},
-                            onPlayVod = {},
+                            entry = entry,
+                            onEntryShown = { entryShown = it },
                         )
                     }
                 }
@@ -121,10 +128,10 @@ class ServicePaneFocusTest {
     }
 
     @Test
-    fun rightFromTheServiceStartsOnFeaturedAndLeftComesBack() {
+    fun rightFromTheServiceStartsOnTheFirstCardAndLeftComesBack() {
         startOnService()
         press(Key.DirectionRight)
-        node("Play").assertIsFocused()
+        node("First 0").assertIsFocused()
         press(Key.DirectionLeft)
         compose.onNodeWithTag("service").assertIsFocused()
     }
@@ -145,9 +152,27 @@ class ServicePaneFocusTest {
     fun browseAllOpensTheGrid() {
         startOnService()
         press(Key.DirectionRight)
-        repeat(3) { press(Key.DirectionDown) }
+        repeat(2) { press(Key.DirectionDown) }
         node("Browse all 1 movie").assertIsFocused()
         press(Key.DirectionCenter)
         node("Every one").assertIsFocused()
+    }
+
+    @Test
+    fun theTabsEntryIsTheFirstCard() {
+        assertTrue(entryShown)
+        compose.runOnIdle { entry.requestFocus() }
+        compose.waitForIdle()
+        node("First 0").assertIsFocused()
+    }
+
+    @Test
+    fun withNoShelvesRightStartsOnBrowseAll() {
+        shown = feed.copy(shelves = emptyList())
+        nonce++
+        compose.waitForIdle()
+        startOnService()
+        press(Key.DirectionRight)
+        node("Browse all 1 movie").assertIsFocused()
     }
 }

@@ -86,15 +86,12 @@ class ServiceShelvesTest {
     }
 
     @Test
-    fun browseAllCountsEveryTitleAndFeaturedIsUnwatched() {
+    fun browseAllCountsEveryTitle() {
         val items = (1..25).map { vod(it, released = "2026-05-01") } + vod(26, rating = 0f, votes = 0)
-        val watched = items.drop(1).associate { it.itemKey to 1L }
-        val feed = ServiceShelves.build(MediaType.MOVIE, netflix, items, now, lastWatchedByKey = watched)
+        val feed = build(items)
 
         assertEquals(26, feed.all.size)
         assertEquals(20, feed.shelf("new")!!.vodItems.size)
-        assertEquals("MOVIE:tmdb:1", feed.hero!!.itemKey)
-        assertEquals("Netflix", feed.hero!!.providerLabel)
     }
 
     @Test

@@ -937,7 +937,7 @@ class SlateRepository(
     override suspend fun buildServiceFeed(mediaType: MediaType, providerBit: Long): ServiceFeed =
         withContext(Dispatchers.IO) {
             val provider = ProviderBits.MAJOR_PROVIDERS.first { it.bit == providerBit }
-            if (playlistDao.getActivePlaylists().isEmpty()) return@withContext ServiceFeed(null, emptyList(), emptyList())
+            if (playlistDao.getActivePlaylists().isEmpty()) return@withContext ServiceFeed(emptyList(), emptyList())
             val typeStr = mediaType.name
             val isKids = isKidsProfileActive()
             markBusy()
@@ -948,11 +948,6 @@ class SlateRepository(
             }
             val history = watchHistoryDao.getHistoryByMediaType(profileId, typeStr, limit = 80)
             val votes = titleVoteDao.getAll(profileId)
-            val affinities = VoteTaste.affinities(
-                userAffinityDao.getAll(profileId).associate { it.tagKey to it.score },
-                votes,
-                itemsByKeys(votes.map { it.itemKey }),
-            )
             val comingSoon = if (isKids) null else upcoming.comingSoon(mediaType, profileId, providerBit)
             withContext(Dispatchers.Default) {
                 ServiceShelves.build(
@@ -961,7 +956,6 @@ class SlateRepository(
                     items = items,
                     nowEpochMs = System.currentTimeMillis(),
                     lastWatchedByKey = history.associate { it.itemKey to it.lastWatchedAtMs },
-                    affinities = affinities,
                     disliked = VoteTaste.disliked(votes),
                     comingSoon = comingSoon,
                 )

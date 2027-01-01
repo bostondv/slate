@@ -15,7 +15,9 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,8 +29,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.unit.dp
-import com.slate.tv.domain.HeroStageModel
 import com.slate.tv.domain.LiveCardModel
 import com.slate.tv.domain.MediaCardModel
 import com.slate.tv.domain.MediaType
@@ -38,13 +38,11 @@ import com.slate.tv.domain.StreamingProvider
 import com.slate.tv.domain.SyncProgress
 import com.slate.tv.ui.components.ActionLabel
 import com.slate.tv.ui.components.CalmScroll
-import com.slate.tv.ui.components.HeroStage
 import com.slate.tv.ui.components.LocalRailFocusRequester
 import com.slate.tv.ui.components.ShelfRowSection
 import com.slate.tv.ui.components.SlateActionButton
 import com.slate.tv.ui.components.SlateSpinner
 import com.slate.tv.ui.components.SteadyRows
-import com.slate.tv.ui.components.bringWhole
 import com.slate.tv.ui.components.focusWhen
 import com.slate.tv.ui.components.formatCount
 import com.slate.tv.ui.components.rememberCarouselScrollStates
@@ -53,7 +51,10 @@ import com.slate.tv.ui.theme.SlateSize
 import com.slate.tv.ui.theme.SlateSpace
 import com.slate.tv.ui.theme.SlateTheme
 
-/** One service's page beside the list of services. [serviceRequester] is its entry in that list. */
+/**
+ * One service's page beside the list of services. [serviceRequester] is its entry in that list. [entry] goes on
+ * the page's first thing, and [onEntryShown] says when that is on screen, so the tabs' Down can point at it.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun ServicePane(
@@ -64,11 +65,10 @@ internal fun ServicePane(
     refreshNonce: Int,
     serviceRequester: FocusRequester,
     onOpenDetail: (String) -> Unit,
-    onPlayVod: (String) -> Unit,
+    entry: FocusRequester = remember { FocusRequester() },
+    onEntryShown: (Boolean) -> Unit = {},
 ) {
     var feed by remember { mutableStateOf<ServiceFeed?>(null) }
-    var hero by remember { mutableStateOf<HeroStageModel?>(null) }
-    val heroFocused = remember { mutableStateOf(false) }
     val steady = remember { SteadyRows() }
     val listState = rememberLazyListState()
     val carouselStates = rememberCarouselScrollStates(pageKey = provider.id)
@@ -77,20 +77,23 @@ internal fun ServicePane(
     var focusGrid by remember { mutableStateOf(false) }
     var focusBrowse by remember { mutableStateOf(false) }
     var hasFocus by remember { mutableStateOf(false) }
-    val entry = remember { FocusRequester() }
     val onVodClick = remember(onOpenDetail) { { card: MediaCardModel -> onOpenDetail(card.itemKey) } }
     val onLiveClick = remember { { _: LiveCardModel -> } }
 
     LaunchedEffect(syncProgress.lastSyncMs, refreshNonce) {
         val latest = repository.buildServiceFeed(mediaType, provider.bit)
         steady.update(latest.shelves, refreshNonce)
-        // Featured never changes under the viewer's finger
-        if (!heroFocused.value) hero = latest.hero
         feed = latest
     }
 
     val all = feed?.all
     val shelves = steady.rows
+    val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    val entryShown = atTop && !browsingAll && all != null && shelves != null && (all.isNotEmpty() || shelves.isNotEmpty())
+    DisposableEffect(entryShown) {
+        onEntryShown(entryShown)
+        onDispose { onEntryShown(false) }
+    }
     if (all == null || shelves == null) {
         SlateSpinner()
         return
@@ -126,7 +129,6 @@ internal fun ServicePane(
     val leftToService = Modifier
         .focusProperties { exit = { if (it == FocusDirection.Left) serviceRequester else FocusRequester.Default } }
         .focusGroup()
-    val featured = hero
     CompositionLocalProvider(LocalRailFocusRequester provides serviceRequester) {
         CalmScroll(after = SlateSpace.s18) {
             LazyColumn(
@@ -146,24 +148,8 @@ internal fun ServicePane(
                 verticalArrangement = Arrangement.spacedBy(SlateSpace.s8),
                 contentPadding = PaddingValues(bottom = SlateSize.edgeBottom),
             ) {
-                if (featured != null) {
-                    item(key = "featured", contentType = "featured") {
-                        HeroStage(
-                            hero = featured,
-                            height = ServiceHeroHeight,
-                            startPadding = SlateSpace.s8,
-                            onPlayClick = { onPlayVod(featured.itemKey) },
-                            onSourcesClick = { onOpenDetail(featured.itemKey) },
-                            playModifier = Modifier.focusRequester(entry),
-                            modifier = Modifier
-                                .bringWhole()
-                                .onFocusChanged { heroFocused.value = it.hasFocus }
-                                .then(leftToService),
-                        )
-                    }
-                }
                 items(shelves, key = { it.id }, contentType = { it.cardStyle }) { row ->
-                    val first = featured == null && row.id == shelves.first().id
+                    val first = row.id == shelves.first().id
                     Box((if (first) Modifier.focusRequester(entry) else Modifier).then(leftToService)) {
                         ShelfRowSection(
                             row = row,
@@ -177,7 +163,7 @@ internal fun ServicePane(
                 }
                 if (all.isNotEmpty()) {
                     item(key = "browse_all", contentType = "browse_all") {
-                        val first = featured == null && shelves.isEmpty()
+                        val first = shelves.isEmpty()
                         Box(
                             (if (first) Modifier.focusRequester(entry) else Modifier)
                                 .then(leftToService)
@@ -199,8 +185,6 @@ internal fun ServicePane(
         }
     }
 }
-
-private val ServiceHeroHeight = 184.dp
 
 internal fun browseAllLabel(count: Int, mediaType: MediaType): String {
     val noun = when {

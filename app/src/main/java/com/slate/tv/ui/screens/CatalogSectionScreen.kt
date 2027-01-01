@@ -161,6 +161,9 @@ fun CatalogSectionScreen(
     var headerSolid by remember(selectedSubTab) { mutableStateOf(false) }
 
     val discover = remember { FocusRequester() }
+    // A service page's first thing: the tabs' Down goes there, not to the list of services that is nearer
+    val serviceEntry = remember { FocusRequester() }
+    var serviceEntryShown by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (selectedSubTab == CatalogSubTab.DISCOVER) {
@@ -181,7 +184,10 @@ fun CatalogSectionScreen(
         } else {
             key(selectedSubTab) {
                 Box(Modifier.fillMaxSize().padding(top = subNavHeight)) {
-                    BrowsePane(mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail, onPlayVod)
+                    BrowsePane(
+                        mediaType, selectedSubTab, repository, syncProgress, refreshNonce, onOpenDetail,
+                        serviceEntry, { serviceEntryShown = it },
+                    )
                 }
             }
         }
@@ -199,7 +205,11 @@ fun CatalogSectionScreen(
             statusCue = if (total > 0) formatCount(total) else "",
             overHero = selectedSubTab == CatalogSubTab.DISCOVER,
             solidBackdrop = headerSolid,
-            contentBelow = discover.takeIf { selectedSubTab == CatalogSubTab.DISCOVER },
+            contentBelow = when {
+                selectedSubTab == CatalogSubTab.DISCOVER -> discover
+                selectedSubTab == CatalogSubTab.PROVIDERS && serviceEntryShown -> serviceEntry
+                else -> null
+            },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .onSizeChanged { subNavHeightPx = it.height },
@@ -307,7 +317,8 @@ private fun BrowsePane(
     syncProgress: SyncProgress,
     refreshNonce: Int,
     onOpenDetail: (String) -> Unit,
-    onPlayVod: (String) -> Unit,
+    serviceEntry: FocusRequester,
+    onServiceEntryShown: (Boolean) -> Unit,
 ) {
     var categories by remember(mediaType) { mutableStateOf<List<VodCategoryEntity>?>(null) }
     LaunchedEffect(mediaType, syncProgress.lastSyncMs, refreshNonce) {
@@ -415,7 +426,8 @@ private fun BrowsePane(
                             refreshNonce = refreshNonce,
                             serviceRequester = selectedRequester,
                             onOpenDetail = onOpenDetail,
-                            onPlayVod = onPlayVod,
+                            entry = serviceEntry,
+                            onEntryShown = onServiceEntryShown,
                         )
                     }
                 }

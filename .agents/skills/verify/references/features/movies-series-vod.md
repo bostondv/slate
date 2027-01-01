@@ -5,7 +5,7 @@
 - **`Discover`:** a Featured banner over type-pure shelves; it scrolls away with the page. `Popular new`, `New and well-rated` and (Series) `New seasons` follow the same rules as on Home (home-rail.md).
 - **`Coming soon`:** the fourth shelf of `Discover` (last on a shorter page): the biggest releases of the next year the playlist lacks, soonest first, a date under each poster. Series also lists up to 8 returning popular shows the playlist has, new seasons first (`Season 4 · January 14`), then next episodes (`S3 E8 · January 12`). Not on Kids profiles, nor with fewer than 4 titles. Nothing to play: OK opens the title page. Reminded titles carry a `Reminded` badge; holding OK offers `Remind me`/`Reminder set`, `Open`, `Save`/`Saved`.
 - **`Genres` / `All`:** a text list on the left (genres, playlist folders) beside a five-column poster grid. The caption sits under the focused poster, starting at its left edge. The grid follows the focused list row once it settles; old posters stay until new ones arrive.
-- **`Streaming`:** the services (plain text and a color block, no logos) beside that service's page: a Featured banner (well-rated, unwatched, with a backdrop) that scrolls away, then shelves `New`, `New seasons` (Series), `Popular`, `Top rated` (150+ votes), `Coming soon` (not on Kids profiles) and up to three genres with 5+ titles. A shelf with fewer than 3 titles is left out. `Browse all N movies/series` at the foot opens the service's complete poster grid; Back returns to the page. The page follows the focused service once it settles, with a spinner in between.
+- **`Streaming`:** the services (plain text and a color block, no logos) beside that service's page, which is rows only (no banner): shelves `New`, `New seasons` (Series), `Popular`, `Top rated` (150+ votes), `Coming soon` (not on Kids profiles) and up to three genres with 5+ titles. A shelf with fewer than 3 titles is left out. `Browse all N movies/series` at the foot opens the service's complete poster grid; Back returns to the page. The page follows the focused service once it settles, with a spinner in between.
 
 ## Entry points
 - Sidebar → `Movies` or `Series`.
@@ -13,7 +13,7 @@
 ## D-pad & runtime checks
 - **Scoped totals:** `Movies` displays only the movie count; `Series` displays only the series count. Under a Kids profile, both totals reflect only Kids-allowlisted items.
 - **Switching tabs:** the page changes at once with the spinner in the middle until its titles arrive, focus stays on the tab, and the sidebar stays closed.
-- **Streaming focus:** `DPAD_RIGHT` from a service lands on Featured's Play (or the first shelf); `DPAD_LEFT` from the start of any shelf, from Play or from `Browse all` returns to that same service. Opening `Browse all` focuses the first poster; Back focuses `Browse all` again.
+- **Streaming focus:** `DPAD_RIGHT` from a service or `DPAD_DOWN` from the tabs lands on the first card of the first shelf (`Browse all` when there is none), which sits fully visible below the tabs; `DPAD_LEFT` from the start of any shelf or from `Browse all` returns to that same service. Opening `Browse all` focuses the first poster; Back focuses `Browse all` again.
 - **Vertical grid navigation:** In `Genres` and `All`, scroll rapidly down multiple rows — focus stays fully visible, the first row's poster tops are never cut, and moving along a row never moves the grid; switching the list row resets grid scroll to row 0.
 - **Row wrapping:** `DPAD_RIGHT` on a row's last poster goes to the first of the next row; `DPAD_RIGHT` on the very last poster stays put. `DPAD_LEFT` on a row's first poster leaves the grid for the selected entry in the list on the left (and again for the sidebar rail), without changing the list selection or grid scroll position.
 - **Tabs and `Discover`:** `DPAD_DOWN` from a tab lands on Featured's Play (or the first shelf) although the banner runs under the header; `DPAD_UP` returns to the selected tab.
@@ -29,4 +29,4 @@
 ## Phones and tablets (`ui/touch/TouchCatalogScreen.kt`)
 - Tabs Discover, Genres, Streaming and All. Genres and provider folders are a chip row on a phone and a list on a tablet.
 - Grids show a count and a sort menu (Newest first, Top rated, A to Z, Recommended).
-- A service opens its own page with "Browse all N"; Back returns through the grid to the service and then the list.
+- A service opens its own page (rows only, no banner) with "Browse all N"; Back returns through the grid to the service and then the list.
