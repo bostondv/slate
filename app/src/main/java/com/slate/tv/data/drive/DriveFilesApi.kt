@@ -26,6 +26,18 @@ class DriveFullException : IOException("Google Drive is full.")
 class DriveUnauthorizedException : IOException("Google Drive sign-in expired.")
 class DriveHttpException(val code: Int) : IOException("Google Drive answered HTTP $code.")
 
+/** Metadata of a finished recording stored in Google Drive. */
+data class DriveRecordingEntry(
+    val fileId: String,
+    val title: String,
+    val description: String,
+    val sizeBytes: Long,
+    val channelName: String,
+    val startMs: Long,
+    val endMs: Long,
+    val profileSyncId: String,
+)
+
 /**
  * The Drive v3 calls recording needs. Blocking: call on an IO thread. Failures throw [IOException];
  * session addresses and tokens are never put in messages.
@@ -102,12 +114,54 @@ class DriveFilesApi(baseClient: OkHttpClient, apiBaseUrl: String) {
         call(token, Request.Builder().url("$base/drive/v3/files/$fileId").patch(body.json())).use { it.checked() }
     }
 
+    /** Lists finished SLATE recordings stored in Drive (paginated, non-trashed). */
+    fun listRecordings(token: String): List<DriveRecordingEntry> {
+        val results = ArrayList<DriveRecordingEntry>()
+        var pageToken: String? = null
+        do {
+            val builder = "$base/drive/v3/files".toHttpUrl().newBuilder()
+                .addQueryParameter("q", "mimeType = '$MIME' and trashed = false")
+                .addQueryParameter("fields", "nextPageToken,files(id,name,description,size,appProperties)")
+                .addQueryParameter("pageSize", "100")
+            if (!pageToken.isNullOrBlank()) {
+                builder.addQueryParameter("pageToken", pageToken)
+            }
+            call(token, Request.Builder().url(builder.build())).use { response ->
+                val json = JSONObject(response.checked().body!!.string())
+                val files = json.optJSONArray("files") ?: JSONArray()
+                for (i in 0 until files.length()) {
+                    val obj = files.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val props = obj.optJSONObject("appProperties") ?: JSONObject()
+                    val name = obj.optString("name").removeSuffix(".ts").ifBlank { "Recording" }
+                    val startMs = props.optString("start").toLongOrNull() ?: 0L
+                    val endMs = props.optString("end").toLongOrNull() ?: startMs
+                    results += DriveRecordingEntry(
+                        fileId = id,
+                        title = name,
+                        description = obj.optString("description"),
+                        sizeBytes = obj.optString("size").toLongOrNull() ?: 0L,
+                        channelName = props.optString("channel"),
+                        startMs = startMs,
+                        endMs = endMs,
+                        profileSyncId = props.optString("profile"),
+                    )
+                }
+                pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
+            }
+        } while (pageToken != null)
+        return results
+    }
+
     /** Deletes for good, freeing the space. A file already gone counts as deleted. */
     fun delete(token: String, fileId: String) {
         call(token, Request.Builder().url("$base/drive/v3/files/$fileId").delete()).use {
             if (it.code != 404) it.checked()
         }
     }
+
+    /** Streaming URL for Media3 playback (`files/{id}?alt=media`). */
+    fun mediaUrl(fileId: String): String = "$base/drive/v3/files/$fileId?alt=media"
 
     private fun reply(response: Response): DriveUploadReply = when (response.code) {
         308 -> DriveUploadReply.Incomplete(

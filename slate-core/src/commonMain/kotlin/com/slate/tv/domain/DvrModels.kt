@@ -95,6 +95,17 @@ data class DvrSettings(
     }
 }
 
+/** State of the latest Google Drive recordings listing refresh. */
+enum class DriveRecordingsState {
+    IDLE,
+    LOADING,
+    LOADED,
+    OFFLINE,
+    DISCONNECTED,
+    NEEDS_RECONNECT,
+    ERROR,
+}
+
 data class DvrRecordingModel(
     val id: Long,
     val scheduleId: Long?,
@@ -118,11 +129,17 @@ data class DvrRecordingModel(
     val watched: Boolean,
     /** Set while a Drive recording is still being uploaded. */
     val upload: DvrUpload? = null,
+    /** True when a local Drive recording was not found on the latest Drive refresh. */
+    val missingFromDrive: Boolean = false,
 ) {
     val inDrive: Boolean get() = storageKind == DvrStorageKind.GOOGLE_DRIVE && filePath.startsWith("drive:")
-    /** Drive recordings play from this TV only while their start is still here. */
+    val driveFileId: String? get() = filePath.removePrefix("drive:").takeIf { inDrive }
+    /** Local recordings play while bytes exist; Drive recordings play once uploaded and still present in Drive. */
     val canPlay: Boolean
-        get() = bytesWritten > 0L && !inDrive && (status == DvrRecordingStatus.RECORDING || upload?.wholeOnDevice != false)
+        get() = when {
+            inDrive -> !missingFromDrive
+            else -> bytesWritten > 0L && (status == DvrRecordingStatus.RECORDING || upload?.wholeOnDevice != false)
+        }
     val isRecording: Boolean get() = status == DvrRecordingStatus.RECORDING
     val effectiveDurationMs: Long
         get() = when {

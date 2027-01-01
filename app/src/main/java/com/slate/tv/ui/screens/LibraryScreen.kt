@@ -151,6 +151,10 @@ fun LibraryScreen(
     val schedules = dvr?.schedules?.collectAsState()?.value.orEmpty()
     val volumes = dvr?.storageVolumes?.collectAsState()?.value.orEmpty()
     val dvrSettings = dvr?.settings?.collectAsState()?.value
+    val driveListState = dvr?.driveListState?.collectAsState()?.value ?: com.slate.tv.domain.DriveRecordingsState.IDLE
+    val driveError = dvr?.driveError?.collectAsState()?.value
+    val driveState = drive?.connection?.collectAsState()?.value
+    val driveConnected = driveState is DriveConnectionState.Connected || driveState is DriveConnectionState.NeedsReconnect
     val downloadRows = downloads?.downloads?.collectAsState(initial = emptyList())?.value.orEmpty()
     val downloadsUi = LocalDownloads.current
 
@@ -162,6 +166,9 @@ fun LibraryScreen(
     LaunchedEffect(selectedTab, dvr) {
         if (selectedTab == LibraryTab.OFFLINE || selectedTab == LibraryTab.SCHEDULED) {
             dvr?.refreshStorageVolumes()
+        }
+        if (selectedTab == LibraryTab.OFFLINE) {
+            dvr?.refreshDriveRecordings()
         }
     }
 
@@ -258,14 +265,13 @@ fun LibraryScreen(
             }
 
             LibraryTab.OFFLINE -> {
-                if (!canRecord && recordings.isEmpty() && schedules.isEmpty() && downloadRows.isEmpty()) {
+                if (!canRecord && !driveConnected && recordings.isEmpty() && schedules.isEmpty() && downloadRows.isEmpty()) {
                     FreeDvrPreview(
                         canOfferUpgrade = canOfferUpgrade,
                         onUpgrade = onUpgrade,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
-                    val driveState = drive?.connection?.collectAsState()?.value
                     val driveConnectLabel = when (driveState) {
                         DriveConnectionState.Disconnected -> "Connect Google Drive"
                         is DriveConnectionState.NeedsReconnect -> "Reconnect Google Drive"
@@ -281,8 +287,11 @@ fun LibraryScreen(
                         onOpenGuide = onOpenGuide,
                         onOpenRecordingSettings = onOpenRecordingSettings,
                         driveConnectLabel = driveConnectLabel,
+                        driveListState = driveListState,
+                        driveError = driveError,
+                        onRetryDrive = { scope.launch { dvr?.refreshDriveRecordings() } },
                         onConnectDrive = {
-                            if (canRecord) drive?.startConnect() else onUpgrade()
+                            if (canRecord || driveState is DriveConnectionState.NeedsReconnect) drive?.startConnect() else onUpgrade()
                         },
                         onOpenDetail = onOpenDetail,
                         onPlayDownload = { row ->

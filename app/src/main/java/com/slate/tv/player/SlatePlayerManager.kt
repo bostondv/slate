@@ -1,6 +1,8 @@
 package com.slate.tv.player
 
 import com.slate.tv.data.download.isDownloadUrl
+import com.slate.tv.data.drive.DriveAuthInterceptor
+import com.slate.tv.data.drive.DriveDisconnectedException
 import com.slate.tv.data.remote.downloadToCache
 import android.content.Context
 import android.media.audiofx.LoudnessEnhancer
@@ -153,6 +155,7 @@ class SlatePlayerManager(
     private val onConnectionUse: (String?) -> Unit = {},
     private val resolveSubtitles: suspend (String) -> List<SourceSubtitle> = { emptyList() },
     private val releaseStreamUrl: suspend (String) -> Unit = {},
+    private val driveAuth: DriveAuthInterceptor? = null,
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -164,6 +167,7 @@ class SlatePlayerManager(
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
+        .apply { if (driveAuth != null) addInterceptor(driveAuth) }
         .build()
 
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -1535,7 +1539,9 @@ class SlatePlayerManager(
         val currentIdx = _uiState.value.activeSourceIndex
         failedSourceIndices.add(currentIdx)
         request.sources.getOrNull(currentIdx)?.let { failed ->
-            onSourceFailed?.invoke(failed.sourceId, extractErrorCode(error))
+            if (!failed.sourceId.startsWith("drive:")) {
+                onSourceFailed?.invoke(failed.sourceId, extractErrorCode(error))
+            }
         }
 
         val nextCleanIdx = findNextCleanSourceIndex(request.sources, currentIdx, failedSourceIndices)
@@ -1674,7 +1680,20 @@ class SlatePlayerManager(
     }
 
     private fun formatPlaybackError(error: PlaybackException): String {
+        val isDrive = currentRequest?.sources?.getOrNull(_uiState.value.activeSourceIndex)
+            ?.sourceId?.startsWith("drive:") == true
+        val hasDisconnectedCause = generateSequence(error.cause) { it.cause }.take(6)
+            .any { it is DriveDisconnectedException }
         val httpCode = extractHttpStatusCode(error.cause)
+        if (hasDisconnectedCause || (isDrive && httpCode == 401)) {
+            return "Reconnect Google Drive to play this recording."
+        }
+        if (isDrive && (httpCode == 404 || httpCode == 410)) {
+            return "This recording was removed from Google Drive."
+        }
+        if (isDrive && httpCode == 403) {
+            return "Google Drive denied access to this recording."
+        }
         return if (httpCode != null) {
             // Providers often mark channels as recorded that aren't
             if (currentRequest?.isCatchUp == true && httpCode in 400..499) {

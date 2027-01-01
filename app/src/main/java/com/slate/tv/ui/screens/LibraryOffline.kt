@@ -53,6 +53,7 @@ import com.slate.tv.data.download.downloadChoices
 import com.slate.tv.data.download.downloadState
 import com.slate.tv.data.download.downloadStatus
 import com.slate.tv.data.download.fraction
+import com.slate.tv.domain.DriveRecordingsState
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.DvrRecordingModel
 import com.slate.tv.domain.DvrRecordingStatus
@@ -178,6 +179,9 @@ internal fun LibraryOfflineTab(
     modifier: Modifier = Modifier,
     onRetryUpload: (DvrRecordingModel) -> Unit = {},
     driveConnectLabel: String? = null,
+    driveListState: DriveRecordingsState = DriveRecordingsState.IDLE,
+    driveError: String? = null,
+    onRetryDrive: () -> Unit = {},
     onConnectDrive: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
@@ -219,14 +223,32 @@ internal fun LibraryOfflineTab(
         finishedDownloads + finishedRecs
     }
 
+    val driveNotice = remember(driveListState, driveError, recordings, driveConnectLabel) {
+        driveStatusNotice(driveListState, driveError, recordings.any { it.inDrive }, driveConnectLabel != null)
+    }
+
     if (queueItems.isEmpty() && readyItems.isEmpty()) {
+        val subtitle = when (driveListState) {
+            DriveRecordingsState.OFFLINE -> "Offline — can't refresh Google Drive recordings right now."
+            DriveRecordingsState.NEEDS_RECONNECT -> "Reconnect Google Drive to see and play your Drive recordings."
+            DriveRecordingsState.ERROR -> driveError ?: "Couldn't load Google Drive recordings."
+            else -> "Download a movie or episode from its page, or open the Live TV Guide to record a show."
+        }
+        val secondaryLabel = when (driveListState) {
+            DriveRecordingsState.OFFLINE, DriveRecordingsState.ERROR -> "Retry Google Drive"
+            else -> driveConnectLabel ?: "Recording settings"
+        }
+        val onSecondary = when (driveListState) {
+            DriveRecordingsState.OFFLINE, DriveRecordingsState.ERROR -> onRetryDrive
+            else -> if (driveConnectLabel != null) onConnectDrive else onOpenRecordingSettings
+        }
         SlateEmptyState(
             title = "Nothing offline yet",
-            subtitle = "Download a movie or episode from its page, or open the Live TV Guide to record a show.",
+            subtitle = subtitle,
             actionLabel = "Open Live TV Guide",
             onAction = onOpenGuide,
-            secondaryActionLabel = driveConnectLabel ?: "Recording settings",
-            onSecondaryAction = if (driveConnectLabel != null) onConnectDrive else onOpenRecordingSettings,
+            secondaryActionLabel = secondaryLabel,
+            onSecondaryAction = onSecondary,
             modifier = modifier,
         )
         return
@@ -251,6 +273,21 @@ internal fun LibraryOfflineTab(
                     LapsedPremiumNotice(
                         message = "Your saved downloads and recordings stay playable. Renew Slate Premium to add new ones.",
                         onUpgrade = onUpgrade,
+                    )
+                }
+            }
+
+            if (driveNotice != null) {
+                item(key = "drive_notice", contentType = "banner") {
+                    DriveStatusNotice(
+                        message = driveNotice.message,
+                        actionLabel = driveNotice.actionLabel,
+                        isError = driveNotice.isError,
+                        onAction = when (driveNotice.action) {
+                            DriveNoticeAction.RETRY -> onRetryDrive
+                            DriveNoticeAction.CONNECT -> onConnectDrive
+                            DriveNoticeAction.NONE -> null
+                        },
                     )
                 }
             }
@@ -743,6 +780,22 @@ private fun OfflineRecordingPosterCard(
                     modifier = Modifier.align(Alignment.TopStart),
                 )
             }
+            if (rec.inDrive) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(SlateShapes.xs)
+                        .background(if (rec.missingFromDrive) colors.stateLive else colors.card)
+                        .padding(horizontal = SlateSpace.s6, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (rec.missingFromDrive) "MISSING" else "DRIVE",
+                        style = SlateTheme.typography.metaTabular,
+                        color = if (rec.missingFromDrive) colors.inkPrimary else colors.inkSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
             Text(
                 text = rec.title,
                 style = SlateTheme.typography.cardTitle,
@@ -752,13 +805,15 @@ private fun OfflineRecordingPosterCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.Center),
             )
-            val footerTint = when (rec.status) {
-                DvrRecordingStatus.FAILED, DvrRecordingStatus.STOPPED_LOW_SPACE -> colors.stateLive
+            val footerTint = when {
+                rec.missingFromDrive -> colors.stateLive
+                rec.status == DvrRecordingStatus.FAILED || rec.status == DvrRecordingStatus.STOPPED_LOW_SPACE -> colors.stateLive
                 else -> colors.inkSecondary
             }
-            val footerText = when (rec.status) {
-                DvrRecordingStatus.FAILED -> "Failed"
-                DvrRecordingStatus.STOPPED_LOW_SPACE -> "Low space"
+            val footerText = when {
+                rec.missingFromDrive -> "Removed"
+                rec.status == DvrRecordingStatus.FAILED -> "Failed"
+                rec.status == DvrRecordingStatus.STOPPED_LOW_SPACE -> "Low space"
                 else -> rec.channelName
             }
             Text(
@@ -1040,3 +1095,100 @@ internal fun formatScheduleTime(startMs: Long, endMs: Long): String {
 
 private fun formatMinutes(minutes: Long): String =
     if (minutes >= 60L) "${minutes / 60L}h ${minutes % 60L}m" else "${minutes}m"
+
+internal enum class DriveNoticeAction { NONE, RETRY, CONNECT }
+
+internal data class DriveStatusNoticeData(
+    val message: String,
+    val actionLabel: String? = null,
+    val action: DriveNoticeAction = DriveNoticeAction.NONE,
+    val isError: Boolean = false,
+)
+
+internal fun driveStatusNotice(
+    state: DriveRecordingsState,
+    error: String?,
+    hasDriveRecordings: Boolean,
+    canOfferConnect: Boolean,
+): DriveStatusNoticeData? {
+    if (!error.isNullOrBlank()) {
+        return DriveStatusNoticeData(
+            message = error,
+            actionLabel = if (state == DriveRecordingsState.NEEDS_RECONNECT) "Reconnect" else "Retry",
+            action = if (state == DriveRecordingsState.NEEDS_RECONNECT) DriveNoticeAction.CONNECT else DriveNoticeAction.RETRY,
+            isError = true,
+        )
+    }
+    return when (state) {
+        DriveRecordingsState.OFFLINE -> DriveStatusNoticeData(
+            message = "Offline — can't refresh Google Drive recordings.",
+            actionLabel = "Retry",
+            action = DriveNoticeAction.RETRY,
+            isError = true,
+        )
+        DriveRecordingsState.NEEDS_RECONNECT -> DriveStatusNoticeData(
+            message = "Reconnect Google Drive to see and play Drive recordings.",
+            actionLabel = "Reconnect",
+            action = DriveNoticeAction.CONNECT,
+            isError = true,
+        )
+        DriveRecordingsState.DISCONNECTED -> if (hasDriveRecordings) {
+            DriveStatusNoticeData(
+                message = "Google Drive is disconnected. Connect it to play Drive recordings.",
+                actionLabel = if (canOfferConnect) "Connect" else null,
+                action = if (canOfferConnect) DriveNoticeAction.CONNECT else DriveNoticeAction.NONE,
+                isError = true,
+            )
+        } else {
+            null
+        }
+        DriveRecordingsState.ERROR -> DriveStatusNoticeData(
+            message = "Couldn't load Google Drive recordings.",
+            actionLabel = "Retry",
+            action = DriveNoticeAction.RETRY,
+            isError = true,
+        )
+        DriveRecordingsState.IDLE,
+        DriveRecordingsState.LOADING,
+        DriveRecordingsState.LOADED,
+        -> null
+    }
+}
+
+@Composable
+private fun DriveStatusNotice(
+    message: String,
+    actionLabel: String?,
+    isError: Boolean,
+    onAction: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = SlateTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = SlateSize.edgeStart)
+            .clip(SlateShapes.md)
+            .background(colors.cardElevated)
+            .padding(horizontal = SlateSpace.s16, vertical = SlateSpace.s12),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(SlateSpace.s16),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 14.dp, height = 6.dp)
+                .background(if (isError) colors.stateLive else colors.inkSecondary),
+        )
+        Text(
+            text = message,
+            style = SlateTheme.typography.metaTabular,
+            color = colors.inkPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (actionLabel != null && onAction != null) {
+            SlateActionButton(onClick = onAction) { ink -> ActionLabel(actionLabel, ink) }
+        }
+    }
+}

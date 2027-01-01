@@ -20,6 +20,7 @@ import com.slate.tv.data.cloud.DefaultAccountRepository
 import com.slate.tv.data.cloud.KeystoreSecretStore
 import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
+import com.slate.tv.data.drive.DriveAuthInterceptor
 import com.slate.tv.data.drive.DriveConfig
 import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.drive.DriveUploads
@@ -203,6 +204,8 @@ class SlateApp : Application(), ImageLoaderFactory {
             profile = repository.activeProfile,
             canRecord = isTelevision(),
             uploads = driveUploads,
+            drive = driveRepository,
+            driveHttpClient = okHttpClient,
         )
         if (RECORDING_SUPPORTED) dvrRepository.start()
 
@@ -226,6 +229,11 @@ class SlateApp : Application(), ImageLoaderFactory {
             resolveSubtitles = { if (isDownloadUrl(it)) downloads.subtitles(it) else repository.sourceSubtitles(it) },
             onConnectionUse = { downloads.playbackOn(it) },
             releaseStreamUrl = { repository.releaseStreamUrl(it) },
+            driveAuth = if (driveRepository.isConfigured) {
+                DriveAuthInterceptor(driveRepository.config.apiBaseUrl) { force -> driveRepository.accessToken(force) }
+            } else {
+                null
+            },
         )
 
         accountRepository = createAccountRepository(

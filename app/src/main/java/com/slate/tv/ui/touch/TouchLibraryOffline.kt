@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.slate.tv.data.db.DownloadEntity
 import com.slate.tv.data.download.DownloadChoice
@@ -50,14 +51,17 @@ import com.slate.tv.data.download.downloadChoices
 import com.slate.tv.data.download.downloadState
 import com.slate.tv.data.download.downloadStatus
 import com.slate.tv.data.download.fraction
+import com.slate.tv.domain.DriveRecordingsState
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.DvrRecordingModel
 import com.slate.tv.domain.DvrStorageKind
 import com.slate.tv.domain.DvrStorageVolume
 import com.slate.tv.ui.components.formatCount
+import com.slate.tv.ui.screens.DriveNoticeAction
 import com.slate.tv.ui.screens.buildDownloadCaption
 import com.slate.tv.ui.screens.buildRecordingCaption
 import com.slate.tv.ui.screens.downloadQueueOrder
+import com.slate.tv.ui.screens.driveStatusNotice
 import com.slate.tv.ui.screens.finished
 import com.slate.tv.ui.screens.formatDateLabel
 import com.slate.tv.ui.screens.formatDownloadSubtitle
@@ -73,6 +77,7 @@ class OfflineActions(
     val onBrowse: () -> Unit = {},
     val onOpenSettings: () -> Unit = {},
     val onConnectDrive: () -> Unit = {},
+    val onRetryDrive: () -> Unit = {},
     val onOpenDetail: (String) -> Unit = {},
     val onPlayDownload: (DownloadEntity) -> Unit = {},
     val onDownloadChoice: (DownloadEntity, DownloadChoice) -> Unit = { _, _ -> },
@@ -94,6 +99,8 @@ fun TouchLibraryOffline(
     actions: OfflineActions,
     modifier: Modifier = Modifier,
     driveConnectLabel: String? = null,
+    driveListState: DriveRecordingsState = DriveRecordingsState.IDLE,
+    driveError: String? = null,
 ) {
     var downloadSheet by remember { mutableStateOf<Long?>(null) }
     var recordingSheet by remember { mutableStateOf<Long?>(null) }
@@ -108,15 +115,33 @@ fun TouchLibraryOffline(
     val recorded = remember(recordings) { recordings.finished() }
     val lapsed = !canDownload && canOfferUpgrade
 
+    val driveNotice = remember(driveListState, driveError, recordings, driveConnectLabel) {
+        driveStatusNotice(driveListState, driveError, recordings.any { it.inDrive }, driveConnectLabel != null)
+    }
+
     if (queue.isEmpty() && groups.isEmpty() && recorded.isEmpty()) {
+        val body = when (driveListState) {
+            DriveRecordingsState.OFFLINE -> "Offline — can't refresh Google Drive recordings right now."
+            DriveRecordingsState.NEEDS_RECONNECT -> "Reconnect Google Drive to see and play your Drive recordings."
+            DriveRecordingsState.ERROR -> driveError ?: "Couldn't load Google Drive recordings."
+            else -> "Download a movie or episode from its page."
+        }
+        val secondaryLabel = when (driveListState) {
+            DriveRecordingsState.OFFLINE, DriveRecordingsState.ERROR -> "Retry Google Drive"
+            else -> driveConnectLabel ?: "Download settings"
+        }
+        val onSecondary = when (driveListState) {
+            DriveRecordingsState.OFFLINE, DriveRecordingsState.ERROR -> actions.onRetryDrive
+            else -> if (driveConnectLabel != null) actions.onConnectDrive else actions.onOpenSettings
+        }
         TouchEmptyState(
             title = "Nothing offline yet",
-            body = "Download a movie or episode from its page.",
+            body = body,
             modifier = modifier,
             actionLabel = "Browse movies",
             onAction = actions.onBrowse,
-            secondaryLabel = driveConnectLabel ?: "Download settings",
-            onSecondary = if (driveConnectLabel != null) actions.onConnectDrive else actions.onOpenSettings,
+            secondaryLabel = secondaryLabel,
+            onSecondary = onSecondary,
         )
         return
     }
@@ -136,6 +161,29 @@ fun TouchLibraryOffline(
                 )
             }
         }
+        if (driveNotice != null) {
+            item(key = "drive_notice") {
+                val colors = SlateTheme.colors
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = touchEdge(), vertical = SlateSpace.s6)
+                        .clip(SlateShapes.md)
+                        .background(colors.cardElevated)
+                        .padding(horizontal = SlateSpace.s12, vertical = SlateSpace.s10),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(SlateSpace.s10),
+                ) {
+                    Box(Modifier.size(width = 10.dp, height = 5.dp).background(if (driveNotice.isError) colors.stateLive else colors.inkSecondary))
+                    Text(driveNotice.message, style = TouchType.meta, color = colors.inkPrimary, modifier = Modifier.weight(1f))
+                    when (driveNotice.action) {
+                        DriveNoticeAction.RETRY -> TouchSecondaryButton(driveNotice.actionLabel ?: "Retry", actions.onRetryDrive)
+                        DriveNoticeAction.CONNECT -> TouchSecondaryButton(driveNotice.actionLabel ?: "Connect", actions.onConnectDrive)
+                        DriveNoticeAction.NONE -> Unit
+                    }
+                }
+            }
+        }
         item(key = "storage") { StorageSummary(downloads, recordings, volume) }
         if (queue.isNotEmpty()) {
             item(key = "queue_heading") {
@@ -150,7 +198,7 @@ fun TouchLibraryOffline(
         val count = groups.sumOf { it.rows.size } + recorded.size
         if (count > 0) {
             item(key = "ready_heading") {
-                val bytes = groups.sumOf { group -> group.rows.sumOf { it.bytesDownloaded } } + recorded.sumOf { it.bytesWritten }
+                val bytes = groups.sumOf { group -> group.rows.sumOf { it.bytesDownloaded } } + recorded.filterNot { it.inDrive }.sumOf { it.bytesWritten }
                 TouchSectionHeading(
                     "Ready to watch",
                     count = formatCount(count),
@@ -191,9 +239,9 @@ fun TouchLibraryOffline(
             RecordingRow(
                 rec,
                 onClick = { recordingSheet = rec.id },
-                icon = if (rec.bytesWritten > 0L) Icons.Rounded.PlayArrow else Icons.Rounded.Close,
-                action = if (rec.bytesWritten > 0L) "Play ${rec.title}" else "Delete ${rec.title}",
-                onAction = { if (rec.bytesWritten > 0L) actions.onPlayRecording(rec) else removeRecording = rec.id },
+                icon = if (rec.canPlay) Icons.Rounded.PlayArrow else Icons.Rounded.Close,
+                action = if (rec.canPlay) "Play ${rec.title}" else "Delete ${rec.title}",
+                onAction = { if (rec.canPlay) actions.onPlayRecording(rec) else removeRecording = rec.id },
             )
         }
     }
@@ -248,7 +296,7 @@ fun TouchLibraryOffline(
                 rec.storageKind.label,
             ).joinToString(" · "),
             error = rec.errorMessage,
-            primary = if (rec.bytesWritten > 0L) {
+            primary = if (rec.canPlay) {
                 (if (rec.positionMs > 15_000L && !rec.watched) "Resume" else "Play") to { actions.onPlayRecording(rec) }
             } else {
                 null
@@ -270,7 +318,11 @@ fun TouchLibraryOffline(
     recordings.firstOrNull { it.id == removeRecording }?.let { rec ->
         TouchLibraryConfirm(
             title = "Delete ${rec.title}?",
-            message = "The recorded video file (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be removed from ${rec.storageKind.label}.",
+            message = if (rec.inDrive) {
+                "The recording (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be permanently deleted from Google Drive, on every device."
+            } else {
+                "The recorded video file (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be removed from ${rec.storageKind.label}."
+            },
             confirm = "Delete",
             onConfirm = { actions.onDeleteRecording(rec) },
             onDismiss = { removeRecording = null },
@@ -288,7 +340,7 @@ private fun StorageSummary(
 ) {
     val colors = SlateTheme.colors
     val downloaded = downloads.sumOf { it.bytesDownloaded }
-    val recorded = recordings.sumOf { it.bytesWritten }
+    val recorded = recordings.filterNot { it.inDrive }.sumOf { it.bytesWritten }
     val free = volume?.freeBytes?.coerceAtLeast(0L)
     val where = volume?.kind?.takeIf { it != DvrStorageKind.INTERNAL }?.label
     Column(
@@ -431,14 +483,32 @@ private fun RecordingRow(
     onAction: () -> Unit,
 ) {
     val colors = SlateTheme.colors
+    val subtitle = buildString {
+        append(buildRecordingCaption(rec).replaceFirst(Regex("^Recording"), "Recorded ${formatDateLabel(rec.startMs)}"))
+        if (rec.missingFromDrive) append(" · Removed from Drive")
+    }
     TouchListRow(
         title = rec.title,
-        subtitle = buildRecordingCaption(rec).replaceFirst(Regex("^Recording"), "Recorded ${formatDateLabel(rec.startMs)}"),
+        subtitle = subtitle,
         onClick = onClick,
         onHold = onClick,
         leading = {
             Box(Modifier.width(52.dp).aspectRatio(2f / 3f).clip(SlateShapes.md).background(colors.cardElevated), Alignment.Center) {
                 TouchChannelLogo(rec.channelLogoUrl, rec.channelName, size = 44.dp)
+                if (rec.inDrive) {
+                    Text(
+                        text = if (rec.missingFromDrive) "MISSING" else "DRIVE",
+                        style = SlateTheme.typography.metaTabular,
+                        color = if (rec.missingFromDrive) colors.inkPrimary else colors.inkSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(if (rec.missingFromDrive) colors.stateLive else colors.card)
+                            .padding(vertical = 1.dp),
+                    )
+                }
             }
         },
         trailing = { RowButton(icon, action, onAction) },

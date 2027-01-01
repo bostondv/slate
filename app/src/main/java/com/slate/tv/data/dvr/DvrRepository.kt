@@ -9,9 +9,14 @@ import com.slate.tv.data.db.DvrRecordingEntity
 import com.slate.tv.data.db.DvrScheduleEntity
 import com.slate.tv.data.db.SlateDatabase
 import com.slate.tv.data.drive.DriveConnectionState
+import com.slate.tv.data.drive.DriveFilesApi
+import com.slate.tv.data.drive.DriveRecordingEntry
+import com.slate.tv.data.drive.DriveUnauthorizedException
 import com.slate.tv.data.drive.DriveUploads
+import com.slate.tv.data.drive.GoogleDriveRepository
 import com.slate.tv.data.sees
 import com.slate.tv.data.visibleTo
+import com.slate.tv.domain.DriveRecordingsState
 import com.slate.tv.domain.DvrRecordingModel
 import com.slate.tv.domain.DvrRecordingStatus
 import com.slate.tv.domain.DvrRecurrence
@@ -28,6 +33,9 @@ import com.slate.tv.domain.PlaybackRequest
 import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SourceOption
 import com.slate.tv.domain.enumOr
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +45,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +57,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 
 data class PreparedScheduledRun(
     val recordingId: Long,
@@ -67,6 +78,9 @@ class DvrRepository(
     private val profile: StateFlow<ProfileModel?>,
     /** Recording to Google Drive; null where this device can't. */
     private val uploads: DriveUploads? = null,
+    /** Google Drive account for listing, playing and deleting Drive recordings on any Android device. */
+    private val drive: GoogleDriveRepository? = null,
+    driveHttpClient: OkHttpClient? = null,
     val storage: RecordingStorageProvider = LocalAndSmbRecordingStorage(context)
         .let { local -> if (uploads != null) DriveRecordingStorage(local, uploads) else local },
     private val scheduler: DvrScheduler = DvrScheduler(context),
@@ -86,13 +100,74 @@ class DvrRepository(
     private val _storageVolumes = MutableStateFlow<List<DvrStorageVolume>>(emptyList())
     val storageVolumes: StateFlow<List<DvrStorageVolume>> = _storageVolumes.asStateFlow()
 
-    /** The recordings the active profile sees. */
-    val recordings: StateFlow<List<DvrRecordingModel>> = dao.observeRecordings()
-        .visibleTo(profile) { it.ownerProfileId }
-        .combine(uploads?.states ?: MutableStateFlow(emptyMap())) { rows, states ->
-            rows.map { it.toModel().copy(upload = states[it.id]) }
+    private val driveApi: DriveFilesApi? =
+        if (drive != null && driveHttpClient != null) DriveFilesApi(driveHttpClient, drive.config.apiBaseUrl) else null
+    private val driveRefreshLock = Mutex()
+    private val remoteIdMap = ConcurrentHashMap<String, Long>()
+    private val nextRemoteId = AtomicLong(-1L)
+
+    private val _driveEntries = MutableStateFlow<List<DriveRecordingEntry>>(emptyList())
+    private val _driveListState = MutableStateFlow(DriveRecordingsState.IDLE)
+    val driveListState: StateFlow<DriveRecordingsState> = _driveListState.asStateFlow()
+
+    private val _driveError = MutableStateFlow<String?>(null)
+    val driveError: StateFlow<String?> = _driveError.asStateFlow()
+
+    /** The recordings the active profile sees (local merged with Google Drive, deduplicated). */
+    val recordings: StateFlow<List<DvrRecordingModel>> = combine(
+        dao.observeRecordings(),
+        uploads?.states ?: MutableStateFlow(emptyMap<Long, com.slate.tv.domain.DvrUpload>()),
+        profile.filterNotNull(),
+        database.profileDao().observeAll(),
+        _driveEntries,
+        _driveListState,
+    ) { args ->
+        @Suppress("UNCHECKED_CAST")
+        val rows = args[0] as List<DvrRecordingEntity>
+        @Suppress("UNCHECKED_CAST")
+        val states = args[1] as Map<Long, com.slate.tv.domain.DvrUpload>
+        val active = args[2] as ProfileModel
+        @Suppress("UNCHECKED_CAST")
+        val profiles = args[3] as List<com.slate.tv.data.db.ProfileEntity>
+        @Suppress("UNCHECKED_CAST")
+        val driveEntries = args[4] as List<DriveRecordingEntry>
+        val listState = args[5] as DriveRecordingsState
+
+        val activeSyncId = profiles.firstOrNull { it.id == active.id }?.syncId.orEmpty()
+        val localDriveIds = rows.mapNotNullTo(HashSet()) { row ->
+            row.filePath.removePrefix(DriveUploads.FILE_PREFIX)
+                .takeIf { row.storageKind == DvrStorageKind.GOOGLE_DRIVE.name && row.filePath.startsWith(DriveUploads.FILE_PREFIX) }
         }
-        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+        val liveDriveIds = if (listState == DriveRecordingsState.LOADED) {
+            driveEntries.mapTo(HashSet()) { it.fileId }
+        } else {
+            null
+        }
+        val localVisible = rows
+            .filter { active.sees(it.ownerProfileId) }
+            .map { row ->
+                val model = row.toModel().copy(upload = states[row.id])
+                val fileId = model.driveFileId
+                if (liveDriveIds != null && fileId != null && fileId !in liveDriveIds) {
+                    model.copy(
+                        missingFromDrive = true,
+                        errorMessage = model.errorMessage.ifBlank { "Removed from Google Drive." },
+                    )
+                } else {
+                    model
+                }
+            }
+        val remoteVisible = driveEntries
+            .filter { entry -> entry.fileId !in localDriveIds }
+            .filter { entry ->
+                !active.isKids || (entry.profileSyncId.isNotBlank() && entry.profileSyncId == activeSyncId)
+            }
+            .map { entry -> entry.toModel(remoteIdFor(entry.fileId)) }
+        (localVisible + remoteVisible).sortedWith(
+            compareBy<DvrRecordingModel> { if (it.isRecording) 0 else 1 }
+                .thenByDescending { it.startMs },
+        )
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** Every profile's: each holds a connection, whoever may see it. */
     private val everyRecording: StateFlow<List<DvrRecordingModel>> = dao.observeRecordings()
@@ -132,14 +207,41 @@ class DvrRepository(
             rescheduleAllPending()
             refreshStorageVolumes()
         }
-        uploads?.let { drive ->
-            drive.makeRoom = ::deleteOldestWatchedOnDrive
+        uploads?.let { driveUploads ->
+            driveUploads.makeRoom = ::deleteOldestWatchedOnDrive
             scope.launch(Dispatchers.IO) {
                 startup?.join()
-                drive.connection.collect { state ->
+                driveUploads.connection.collect { state ->
                     _settings.value = loadSettings()
                     refreshStorageVolumes()
-                    if (state is DriveConnectionState.Connected) drive.onConnected()
+                    if (state is DriveConnectionState.Connected) driveUploads.onConnected()
+                }
+            }
+        }
+        drive?.let { driveRepo ->
+            scope.launch(Dispatchers.IO) {
+                startup?.join()
+                driveRepo.connection.collect { state ->
+                    when (state) {
+                        DriveConnectionState.NotConfigured -> {
+                            _driveEntries.value = emptyList()
+                            _driveListState.value = DriveRecordingsState.IDLE
+                            _driveError.value = null
+                        }
+                        DriveConnectionState.Disconnected -> {
+                            _driveEntries.value = emptyList()
+                            _driveListState.value = DriveRecordingsState.DISCONNECTED
+                            _driveError.value = null
+                        }
+                        is DriveConnectionState.NeedsReconnect -> {
+                            _driveEntries.value = emptyList()
+                            _driveListState.value = DriveRecordingsState.NEEDS_RECONNECT
+                            _driveError.value = null
+                        }
+                        is DriveConnectionState.Connected -> {
+                            refreshDriveRecordings()
+                        }
+                    }
                 }
             }
         }
@@ -209,6 +311,105 @@ class DvrRepository(
 
     suspend fun refreshStorageVolumes() {
         _storageVolumes.value = runCatching { storage.listVolumes(_settings.value.smb) }.getOrDefault(emptyList())
+    }
+
+    /** Fetches the account's finished recordings from Google Drive (source of truth; no Room rows synced). */
+    suspend fun refreshDriveRecordings() = withContext(Dispatchers.IO) {
+        val repo = drive ?: return@withContext
+        val api = driveApi ?: return@withContext
+        if (!repo.isConfigured) {
+            _driveEntries.value = emptyList()
+            _driveListState.value = DriveRecordingsState.IDLE
+            _driveError.value = null
+            return@withContext
+        }
+        when (repo.connection.value) {
+            DriveConnectionState.NotConfigured -> {
+                _driveEntries.value = emptyList()
+                _driveListState.value = DriveRecordingsState.IDLE
+                _driveError.value = null
+                return@withContext
+            }
+            DriveConnectionState.Disconnected -> {
+                _driveEntries.value = emptyList()
+                _driveListState.value = DriveRecordingsState.DISCONNECTED
+                _driveError.value = null
+                return@withContext
+            }
+            is DriveConnectionState.NeedsReconnect -> {
+                _driveEntries.value = emptyList()
+                _driveListState.value = DriveRecordingsState.NEEDS_RECONNECT
+                _driveError.value = null
+                return@withContext
+            }
+            is DriveConnectionState.Connected -> Unit
+        }
+        driveRefreshLock.withLock {
+            _driveListState.value = DriveRecordingsState.LOADING
+            _driveError.value = null
+            try {
+                val entries = driveAuthorized(repo) { token -> api.listRecordings(token) }
+                _driveEntries.value = entries
+                _driveListState.value = DriveRecordingsState.LOADED
+            } catch (_: DriveUnauthorizedException) {
+                _driveEntries.value = emptyList()
+                _driveListState.value = DriveRecordingsState.NEEDS_RECONNECT
+            } catch (_: IOException) {
+                _driveListState.value = DriveRecordingsState.OFFLINE
+            } catch (_: Exception) {
+                _driveListState.value = DriveRecordingsState.ERROR
+                _driveError.value = "Couldn't load Google Drive recordings."
+            }
+        }
+    }
+
+    /** Deletes a recording (local, Drive-backed local, or remote-only Drive file). */
+    suspend fun deleteRecording(recordingId: Long) = withContext(Dispatchers.IO) {
+        if (recordingId < 0L) {
+            val fileId = remoteIdMap.entries.firstOrNull { it.value == recordingId }?.key ?: return@withContext
+            val repo = drive ?: return@withContext
+            val api = driveApi ?: return@withContext
+            try {
+                driveAuthorized(repo) { token -> api.delete(token, fileId) }
+                _driveEntries.update { list -> list.filterNot { it.fileId == fileId } }
+                _driveError.value = null
+            } catch (_: DriveUnauthorizedException) {
+                _driveListState.value = DriveRecordingsState.NEEDS_RECONNECT
+                _driveError.value = "Reconnect Google Drive to delete this recording."
+            } catch (_: IOException) {
+                _driveError.value = "Couldn't delete it from Google Drive. Check the connection and try again."
+            }
+            return@withContext
+        }
+        val row = dao.getRecording(recordingId) ?: return@withContext
+        if (row.status == DvrRecordingStatus.RECORDING.name) {
+            DvrRecordingService.stopRecording(context, recordingId)
+        }
+        if (row.storageKind == DvrStorageKind.GOOGLE_DRIVE.name) {
+            val fileId = row.filePath.removePrefix(DriveUploads.FILE_PREFIX)
+                .takeIf { row.filePath.startsWith(DriveUploads.FILE_PREFIX) }
+            val deleted = when {
+                uploads != null -> uploads.delete(recordingId, row.filePath)
+                fileId != null && drive != null && driveApi != null -> try {
+                    driveAuthorized(drive) { token -> driveApi.delete(token, fileId) }
+                    true
+                } catch (_: IOException) {
+                    false
+                }
+                else -> fileId == null
+            }
+            if (!deleted) {
+                dao.setRecordingError(recordingId, "Couldn't delete it from Google Drive. Check the connection and try again.")
+                return@withContext
+            }
+            if (fileId != null) {
+                _driveEntries.update { list -> list.filterNot { it.fileId == fileId } }
+            }
+        } else if (row.filePath.isNotBlank()) {
+            storage.deleteFile(row.storageId, row.filePath, _settings.value.smb)
+        }
+        dao.deleteRecording(recordingId)
+        refreshStorageVolumes()
     }
 
     fun activeVolume(): DvrStorageVolume? {
@@ -321,23 +522,6 @@ class DvrRepository(
 
     fun stopRecording(recordingId: Long) {
         DvrRecordingService.stopRecording(context, recordingId)
-    }
-
-    suspend fun deleteRecording(recordingId: Long) = withContext(Dispatchers.IO) {
-        val row = dao.getRecording(recordingId) ?: return@withContext
-        if (row.status == DvrRecordingStatus.RECORDING.name) {
-            DvrRecordingService.stopRecording(context, recordingId)
-        }
-        if (row.storageKind == DvrStorageKind.GOOGLE_DRIVE.name) {
-            if (uploads?.delete(recordingId, row.filePath) == false) {
-                dao.setRecordingError(recordingId, "Couldn't delete it from Google Drive. Check the connection and try again.")
-                return@withContext
-            }
-        } else if (row.filePath.isNotBlank()) {
-            storage.deleteFile(row.storageId, row.filePath, _settings.value.smb)
-        }
-        dao.deleteRecording(recordingId)
-        refreshStorageVolumes()
     }
 
     suspend fun cancelSchedule(scheduleId: Long) = withContext(Dispatchers.IO) {
@@ -489,8 +673,69 @@ class DvrRepository(
         uploads?.captureEnded(recordingId)
     }
 
+    fun clearDriveError() {
+        _driveError.value = null
+    }
+
+    private fun remoteIdFor(fileId: String): Long =
+        remoteIdMap.getOrPut(fileId) { nextRemoteId.getAndDecrement() }
+
+    private suspend fun <T> driveAuthorized(repo: GoogleDriveRepository, call: suspend (String) -> T): T {
+        val firstToken = repo.accessToken(false)
+            ?: if (repo.connection.value is DriveConnectionState.Connected) {
+                throw IOException("Couldn't reach Google.")
+            } else {
+                throw DriveUnauthorizedException()
+            }
+        return try {
+            call(firstToken)
+        } catch (_: DriveUnauthorizedException) {
+            val refreshed = repo.accessToken(true)
+                ?: if (repo.connection.value is DriveConnectionState.Connected) {
+                    throw IOException("Couldn't reach Google.")
+                } else {
+                    throw DriveUnauthorizedException()
+                }
+            call(refreshed)
+        }
+    }
+
     fun buildPlaybackRequest(recording: DvrRecordingModel): PlaybackRequest? {
-        if (recording.filePath.isBlank() || recording.inDrive) return null
+        if (recording.filePath.isBlank()) return null
+        if (recording.inDrive) {
+            if (recording.missingFromDrive) return null
+            val api = driveApi ?: return null
+            val fileId = recording.driveFileId ?: return null
+            val url = api.mediaUrl(fileId)
+            val subtitle = buildString {
+                if (recording.channelName.isNotBlank()) append(recording.channelName).append(" · ")
+                append("Google Drive")
+            }
+            return PlaybackRequest(
+                itemKey = "$RECORDING_KEY_PREFIX${recording.id}",
+                title = recording.title,
+                subtitle = subtitle,
+                mediaType = MediaType.MOVIE,
+                sources = listOf(
+                    SourceOption(
+                        sourceId = "drive:$fileId",
+                        streamUrl = url,
+                        label = listOfNotNull(
+                            recording.channelName.takeIf { it.isNotBlank() },
+                            "(Google Drive)",
+                        ).joinToString(" "),
+                        rawTitle = recording.title,
+                        languageTag = "",
+                        qualityLabel = "DVR",
+                        isCam = false,
+                        isPrimary = true,
+                    ),
+                ),
+                startPositionMs = if (recording.watched) 0L else recording.positionMs,
+                posterUrl = recording.channelLogoUrl,
+                isCatchUp = false,
+            )
+        }
         val url = if (recording.storageId == DvrSettings.SMB_STORAGE_ID ||
             recording.storageId == DvrSettings.DRIVE_STORAGE_ID
         ) {
@@ -529,6 +774,8 @@ class DvrRepository(
 
     suspend fun updatePlaybackProgress(recordingId: Long, positionMs: Long, durationMs: Long) =
         withContext(Dispatchers.IO) {
+            // Remote-only Drive recordings aren't stored in Room; resume position isn't shared across devices.
+            if (recordingId <= 0L) return@withContext
             val watched = durationMs > 0L && positionMs >= (durationMs * 0.92).toLong()
             dao.updatePlaybackProgress(recordingId, positionMs, durationMs, watched)
         }
@@ -641,6 +888,29 @@ class DvrRepository(
             }
     }
 }
+
+private fun DriveRecordingEntry.toModel(id: Long) = DvrRecordingModel(
+    id = id,
+    scheduleId = null,
+    channelKey = "",
+    channelName = channelName,
+    channelLogoUrl = "",
+    title = title,
+    description = description,
+    startMs = startMs,
+    endMs = endMs,
+    actualStartMs = startMs,
+    actualEndMs = endMs,
+    filePath = DriveUploads.FILE_PREFIX + fileId,
+    storageId = DvrSettings.DRIVE_STORAGE_ID,
+    storageKind = DvrStorageKind.GOOGLE_DRIVE,
+    bytesWritten = sizeBytes,
+    status = DvrRecordingStatus.COMPLETED,
+    errorMessage = "",
+    positionMs = 0L,
+    durationMs = (endMs - startMs).coerceAtLeast(0L),
+    watched = false,
+)
 
 private fun DvrRecordingEntity.toModel() = DvrRecordingModel(
     id = id,

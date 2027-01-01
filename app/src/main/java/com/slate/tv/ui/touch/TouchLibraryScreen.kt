@@ -57,13 +57,23 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
     val recordings = dvr?.recordings?.collectAsState()?.value.orEmpty()
     val volumes = dvr?.storageVolumes?.collectAsState()?.value.orEmpty()
     val storageId = dvr?.settings?.collectAsState()?.value?.storageId
+    val drive = env.drive
+    val driveState = drive?.connection?.collectAsState()?.value
+    val driveConnected = driveState is DriveConnectionState.Connected || driveState is DriveConnectionState.NeedsReconnect
+    val driveListState = dvr?.driveListState?.collectAsState()?.value ?: com.slate.tv.domain.DriveRecordingsState.IDLE
+    val driveError = dvr?.driveError?.collectAsState()?.value
     val rows = remember(downloads) { downloads?.downloads }?.collectAsState(emptyList())?.value.orEmpty()
     val downloadsUi = LocalDownloads.current
     val scope = rememberCoroutineScope()
     val volume = remember(volumes, storageId) {
         volumes.firstOrNull { it.id == storageId && it.available } ?: volumes.firstOrNull()
     }
-    LaunchedEffect(tab, dvr) { if (tab != LibraryTab.SAVED) dvr?.refreshStorageVolumes() }
+    LaunchedEffect(tab, dvr) {
+        if (tab != LibraryTab.SAVED) {
+            dvr?.refreshStorageVolumes()
+            dvr?.refreshDriveRecordings()
+        }
+    }
 
     var retry by remember { mutableIntStateOf(0) }
     var saved by remember { mutableStateOf<SavedState>(SavedState.Loading) }
@@ -72,7 +82,7 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
     }
 
     // Nothing here to show someone without Premium who never saved anything
-    val preview = !env.canDownload && recordings.isEmpty() && rows.isEmpty()
+    val preview = !env.canDownload && !driveConnected && recordings.isEmpty() && rows.isEmpty()
     val upgrade = { viewModel.openPremium(PremiumFeature.DOWNLOADS) }
 
     Column(modifier.fillMaxSize()) {
@@ -92,8 +102,6 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
             )
             preview -> TouchLibraryPreview(env.canOfferPremium, upgrade, body)
             else -> {
-                val drive = env.drive
-                val driveState = drive?.connection?.collectAsState()?.value
                 val driveConnectLabel = when (driveState) {
                     DriveConnectionState.Disconnected -> "Connect Google Drive"
                     is DriveConnectionState.NeedsReconnect -> "Reconnect Google Drive"
@@ -106,13 +114,16 @@ fun TouchLibraryScreen(env: TouchEnv, modifier: Modifier = Modifier) {
                     canDownload = env.canDownload,
                     canOfferUpgrade = env.canOfferPremium,
                     driveConnectLabel = driveConnectLabel,
+                    driveListState = driveListState,
+                    driveError = driveError,
                     actions = OfflineActions(
                         onUpgrade = upgrade,
                         onBrowse = { viewModel.selectDestination(NavDestination.MOVIES) },
                         onOpenSettings = { env.openSettings(SettingsSection.DOWNLOADS) },
                         onConnectDrive = {
-                            if (env.canDownload) drive?.startConnect() else upgrade()
+                            if (env.canDownload || driveState is DriveConnectionState.NeedsReconnect) drive?.startConnect() else upgrade()
                         },
+                        onRetryDrive = { scope.launch { dvr?.refreshDriveRecordings() } },
                         onOpenDetail = viewModel::openDetail,
                         onPlayDownload = { row ->
                             scope.launch { downloads?.playbackRequest(row.id)?.let(viewModel::playRequest) }
