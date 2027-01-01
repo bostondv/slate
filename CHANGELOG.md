@@ -2,6 +2,22 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v1.1.0-beta.4 - 2027-01-01
+
+**New**
+- Picks for you: once you've watched, saved or rated a few titles, Home, Discover, Streaming and Search suggest films and series for you. It is free, and you can reset it in Settings. With Premium, every device shows the same picks.
+- Add your source with the TV remote: choose Set up on this TV, no phone needed.
+- On phones and tablets, drag across the picture to seek, drag up or down for brightness and volume, and double tap to skip 10 seconds.
+
+**Changed**
+- Episodes on TV are a row of large picture cards again, instead of a small list.
+- Popular rows now favour newer titles.
+- Streaming service pages drop the big banner and go straight to the rows.
+- More like this lists the rest of a franchise first, then similar titles.
+
+**Fixed**
+- Left from the first poster in a row of a grid goes to the list beside it, not the row above.
+
 ## v1.1.0-beta.3 - 2026-12-30
 
 Slate now runs on Android phones and tablets, with its own touch layout, alongside your TV.
