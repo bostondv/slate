@@ -2,6 +2,16 @@
 
 What changed in each release of Slate, newest first. The newest heading is the app's version: see [Release](README.md#release).
 
+## v1.1.0-beta.5 - 2027-01-01
+
+**New**
+- Record to Google Drive with Slate Premium: connect it once, and recordings upload while your TV records. It is the default place for new recordings once connected, and you can pick another in Settings.
+- Play your Drive recordings on any of your Android TVs, phones and tablets, from Library, Offline. Deleting one removes it from Google Drive.
+- Movies and Series have a History tab with everything you've watched.
+
+**Changed**
+- History has moved out of Library into Movies and Series.
+
 ## v1.1.0-beta.4 - 2027-01-01
 
 **New**
