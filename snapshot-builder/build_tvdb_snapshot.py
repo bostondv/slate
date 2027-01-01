@@ -503,7 +503,7 @@ def build(
     extras_path: Optional[Path] = None, ids_path: Optional[Path] = None,
     motn_cache_path: Optional[Path] = None,
     motn_budget: int = motn_availability.DEFAULT_MONTHLY_BUDGET,
-    motn_backfill_pages: int = motn_availability.DEFAULT_BACKFILL_PAGES,
+    motn_backfill_pages: Optional[int] = None,
     motn_max_adds: int = motn_availability.DEFAULT_MAX_ADDS,
 ) -> Dict[str, Any]:
     started = time.time()
@@ -573,12 +573,16 @@ def build(
             except RuntimeError:
                 print("[motn] MOTN_API_KEY not set; using cached availability only")
             if motn_key:
-                motn_report = motn_availability.sync(
-                    motn_availability.MotnClient(motn_key),
-                    motn_cache,
-                    budget_limit=motn_budget,
-                    backfill_pages=motn_backfill_pages,
-                )
+                try:
+                    motn_report = motn_availability.sync(
+                        motn_availability.MotnClient(motn_key),
+                        motn_cache,
+                        budget_limit=motn_budget,
+                        backfill_pages=motn_backfill_pages,
+                    )
+                finally:
+                    # Keep the requests already paid for if the run is cut short.
+                    motn_availability.save_cache(motn_cache_path, motn_cache)
             motn_availability.save_cache(motn_cache_path, motn_cache)
             merge_stats = motn_availability.apply_to_items(items, motn_cache)
             existing_ids = {int(item["id"]) for item in items}
@@ -591,7 +595,7 @@ def build(
                 today,
                 existing_ids,
                 max_adds=motn_max_adds,
-                done_mask=motn_availability.complete_bits(motn_cache),
+                done_mask=lambda year: motn_availability.complete_bits(motn_cache, year),
             )
             items += added_items
             motn_availability.log_summary(motn_report, merge_stats, added=len(added_items))
@@ -627,7 +631,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--ids-out", type=Path, help="Also write the series' TheTVDB and IMDb ids here, for build_episodes.py")
     parser.add_argument("--motn-cache", type=Path, help="Durable Movie of the Night availability cache (not published)")
     parser.add_argument("--motn-budget", type=int, default=motn_availability.DEFAULT_MONTHLY_BUDGET, help="Hard monthly MOTN request cap")
-    parser.add_argument("--motn-backfill-pages", type=int, default=motn_availability.DEFAULT_BACKFILL_PAGES, help="Max MOTN backfill pages per run")
+    parser.add_argument("--motn-backfill-pages", type=int, help="Max MOTN backfill pages per run (default: all the monthly cap can spare)")
     parser.add_argument("--motn-max-adds", type=int, default=motn_availability.DEFAULT_MAX_ADDS, help="Max missing MOTN titles to add from TheTVDB per run")
     parser.add_argument("--copy-android-seed", action="store_true", help=f"Also write {SEED_PATH.name} (and the extras seed) into the app's assets")
     args = parser.parse_args(argv)

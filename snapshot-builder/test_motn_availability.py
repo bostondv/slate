@@ -48,6 +48,11 @@ def _show(imdb_id, tmdb_id, title, show_type="movie", options=None):
     }
 
 
+def _finish(cache, service, pass_number):
+    for kind in ("movie", "series"):
+        cache["backfill"][f"{service}.{kind}.{pass_number}"] = {"cursor": "", "done": True, "pages": 1}
+
+
 class MotnCacheAndMatchingTests(unittest.TestCase):
     def test_cache_round_trip_and_month_rollover(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -123,8 +128,16 @@ class MotnCacheAndMatchingTests(unittest.TestCase):
         self.assertEqual(items[2]["pm"], ProviderBits.NETFLIX | ProviderBits.APPLE_TV)
         self.assertEqual([e["im"] for e in stats["missing_entries"]], ["tt0000003"])
 
-        # Mark Netflix backfill done: availability decides Netflix (items 200 and 400 lose Netflix).
-        cache["backfill"]["netflix"] = {"cursor": "", "done": True, "pages": 3}
+        # Pass 1 done: availability decides Netflix from 2024 on only.
+        items[2]["y"] = 2024
+        _finish(cache, "netflix", 1)
+        recent = [dict(item) for item in items]
+        motn.apply_to_items(recent, cache)
+        self.assertEqual(recent[1]["pm"], ProviderBits.NETFLIX | ProviderBits.HULU)
+        self.assertEqual(recent[2]["pm"], ProviderBits.APPLE_TV)
+
+        # Pass 2 done too: availability decides Netflix for older titles as well.
+        _finish(cache, "netflix", 2)
         stats2 = motn.apply_to_items(items, cache)
         self.assertEqual(items[0]["pm"], ProviderBits.HBO_MAX | ProviderBits.NETFLIX)
         self.assertEqual(items[1]["pm"], ProviderBits.HULU)
@@ -189,47 +202,76 @@ class MotnSyncTests(unittest.TestCase):
         self.assertEqual(motn.active_mask(cache["entries"]["im:tt0000002"]), ProviderBits.HBO_MAX)
         self.assertEqual(report["quota_headers"]["x-ratelimit-requests-remaining"], "899")
 
-    def test_backfill_netflix_first_and_resumes_cursor(self):
+    def test_backfill_pass_order_and_resume(self):
         cache = motn.empty_cache(NOW)
-        cache["changes_since"] = NOW  # Pretend changes already caught up
+        seen = []
 
         def handler(path, params):
             if path == "/changes":
                 return {"changes": [], "shows": {}, "hasMore": False}
             self.assertEqual(path, "/shows/search/filters")
-            if params["catalogs"].startswith("netflix"):
-                if "cursor" not in params:
-                    return {
-                        "shows": [_show("tt1000001", "movie/101", "NF 1", options=[{"type": "subscription", "service": {"id": "netflix"}, "availableSince": NOW - 100}])],
-                        "hasMore": True,
-                        "nextCursor": "nf-p2",
-                    }
-                self.assertEqual(params["cursor"], "nf-p2")
-                return {
-                    "shows": [_show("tt1000002", "movie/102", "NF 2", options=[{"type": "subscription", "service": {"id": "netflix"}, "availableSince": NOW - 90}])],
-                    "hasMore": False,
-                }
-            # Next service is HBO after Netflix completes
-            self.assertTrue(params["catalogs"].startswith("hbo"))
-            return {
-                "shows": [_show("tt2000001", "movie/201", "HBO 1", options=[{"type": "subscription", "service": {"id": "hbo"}, "availableSince": NOW - 80}])],
-                "hasMore": False,
-            }
+            self.assertEqual((params["order_by"], params["order_direction"]), ("release_date", "desc"))
+            number = 1 if params.get("year_min") == 2024 else 2
+            if number == 2:
+                self.assertEqual(params["year_max"], 2023)
+            svc = params["catalogs"].split(".")[0]
+            seen.append((number, svc, params["show_type"], params.get("cursor", "")))
+            first_netflix_movie = (number, svc, params["show_type"]) == (1, "netflix", "movie")
+            if first_netflix_movie and "cursor" not in params:
+                return {"shows": [], "hasMore": True, "nextCursor": "p2"}
+            return {"shows": [], "hasMore": False}
 
         client = FakeMotnClient(handler)
-        # First run: 2 changes requests + 1 backfill page (stops mid-Netflix)
-        r1 = motn.sync(client, cache, now_ts=NOW, budget_limit=900, backfill_pages=1)
-        self.assertEqual(r1["backfill"]["pages"], 1)
-        self.assertEqual(cache["backfill"]["netflix"]["cursor"], "nf-p2")
-        self.assertFalse(cache["backfill"]["netflix"]["done"])
+        motn.sync(client, cache, now_ts=NOW, backfill_pages=1)
+        self.assertEqual(cache["backfill"]["netflix.movie.1"]["cursor"], "p2")
+        report = motn.sync(client, cache, now_ts=NOW + 10)
 
-        # Second run: finishes Netflix and starts HBO
-        r2 = motn.sync(client, cache, now_ts=NOW + 10, budget_limit=900, backfill_pages=2)
-        self.assertEqual(r2["backfill"]["pages"], 2)
-        self.assertTrue(cache["backfill"]["netflix"]["done"])
-        self.assertTrue(cache["backfill"]["hbo"]["done"])
-        self.assertIn("im:tt1000002", cache["entries"])
-        self.assertIn("im:tt2000001", cache["entries"])
+        services = [svc for svc, _ in motn.BACKFILL_SERVICES]
+        expected = [(n, svc, kind, "") for n in (1, 2) for svc in services for kind in ("movie", "series")]
+        expected.insert(1, (1, "netflix", "movie", "p2"))
+        self.assertEqual(seen, expected)
+        self.assertEqual(report["pass1_done"], services)
+        self.assertEqual(report["pass2_done"], services)
+
+        seen.clear()
+        motn.sync(client, cache, now_ts=NOW + 20)
+        self.assertEqual(seen, [])
+
+    def test_backfill_uses_quota_headers_and_keeps_changes_reserve(self):
+        reset_at = NOW + 10 * 86400
+        cache = motn.empty_cache(NOW)
+        cache["changes_since"] = NOW - 86400
+        client = None
+
+        def handler(path, params):
+            # The server counts more than this cache knows about.
+            used = 500 if not client.calls[:-1] else int(client.last_quota_headers["x-quota-used"]) + 1
+            client.last_quota_headers = {
+                "x-quota-used": str(used), "x-quota-granted": "600", "x-quota-reset": str(reset_at),
+            }
+            if path == "/changes":
+                return {"changes": [], "hasMore": False}
+            return {"shows": [], "hasMore": True, "nextCursor": f"c{used}"}
+
+        client = FakeMotnClient(handler)
+        report = motn.sync(client, cache, now_ts=NOW, budget_limit=900)
+        # 9 daily runs left, 2 changes requests each; the granted 600 is below the 900 cap.
+        self.assertEqual(report["reserved_for_changes"], 18)
+        self.assertEqual(report["requests_used_month"], 600 - 18)
+        self.assertEqual(report["requests_this_run"], 2 + (582 - 501))
+        self.assertTrue(report["backfill"]["budget_exhausted"])
+
+        # A new calendar month before the reset does not clear the count; the reset does.
+        motn._roll_month(cache, reset_at - 1)
+        self.assertEqual(cache["requests_used"], 582)
+        motn._roll_month(cache, reset_at)
+        self.assertEqual(cache["requests_used"], 0)
+
+    def test_parse_reset_formats(self):
+        later = NOW + 3600
+        for value in (str(later), str(later * 1000), "3600", "2026-01-01T01:00:00Z", "Thu, 01 Jan 2026 01:00:00 GMT"):
+            self.assertEqual(motn._parse_reset(value, NOW), later, value)
+        self.assertEqual(motn._parse_reset("soon", NOW), 0)
 
     def test_budget_limit_stops_before_backfill_and_preserves_cursor(self):
         cache = motn.empty_cache(NOW)
@@ -305,7 +347,7 @@ class MissingTitleFetchTests(unittest.TestCase):
         existing = set()
         added = motn.fetch_missing_from_tvdb(
             FakeTvdb(), [entry], types, tvdb.trim_record, tvdb.build_item, TODAY, existing,
-            max_adds=10, done_mask=ProviderBits.HBO_MAX,
+            max_adds=10, done_mask=lambda year: ProviderBits.HBO_MAX,
         )
         self.assertEqual(len(added), 1)
         self.assertEqual(added[0]["id"], 603)

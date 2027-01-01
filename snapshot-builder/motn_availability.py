@@ -2,13 +2,17 @@
 
 Runs only in the daily TheTVDB catalogue build. Keeps a durable gzipped JSON cache between runs so
 changes and service backfills stay inside the free tier's monthly request cap (1,000/month, hard
-limit 900 by default). Never takes images from this API and never logs or commits MOTN_API_KEY.
+limit 900 by default). Each run spends
+what is left of that cap on the backfill, after reserving the daily changes calls until the quota
+resets: pass 1 covers titles released 2024 or later on every service, pass 2 the older ones. Never takes images from this API and never logs or commits MOTN_API_KEY.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import gzip
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -26,7 +30,15 @@ COUNTRY = "us"
 CACHE_VERSION = 1
 
 DEFAULT_MONTHLY_BUDGET = 900
-DEFAULT_BACKFILL_PAGES = 10
+# Daily changes requests held back per remaining day until a run has measured the real number.
+DEFAULT_CHANGES_PER_DAY = 6
+MIN_CHANGES_PER_DAY = 2  # one "new" and one "removed" page
+RECENT_YEAR = 2024
+BACKFILL_PASSES: Tuple[Tuple[int, Dict[str, int]], ...] = (
+    (1, {"year_min": RECENT_YEAR}),
+    (2, {"year_max": RECENT_YEAR - 1}),
+)
+SHOW_TYPES = ("movie", "series")
 DEFAULT_MAX_ADDS = 200
 CHANGES_LOOKBACK_DAYS = 31
 ALLOWED_OPTION_TYPES = frozenset({"subscription", "free"})
@@ -62,7 +74,7 @@ BACKFILL_SERVICES: Tuple[Tuple[str, int], ...] = (
     ("starz", ProviderBits.PRESTIGE_CABLE),
 )
 
-# Which canonical service ids must finish backfill before a ProviderBits bit switches from union
+# Which canonical service ids must finish a backfill pass before a ProviderBits bit switches from union
 # with TheTVDB studio/network bits to availability-only (so departed titles are removed).
 BIT_SERVICES: Dict[int, Tuple[str, ...]] = {}
 for _service, _bit in BACKFILL_SERVICES:
@@ -130,6 +142,11 @@ def empty_cache(now_ts: int) -> Dict[str, Any]:
         "version": CACHE_VERSION,
         "billing_month": _billing_month(now_ts),
         "requests_used": 0,
+        "quota_granted": 0,
+        "quota_reset_at": 0,
+        "changes_per_day": DEFAULT_CHANGES_PER_DAY,
+        "changes_pages": 0,
+        "changes_days": 0,
         "last_quota_headers": {},
         "changes_since": 0,
         "changes_target_to": 0,
@@ -171,10 +188,19 @@ def save_cache(path: Optional[Path], cache: Dict[str, Any]) -> None:
 
 
 def _roll_month(cache: Dict[str, Any], now_ts: int) -> None:
+    """Zero the count when the quota resets: at the reported time, else at the calendar month."""
     month = _billing_month(now_ts)
-    if cache.get("billing_month") != month:
-        cache["billing_month"] = month
-        cache["requests_used"] = 0
+    reset_at = int(cache.get("quota_reset_at") or 0)
+    if reset_at > 0:
+        if now_ts < reset_at:
+            return
+    elif cache.get("billing_month") == month:
+        return
+    cache["billing_month"] = month
+    cache["requests_used"] = 0
+    cache["quota_reset_at"] = 0
+    cache["quota_granted"] = 0
+    cache["last_quota_headers"] = {}
 
 
 def _canonical_key(imdb_id: str, media_type: str, tmdb_id: str) -> str:
@@ -275,12 +301,24 @@ def active_mask(entry: Dict[str, Any]) -> int:
     return mask
 
 
-def complete_bits(cache: Dict[str, Any]) -> int:
-    """ProviderBits bits whose tracked canonical service backfills have all finished."""
+def _stream_key(service: str, show_type: str, pass_number: int) -> str:
+    return f"{service}.{show_type}.{pass_number}"
+
+
+def service_finished(cache: Dict[str, Any], service: str, pass_number: int) -> bool:
     backfill = cache.get("backfill") or {}
+    return all((backfill.get(_stream_key(service, kind, pass_number)) or {}).get("done") for kind in SHOW_TYPES)
+
+
+def complete_bits(cache: Dict[str, Any], year: int = 0) -> int:
+    """ProviderBits bits that availability alone decides for a title released in `year`.
+
+    From 2024 on, pass 1 is enough; older or undated titles also need pass 2.
+    """
+    passes = (1,) if year >= RECENT_YEAR else (1, 2)
     mask = 0
     for bit, services in BIT_SERVICES.items():
-        if services and all((backfill.get(svc) or {}).get("done") for svc in services):
+        if services and all(service_finished(cache, svc, n) for svc in services for n in passes):
             mask |= bit
     return mask
 
@@ -316,6 +354,7 @@ class MotnClient:
             },
         )
         self.requests_made += 1
+        self.last_quota_headers = {}
         try:
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_S) as response:
                 self._capture_quota_headers(response.headers)
@@ -344,15 +383,74 @@ class MotnClient:
             self.last_quota_headers = captured
 
 
-def _record_budget_call(cache: Dict[str, Any], client: Any) -> None:
-    cache["requests_used"] = int(cache.get("requests_used") or 0) + 1
+def _header_int(headers: Dict[str, str], name: str) -> Optional[int]:
+    try:
+        return int(float(headers.get(name, "")))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _parse_reset(value: str, now_ts: int) -> int:
+    """x-quota-reset as an epoch second: accepts epoch s or ms, seconds from now, or a date. 0 if unreadable."""
+    text = str(value or "").strip()
+    if not text:
+        return 0
+    try:
+        number = float(text)
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                parsed = parsedate_to_datetime(text)
+            except (TypeError, ValueError):
+                return 0
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return int(parsed.timestamp())
+    if not math.isfinite(number) or number <= 0:
+        return 0
+    if number > 1e11:
+        return int(number / 1000)
+    if number > 1e9:
+        return int(number)
+    return now_ts + int(number)
+
+
+def _record_budget_call(cache: Dict[str, Any], client: Any, now_ts: int) -> None:
     headers = getattr(client, "last_quota_headers", None)
-    if isinstance(headers, dict) and headers:
-        cache["last_quota_headers"] = dict(headers)
+    headers = dict(headers) if isinstance(headers, dict) else {}
+    used = _header_int(headers, "x-quota-used")
+    cache["requests_used"] = used if used is not None else int(cache.get("requests_used") or 0) + 1
+    granted = _header_int(headers, "x-quota-granted")
+    if granted is not None and granted > 0:
+        cache["quota_granted"] = granted
+    reset_at = _parse_reset(headers.get("x-quota-reset", ""), now_ts)
+    if reset_at > now_ts:
+        cache["quota_reset_at"] = reset_at
+    if headers:
+        cache["last_quota_headers"] = headers
+
+
+def _limit(cache: Dict[str, Any], budget_limit: int) -> int:
+    granted = int(cache.get("quota_granted") or 0)
+    return min(int(budget_limit), granted) if granted > 0 else int(budget_limit)
 
 
 def _remaining_budget(cache: Dict[str, Any], budget_limit: int) -> int:
-    return max(0, int(budget_limit) - int(cache.get("requests_used") or 0))
+    return max(0, _limit(cache, budget_limit) - int(cache.get("requests_used") or 0))
+
+
+def _changes_reserve(cache: Dict[str, Any], now_ts: int) -> int:
+    """Requests to hold back for the daily runs still to come before the quota resets."""
+    reset_at = int(cache.get("quota_reset_at") or 0)
+    if reset_at <= now_ts:
+        today = datetime.fromtimestamp(now_ts, tz=timezone.utc)
+        year, month = (today.year + 1, 1) if today.month == 12 else (today.year, today.month + 1)
+        reset_at = int(datetime(year, month, 1, tzinfo=timezone.utc).timestamp())
+    runs_left = max(0, math.ceil((reset_at - now_ts) / 86400) - 1)
+    per_day = max(MIN_CHANGES_PER_DAY, int(cache.get("changes_per_day") or DEFAULT_CHANGES_PER_DAY))
+    return runs_left * per_day
 
 
 def _record_show_options(
@@ -441,6 +539,9 @@ def sync_changes(
     last_since = int(cache.get("changes_since") or 0)
     from_ts = max(floor_ts, last_since) if last_since > 0 else floor_ts
     target_to = int(cache.get("changes_target_to") or 0) or now_ts
+    if not int(cache.get("changes_target_to") or 0):
+        cache["changes_pages"] = 0
+        cache["changes_days"] = max(1, math.ceil((target_to - from_ts) / 86400))
     cache["changes_target_to"] = target_to
 
     catalogs = ",".join(f"{svc}.subscription,{svc}.free" for svc, _ in BACKFILL_SERVICES)
@@ -470,10 +571,11 @@ def sync_changes(
             try:
                 body = client.get_json("/changes", params)
             except MotnError as exc:
-                _record_budget_call(cache, client)
+                _record_budget_call(cache, client, now_ts)
                 return {"pages": pages, "updates": updates, "done": False, "budget_exhausted": False, "error": str(exc)}
-            _record_budget_call(cache, client)
+            _record_budget_call(cache, client, now_ts)
             pages += 1
+            cache["changes_pages"] = int(cache.get("changes_pages") or 0) + 1
 
             shows_raw = body.get("shows") or {}
             if isinstance(shows_raw, list):
@@ -495,11 +597,21 @@ def sync_changes(
                 cache["changes_cursor"] = ""
                 break
 
+    cache["changes_per_day"] = math.ceil(
+        int(cache.get("changes_pages") or 0) / max(1, int(cache.get("changes_days") or 1))
+    )
     cache["changes_since"] = target_to
     cache["changes_target_to"] = 0
     cache["changes_phase"] = "new"
     cache["changes_cursor"] = ""
     return {"pages": pages, "updates": updates, "done": True, "budget_exhausted": False, "error": error}
+
+
+def _off_year(show: Any, pass_number: int) -> bool:
+    if not isinstance(show, dict):
+        return False
+    year = int(show.get("releaseYear") or show.get("firstAirYear") or 0)
+    return year > 0 and (year >= RECENT_YEAR) != (pass_number == 1)
 
 
 def sync_backfill(
@@ -508,56 +620,65 @@ def sync_backfill(
     *,
     now_ts: int,
     budget_limit: int = DEFAULT_MONTHLY_BUDGET,
-    max_pages: int = DEFAULT_BACKFILL_PAGES,
+    max_pages: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Backfill existing titles per service via /v4/shows/search/filters, Netflix first."""
+    """Backfill titles per service and type via /v4/shows/search/filters, newest first.
+
+    Pass 1 (2024 onward) finishes for every service before pass 2 (older) starts. Stops at the
+    budget less the changes reserve, and resumes from the saved cursors.
+    """
     _roll_month(cache, now_ts)
     backfill = cache.setdefault("backfill", {})
-    pages = 0
-    updates = 0
+    result: Dict[str, Any] = {"pages": 0, "updates": 0, "off_year": 0, "budget_exhausted": False, "error": ""}
+    streams = [
+        (svc, kind, number, years)
+        for number, years in BACKFILL_PASSES
+        for svc, _ in BACKFILL_SERVICES
+        for kind in SHOW_TYPES
+    ]
 
-    for svc, _ in BACKFILL_SERVICES:
-        state = backfill.setdefault(svc, {"cursor": "", "done": False, "pages": 0})
-        if state.get("done"):
-            continue
-        cursor = str(state.get("cursor") or "")
-        while pages < max_pages:
-            if _remaining_budget(cache, budget_limit) <= 0:
-                return {"pages": pages, "updates": updates, "budget_exhausted": True, "error": ""}
+    for svc, kind, number, years in streams:
+        state = backfill.setdefault(_stream_key(svc, kind, number), {"cursor": "", "done": False, "pages": 0})
+        while not state.get("done"):
+            if max_pages is not None and result["pages"] >= max_pages:
+                return result
+            if _remaining_budget(cache, budget_limit) <= _changes_reserve(cache, now_ts):
+                result["budget_exhausted"] = True
+                return result
+            cursor = str(state.get("cursor") or "")
             params: Dict[str, Any] = {
                 "country": COUNTRY,
                 "catalogs": f"{svc}.subscription,{svc}.free",
-                "order_by": "popularity_alltime",
+                "show_type": kind,
+                "order_by": "release_date",
                 "order_direction": "desc",
                 "series_granularity": "show",
+                **years,
             }
             if cursor:
                 params["cursor"] = cursor
             try:
                 body = client.get_json("/shows/search/filters", params)
             except MotnError as exc:
-                _record_budget_call(cache, client)
-                return {"pages": pages, "updates": updates, "budget_exhausted": False, "error": str(exc)}
-            _record_budget_call(cache, client)
-            pages += 1
+                _record_budget_call(cache, client, now_ts)
+                result["error"] = str(exc)
+                return result
+            _record_budget_call(cache, client, now_ts)
+            result["pages"] += 1
             state["pages"] = int(state.get("pages") or 0) + 1
 
             for show in body.get("shows") or []:
-                updates += _record_show_options(cache, show, now_ts, only_service=svc)
+                result["off_year"] += _off_year(show, number)
+                result["updates"] += _record_show_options(cache, show, now_ts, only_service=svc)
 
-            has_more = bool(body.get("hasMore"))
             next_cursor = str(body.get("nextCursor") or "")
-            if has_more and next_cursor and next_cursor != cursor:
-                cursor = next_cursor
-                state["cursor"] = cursor
+            if body.get("hasMore") and next_cursor and next_cursor != cursor:
+                state["cursor"] = next_cursor
             else:
                 state["cursor"] = ""
                 state["done"] = True
-                break
-        if pages >= max_pages:
-            break
 
-    return {"pages": pages, "updates": updates, "budget_exhausted": False, "error": ""}
+    return result
 
 
 def sync(
@@ -566,25 +687,28 @@ def sync(
     *,
     now_ts: Optional[int] = None,
     budget_limit: int = DEFAULT_MONTHLY_BUDGET,
-    backfill_pages: int = DEFAULT_BACKFILL_PAGES,
+    backfill_pages: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Run changes first, then backfill within the remaining monthly budget."""
+    """Run changes first, then backfill with what the monthly budget can spare."""
     ts = int(now_ts if now_ts is not None else time.time())
-    start_used = int(cache.get("requests_used") or 0)
+    _roll_month(cache, ts)
+    calls_before = client.requests_made
     changes = sync_changes(client, cache, now_ts=ts, budget_limit=budget_limit)
-    backfill = {"pages": 0, "updates": 0, "budget_exhausted": False, "error": ""}
-    if changes["done"] and not changes["error"] and backfill_pages > 0:
+    backfill = {"pages": 0, "updates": 0, "off_year": 0, "budget_exhausted": False, "error": ""}
+    if changes["done"] and not changes["error"]:
         backfill = sync_backfill(
             client, cache, now_ts=ts, budget_limit=budget_limit, max_pages=backfill_pages,
         )
-    run_requests = int(cache.get("requests_used") or 0) - start_used
     return {
-        "requests_this_run": run_requests,
+        "requests_this_run": client.requests_made - calls_before,
         "requests_used_month": int(cache.get("requests_used") or 0),
-        "budget_limit": budget_limit,
+        "budget_limit": _limit(cache, budget_limit),
+        "reserved_for_changes": _changes_reserve(cache, ts),
         "quota_headers": dict(cache.get("last_quota_headers") or {}),
         "changes": changes,
         "backfill": backfill,
+        "pass1_done": [svc for svc, _ in BACKFILL_SERVICES if service_finished(cache, svc, 1)],
+        "pass2_done": [svc for svc, _ in BACKFILL_SERVICES if service_finished(cache, svc, 2)],
     }
 
 
@@ -623,14 +747,13 @@ def match_entry(
 def apply_to_items(items: List[Dict[str, Any]], cache: Dict[str, Any]) -> Dict[str, Any]:
     """Merge cached availability into catalogue rows.
 
-    Until a service's backfill is complete, union availability with studio/network bits. Once
-    complete, availability decides that bit (removing titles that left the service).
+    Until a service's backfill covers a title's release year, union availability with its
+    studio/network bits. After that, availability decides that bit (removing titles that left).
     """
     entries = cache.get("entries") or {}
     if not entries:
         return {"matched": 0, "updated": 0, "removed_bits": 0, "missing_entries": []}
 
-    done_mask = complete_bits(cache)
     by_imdb, by_tmdb = _index_entries(cache)
     matched_ids: Set[int] = set()
     matched = 0
@@ -646,6 +769,7 @@ def apply_to_items(items: List[Dict[str, Any]], cache: Dict[str, Any]) -> Dict[s
             matched += 1
             matched_ids.add(id(entry))
             avail = active_mask(entry)
+        done_mask = complete_bits(cache, int(item.get("y") or 0))
         # Union for incomplete services; replace for complete services.
         new_pm = (old_pm & ~done_mask) | (avail & done_mask) | (avail & ~done_mask)
         if new_pm != old_pm:
@@ -680,6 +804,10 @@ def log_summary(report: Dict[str, Any], merge_stats: Optional[Dict[str, Any]] = 
         f"month={report.get('requests_used_month', 0)}/{report.get('budget_limit', DEFAULT_MONTHLY_BUDGET)}",
         f"changes_pages={changes.get('pages', 0)}",
         f"backfill_pages={backfill.get('pages', 0)}",
+        f"off_year={backfill.get('off_year', 0)}",
+        f"reserved={report.get('reserved_for_changes', 0)}",
+        f"pass1_done={','.join(report.get('pass1_done') or ()) or 'none'}",
+        f"pass2_done={','.join(report.get('pass2_done') or ()) or 'none'}",
     ]
     quota = report.get("quota_headers") or {}
     if quota:
@@ -708,7 +836,7 @@ def fetch_missing_from_tvdb(
     *,
     max_adds: int = DEFAULT_MAX_ADDS,
     tail_rank: int = 12000,
-    done_mask: int = 0,
+    done_mask: Callable[[int], int] = lambda year: 0,
 ) -> List[Dict[str, Any]]:
     """Look up active service titles missing from the catalogue via TheTVDB remote ID search."""
     if max_adds <= 0 or not missing_entries:
@@ -747,7 +875,7 @@ def fetch_missing_from_tvdb(
             continue
         avail = active_mask(entry)
         old_pm = int(item.get("pm") or 0)
-        item["pm"] = (old_pm & ~done_mask) | avail
+        item["pm"] = (old_pm & ~done_mask(int(item.get("y") or 0))) | avail
         existing_ids.add(item["id"])
         added.append(item)
     return added
