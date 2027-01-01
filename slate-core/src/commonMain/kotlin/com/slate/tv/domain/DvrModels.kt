@@ -24,6 +24,27 @@ enum class DvrStorageKind(val label: String) {
     INTERNAL("TV storage"),
     USB_OR_SD("USB / SD"),
     SMB_LAN("Network folder (SMB)"),
+    GOOGLE_DRIVE("Google Drive"),
+}
+
+/** Why a recording bound for Google Drive is not there yet. */
+enum class DvrUploadPhase { UPLOADING, FULL, RECONNECT, ERROR }
+
+/** A recording on its way to Drive. [percent] is null while it is still being recorded. */
+data class DvrUpload(
+    val phase: DvrUploadPhase,
+    val percent: Int? = null,
+    /** False once the front of it has been handed to Drive and let go. */
+    val wholeOnDevice: Boolean = true,
+) {
+    val canRetry: Boolean get() = phase != DvrUploadPhase.UPLOADING
+    val label: String
+        get() = when (phase) {
+            DvrUploadPhase.UPLOADING -> percent?.let { "Uploading to Drive $it%" } ?: "Uploading to Drive"
+            DvrUploadPhase.FULL -> "Google Drive is full"
+            DvrUploadPhase.RECONNECT -> "Reconnect Google Drive"
+            DvrUploadPhase.ERROR -> "Upload to Drive stopped"
+        }
 }
 
 data class DvrStorageVolume(
@@ -33,6 +54,8 @@ data class DvrStorageVolume(
     val freeBytes: Long,
     val totalBytes: Long,
     val available: Boolean = true,
+    /** Said instead of the free bytes, for a place whose space may be unlimited or not yet known. */
+    val spaceNote: String? = null,
 )
 
 data class DvrSmbConfig(
@@ -64,6 +87,7 @@ data class DvrSettings(
     companion object {
         const val INTERNAL_STORAGE_ID = "internal"
         const val SMB_STORAGE_ID = "smb"
+        const val DRIVE_STORAGE_ID = "drive"
         /** Hard floor so 8 GB Google TV sticks never run out of system disk space. */
         const val MIN_FREE_SPACE_BYTES = 300L * 1024L * 1024L
         /** Conservative ~5 Mbps HD stream rate (~2.25 GB/hour) for capacity estimates. */
@@ -92,7 +116,13 @@ data class DvrRecordingModel(
     val positionMs: Long,
     val durationMs: Long,
     val watched: Boolean,
+    /** Set while a Drive recording is still being uploaded. */
+    val upload: DvrUpload? = null,
 ) {
+    val inDrive: Boolean get() = storageKind == DvrStorageKind.GOOGLE_DRIVE && filePath.startsWith("drive:")
+    /** Drive recordings play from this TV only while their start is still here. */
+    val canPlay: Boolean
+        get() = bytesWritten > 0L && !inDrive && (status == DvrRecordingStatus.RECORDING || upload?.wholeOnDevice != false)
     val isRecording: Boolean get() = status == DvrRecordingStatus.RECORDING
     val effectiveDurationMs: Long
         get() = when {

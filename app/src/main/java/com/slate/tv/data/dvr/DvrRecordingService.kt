@@ -150,14 +150,14 @@ class DvrRecordingService : Service() {
                 )
                 sink = opened.sink
                 // Persist actual resolved path (full path for local/USB, relative path for SMB)
-                dao.insertRecording(
-                    entity.copy(
-                        filePath = opened.filePath,
-                        storageKind = opened.storageKind.name,
-                        actualStartMs = startedMs,
-                        status = DvrRecordingStatus.RECORDING.name,
-                    ),
+                val saved = entity.copy(
+                    filePath = opened.filePath,
+                    storageKind = opened.storageKind.name,
+                    actualStartMs = startedMs,
+                    status = DvrRecordingStatus.RECORDING.name,
                 )
+                dao.insertRecording(saved)
+                dvr.onCaptureStarted(saved)
                 val result = capturer.capture(
                     streamUrl = streamUrl,
                     resolveStreamUrl = { url ->
@@ -222,6 +222,7 @@ class DvrRecordingService : Service() {
             } finally {
                 withContext(NonCancellable) {
                     runCatching { sink?.close() }
+                    runCatching { dvr.onCaptureEnded(recordingId) }
                     releaseOpened()
                     if (scheduleId != null) {
                         runCatching { dvr.advanceScheduleAfterRun(scheduleId) }

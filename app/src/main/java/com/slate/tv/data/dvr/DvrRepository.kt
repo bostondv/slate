@@ -8,6 +8,8 @@ import com.slate.tv.data.db.DvrDao
 import com.slate.tv.data.db.DvrRecordingEntity
 import com.slate.tv.data.db.DvrScheduleEntity
 import com.slate.tv.data.db.SlateDatabase
+import com.slate.tv.data.drive.DriveConnectionState
+import com.slate.tv.data.drive.DriveUploads
 import com.slate.tv.data.sees
 import com.slate.tv.data.visibleTo
 import com.slate.tv.domain.DvrRecordingModel
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,7 +65,10 @@ class DvrRepository(
     private val scope: CoroutineScope,
     /** Who is watching, which decides the recordings and schedules screens get. */
     private val profile: StateFlow<ProfileModel?>,
-    val storage: RecordingStorageProvider = LocalAndSmbRecordingStorage(context),
+    /** Recording to Google Drive; null where this device can't. */
+    private val uploads: DriveUploads? = null,
+    val storage: RecordingStorageProvider = LocalAndSmbRecordingStorage(context)
+        .let { local -> if (uploads != null) DriveRecordingStorage(local, uploads) else local },
     private val scheduler: DvrScheduler = DvrScheduler(context),
     /**
      * Whether this device records. Phones and tablets don't: there, nothing starts or is scheduled, schedules
@@ -83,7 +89,9 @@ class DvrRepository(
     /** The recordings the active profile sees. */
     val recordings: StateFlow<List<DvrRecordingModel>> = dao.observeRecordings()
         .visibleTo(profile) { it.ownerProfileId }
-        .map { rows -> rows.map { it.toModel() } }
+        .combine(uploads?.states ?: MutableStateFlow(emptyMap())) { rows, states ->
+            rows.map { it.toModel().copy(upload = states[it.id]) }
+        }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** Every profile's: each holds a connection, whoever may see it. */
@@ -123,6 +131,17 @@ class DvrRepository(
             }
             rescheduleAllPending()
             refreshStorageVolumes()
+        }
+        uploads?.let { drive ->
+            drive.makeRoom = ::deleteOldestWatchedOnDrive
+            scope.launch(Dispatchers.IO) {
+                startup?.join()
+                drive.connection.collect { state ->
+                    _settings.value = loadSettings()
+                    refreshStorageVolumes()
+                    if (state is DriveConnectionState.Connected) drive.onConnected()
+                }
+            }
         }
         if (!canRecord) return
         // Not before the recovery above, which would close off a recording this had just started
@@ -228,6 +247,7 @@ class DvrRepository(
         val now = clock()
         val s = _settings.value
         val paddedEnd = (endAtMs + s.endPaddingMin * 60_000L).coerceAtLeast(now + 15 * 60_000L)
+        if (_storageVolumes.value.isEmpty()) refreshStorageVolumes()
         val vol = activeVolume()
         val storageId = vol?.id ?: DvrSettings.INTERNAL_STORAGE_ID
         val storageKind = vol?.kind ?: DvrStorageKind.INTERNAL
@@ -308,7 +328,12 @@ class DvrRepository(
         if (row.status == DvrRecordingStatus.RECORDING.name) {
             DvrRecordingService.stopRecording(context, recordingId)
         }
-        if (row.filePath.isNotBlank()) {
+        if (row.storageKind == DvrStorageKind.GOOGLE_DRIVE.name) {
+            if (uploads?.delete(recordingId, row.filePath) == false) {
+                dao.setRecordingError(recordingId, "Couldn't delete it from Google Drive. Check the connection and try again.")
+                return@withContext
+            }
+        } else if (row.filePath.isNotBlank()) {
             storage.deleteFile(row.storageId, row.filePath, _settings.value.smb)
         }
         dao.deleteRecording(recordingId)
@@ -343,6 +368,7 @@ class DvrRepository(
         if (active.size >= _settings.value.maxConnections.coerceAtLeast(1)) {
             return null
         }
+        if (_storageVolumes.value.isEmpty()) refreshStorageVolumes()
         val vol = activeVolume()
         val storageId = vol?.id ?: DvrSettings.INTERNAL_STORAGE_ID
         val storageKind = vol?.kind ?: DvrStorageKind.INTERNAL
@@ -436,16 +462,38 @@ class DvrRepository(
         refreshStorageVolumes()
         var guard = 0
         while (guard++ < 10) {
-            val free = activeVolume()?.freeBytes ?: return@withContext
-            if (free > DvrSettings.MIN_FREE_SPACE_BYTES * 2) return@withContext
-            val oldest = dao.getOldestWatchedRecording() ?: return@withContext
+            val volume = activeVolume() ?: return@withContext
+            if (volume.freeBytes > DvrSettings.MIN_FREE_SPACE_BYTES * 2) return@withContext
+            val oldest = dao.getOldestWatchedRecording(volume.kind == DvrStorageKind.GOOGLE_DRIVE) ?: return@withContext
             deleteRecording(oldest.id)
         }
     }
 
+    private suspend fun deleteOldestWatchedOnDrive(): Boolean {
+        if (!_settings.value.autoDeleteOldestWatched) return false
+        val oldest = dao.getOldestWatchedRecording(onDrive = true) ?: return false
+        deleteRecording(oldest.id)
+        return dao.getRecording(oldest.id) == null
+    }
+
+    fun retryUpload(recordingId: Long) {
+        scope.launch(Dispatchers.IO) { uploads?.retry(recordingId) }
+    }
+
+    /** The service opened a sink for this recording at [entity]'s path. */
+    suspend fun onCaptureStarted(entity: DvrRecordingEntity) {
+        if (entity.storageKind == DvrStorageKind.GOOGLE_DRIVE.name) uploads?.register(entity.filePath, entity)
+    }
+
+    fun onCaptureEnded(recordingId: Long) {
+        uploads?.captureEnded(recordingId)
+    }
+
     fun buildPlaybackRequest(recording: DvrRecordingModel): PlaybackRequest? {
-        if (recording.filePath.isBlank()) return null
-        val url = if (recording.storageId == DvrSettings.SMB_STORAGE_ID) {
+        if (recording.filePath.isBlank() || recording.inDrive) return null
+        val url = if (recording.storageId == DvrSettings.SMB_STORAGE_ID ||
+            recording.storageId == DvrSettings.DRIVE_STORAGE_ID
+        ) {
             smbProxy.prepareUrl(recording.storageId, recording.filePath)
         } else {
             val file = storage.localFile(recording.storageId, recording.filePath) ?: return null
@@ -487,7 +535,12 @@ class DvrRepository(
 
     fun updateSettings(next: DvrSettings) {
         prefs.edit()
-            .putString(KEY_STORAGE_ID, next.storageId)
+            .apply {
+                // Only a change counts as the viewer picking, or saving another setting would pin the default
+                if (next.storageId != _settings.value.storageId) {
+                    putString(KEY_STORAGE_ID, next.storageId).putBoolean(KEY_STORAGE_PICKED, true)
+                }
+            }
             .putInt(KEY_START_PAD, next.startPaddingMin)
             .putInt(KEY_END_PAD, next.endPaddingMin)
             .putInt(KEY_MAX_CONN, next.maxConnections)
@@ -526,6 +579,11 @@ class DvrRepository(
                 storageId = if (current.storageId == DvrSettings.SMB_STORAGE_ID) DvrSettings.INTERNAL_STORAGE_ID else current.storageId,
             ),
         )
+        // Removing the folder is no choice of another place: back to the default
+        if (current.storageId == DvrSettings.SMB_STORAGE_ID) {
+            prefs.edit().remove(KEY_STORAGE_ID).remove(KEY_STORAGE_PICKED).apply()
+            _settings.value = loadSettings()
+        }
     }
 
     fun close() {
@@ -533,7 +591,7 @@ class DvrRepository(
     }
 
     private fun loadSettings(): DvrSettings = DvrSettings(
-        storageId = prefs.getString(KEY_STORAGE_ID, DvrSettings.INTERNAL_STORAGE_ID) ?: DvrSettings.INTERNAL_STORAGE_ID,
+        storageId = storedStorageId(),
         startPaddingMin = prefs.getInt(KEY_START_PAD, 1),
         endPaddingMin = prefs.getInt(KEY_END_PAD, 5),
         maxConnections = prefs.getInt(KEY_MAX_CONN, 1),
@@ -548,9 +606,22 @@ class DvrRepository(
         ),
     )
 
+    /** What the viewer picked; until they have, Google Drive once it is connected. */
+    private fun storedStorageId(): String {
+        val stored = prefs.getString(KEY_STORAGE_ID, null) ?: DvrSettings.INTERNAL_STORAGE_ID
+        // Versions before the flag wrote "internal" whenever any setting was saved
+        val picked = prefs.getBoolean(KEY_STORAGE_PICKED, false) || stored != DvrSettings.INTERNAL_STORAGE_ID
+        return if (!picked && canRecord && uploads?.connection?.value is DriveConnectionState.Connected) {
+            DvrSettings.DRIVE_STORAGE_ID
+        } else {
+            stored
+        }
+    }
+
     companion object {
         const val RECORDING_KEY_PREFIX = "DVR:"
         private const val KEY_STORAGE_ID = "storage_id"
+        private const val KEY_STORAGE_PICKED = "storage_picked"
         private const val KEY_START_PAD = "start_padding_min"
         private const val KEY_END_PAD = "end_padding_min"
         private const val KEY_MAX_CONN = "max_connections"

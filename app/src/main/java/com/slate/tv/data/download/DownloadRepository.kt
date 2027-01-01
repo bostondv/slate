@@ -300,7 +300,9 @@ class DownloadRepository(
                     posterUrl = request.posterUrl,
                     backdropUrl = request.backdropUrl,
                     // One "Save to" setting serves recordings and downloads
-                    storageId = smbSettings().storageId,
+                    // Downloads stay local: they are there to work offline
+                    storageId = smbSettings().storageId
+                        .let { if (it == DvrSettings.DRIVE_STORAGE_ID) DvrSettings.INTERNAL_STORAGE_ID else it },
                     fileName = "${UUID.randomUUID()}.$extension",
                     positionMs = request.startPositionMs,
                     state = DownloadState.QUEUED.name,

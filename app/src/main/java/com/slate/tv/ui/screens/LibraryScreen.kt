@@ -297,6 +297,7 @@ fun LibraryScreen(
                             dvr?.buildPlaybackRequest(rec)?.let(onPlayRequest)
                         },
                         onStopRecording = { rec -> dvr?.stopRecording(rec.id) },
+                        onRetryUpload = { rec -> dvr?.retryUpload(rec.id) },
                         onDeleteRecording = { rec -> scope.launch { dvr?.deleteRecording(rec.id) } },
                         modifier = Modifier.weight(1f),
                     )

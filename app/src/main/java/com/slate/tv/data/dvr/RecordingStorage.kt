@@ -11,7 +11,10 @@ import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.share.DiskShare
+import com.slate.tv.data.drive.DriveConnectionState
+import com.slate.tv.data.drive.DriveUploads
 import com.slate.tv.data.remote.SmbjShares
+import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.DvrSettings
 import com.slate.tv.domain.DvrSmbConfig
 import com.slate.tv.domain.DvrStorageKind
@@ -268,6 +271,58 @@ class LocalAndSmbRecordingStorage(
             throw e
         }
     }
+}
+
+/** Adds Google Drive to [local]: recordings there are spooled on this TV and uploaded by [uploads]. */
+class DriveRecordingStorage(
+    private val local: RecordingStorageProvider,
+    private val uploads: DriveUploads,
+) : RecordingStorageProvider by local {
+
+    override suspend fun listVolumes(smbConfig: DvrSmbConfig): List<DvrStorageVolume> {
+        val volumes = local.listVolumes(smbConfig)
+        val state = uploads.connection.value
+        if (state !is DriveConnectionState.Connected && state !is DriveConnectionState.NeedsReconnect) return volumes
+        val quota = (state as? DriveConnectionState.Connected)?.quota
+        return volumes + DvrStorageVolume(
+            id = DvrSettings.DRIVE_STORAGE_ID,
+            label = DvrStorageKind.GOOGLE_DRIVE.label,
+            kind = DvrStorageKind.GOOGLE_DRIVE,
+            freeBytes = quota?.freeBytes ?: Long.MAX_VALUE,
+            totalBytes = quota?.limitBytes ?: 0L,
+            available = state is DriveConnectionState.Connected,
+            spaceNote = when {
+                state !is DriveConnectionState.Connected -> "Reconnect Google Drive"
+                quota == null -> ""
+                else -> quota.freeBytes?.let { "${DvrFormatting.formatBytes(it)} free" } ?: "Unlimited"
+            },
+        )
+    }
+
+    override suspend fun openSink(storageId: String, fileName: String, smbConfig: DvrSmbConfig): OpenedRecordingSink {
+        if (storageId != DvrSettings.DRIVE_STORAGE_ID) return local.openSink(storageId, fileName, smbConfig)
+        return withContext(Dispatchers.IO) {
+            val (sink, path) = uploads.openSink(fileName)
+            OpenedRecordingSink(sink, path, DvrStorageKind.GOOGLE_DRIVE)
+        }
+    }
+
+    override fun localFile(storageId: String, filePath: String): File? =
+        if (storageId == DvrSettings.DRIVE_STORAGE_ID) null else local.localFile(storageId, filePath)
+
+    override fun fileSize(storageId: String, filePath: String, smbConfig: DvrSmbConfig): Long =
+        if (storageId == DvrSettings.DRIVE_STORAGE_ID) {
+            uploads.spool(filePath).end()
+        } else {
+            local.fileSize(storageId, filePath, smbConfig)
+        }
+
+    override fun openReadStream(storageId: String, filePath: String, offset: Long, smbConfig: DvrSmbConfig): InputStream? =
+        if (storageId == DvrSettings.DRIVE_STORAGE_ID) {
+            uploads.spool(filePath).open(offset)
+        } else {
+            local.openReadStream(storageId, filePath, offset, smbConfig)
+        }
 }
 
 private class LocalFileRecordingSink(

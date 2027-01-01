@@ -17,8 +17,22 @@ interface DvrDao {
     @Query("SELECT * FROM dvr_recordings WHERE status = 'RECORDING'")
     suspend fun getActiveRecordings(): List<DvrRecordingEntity>
 
-    @Query("SELECT * FROM dvr_recordings WHERE status = 'COMPLETED' AND watched = 1 ORDER BY startMs ASC LIMIT 1")
-    suspend fun getOldestWatchedRecording(): DvrRecordingEntity?
+    /** Oldest watched, on Drive (already uploaded) or on local storage: deleting one frees only its own. */
+    @Query(
+        "SELECT * FROM dvr_recordings WHERE status = 'COMPLETED' AND watched = 1 " +
+            "AND CASE WHEN :onDrive THEN filePath LIKE 'drive:%' ELSE storageKind != 'GOOGLE_DRIVE' END " +
+            "ORDER BY startMs ASC LIMIT 1",
+    )
+    suspend fun getOldestWatchedRecording(onDrive: Boolean): DvrRecordingEntity?
+
+    @Query("UPDATE dvr_recordings SET filePath = :filePath WHERE id = :id")
+    suspend fun setRecordingFile(id: Long, filePath: String)
+
+    @Query("UPDATE dvr_recordings SET errorMessage = :errorMessage WHERE id = :id")
+    suspend fun setRecordingError(id: Long, errorMessage: String)
+
+    @Query("UPDATE dvr_recordings SET status = :status, errorMessage = :errorMessage, filePath = '', bytesWritten = 0 WHERE id = :id")
+    suspend fun failUpload(id: Long, status: String, errorMessage: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecording(entity: DvrRecordingEntity): Long

@@ -22,6 +22,10 @@ import com.slate.tv.data.cloud.createAccountRepository
 import com.slate.tv.data.cloud.createBillingProvider
 import com.slate.tv.data.drive.DriveConfig
 import com.slate.tv.data.drive.GoogleDriveRepository
+import com.slate.tv.data.drive.DriveUploads
+import com.slate.tv.data.drive.DriveUploadWorker
+import com.slate.tv.data.drive.UploadPlayback
+import android.os.StatFs
 import com.slate.tv.data.dvr.DvrRepository
 import com.slate.tv.data.network.NetworkMonitor
 import com.slate.tv.data.remote.PlaylistSetupSubmission
@@ -78,6 +82,10 @@ class SlateApp : Application(), ImageLoaderFactory {
 
     /** Google Drive OAuth connection and token management. Hidden when client id/secret are absent. */
     lateinit var driveRepository: GoogleDriveRepository
+        private set
+
+    /** Recordings uploading to Google Drive; null where this device can't record to it. */
+    var driveUploads: DriveUploads? = null
         private set
 
     /** Tracks connectivity synchronously from startup and signals reconnects. */
@@ -153,6 +161,40 @@ class SlateApp : Application(), ImageLoaderFactory {
 
         val secrets = KeystoreSecretStore(this)
 
+        driveRepository = GoogleDriveRepository(
+            config = DriveConfig(
+                clientId = BuildConfig.GOOGLE_CLIENT_ID,
+                clientSecret = BuildConfig.GOOGLE_CLIENT_SECRET,
+            ),
+            secrets = secrets,
+            scope = appScope,
+            httpClient = okHttpClient,
+            onChanged = { accountRepository.noteLocalChange() },
+        )
+        if (isTelevision() && RECORDING_SUPPORTED && driveRepository.isConfigured) {
+            driveUploads = DriveUploads(
+                root = filesDir.resolve("drive-spool"),
+                drive = driveRepository,
+                httpClient = okHttpClient,
+                dao = { database.dvrDao() },
+                prefs = getSharedPreferences("slate_drive_uploads", MODE_PRIVATE),
+                profileSyncId = { id ->
+                    database.syncDao().assignProfileIds()
+                    database.profileDao().get(id)?.syncId.orEmpty()
+                },
+                freeBytes = { runCatching { StatFs(filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE) },
+                requestRun = { DriveUploadWorker.enqueue(this) },
+                playback = {
+                    val state = playerManager.uiState.value
+                    when {
+                        state.isBuffering -> UploadPlayback.BUFFERING
+                        state.isPlaying -> UploadPlayback.PLAYING
+                        else -> UploadPlayback.IDLE
+                    }
+                },
+            )
+        }
+
         dvrRepository = DvrRepository(
             context = this,
             database = database,
@@ -160,6 +202,7 @@ class SlateApp : Application(), ImageLoaderFactory {
             scope = appScope,
             profile = repository.activeProfile,
             canRecord = isTelevision(),
+            uploads = driveUploads,
         )
         if (RECORDING_SUPPORTED) dvrRepository.start()
 
@@ -185,16 +228,6 @@ class SlateApp : Application(), ImageLoaderFactory {
             releaseStreamUrl = { repository.releaseStreamUrl(it) },
         )
 
-        driveRepository = GoogleDriveRepository(
-            config = DriveConfig(
-                clientId = BuildConfig.GOOGLE_CLIENT_ID,
-                clientSecret = BuildConfig.GOOGLE_CLIENT_SECRET,
-            ),
-            secrets = secrets,
-            scope = appScope,
-            httpClient = okHttpClient,
-            onChanged = { accountRepository.noteLocalChange() },
-        )
         accountRepository = createAccountRepository(
             this, database, repository, secrets, okHttpClient, appScope, driveRepository,
         )

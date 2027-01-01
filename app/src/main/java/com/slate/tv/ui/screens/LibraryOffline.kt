@@ -117,8 +117,8 @@ internal fun buildOfflineStorageSummary(
     downloads: List<DownloadEntity>,
     activeVolume: DvrStorageVolume?,
 ): String {
-    val usedBytes = recordings.sumOf { it.bytesWritten } + downloads.sumOf { it.bytesDownloaded }
-    val freeText = activeVolume?.let { "${DvrFormatting.formatBytes(it.freeBytes)} free" }.orEmpty()
+    val usedBytes = recordings.filterNot { it.inDrive }.sumOf { it.bytesWritten } + downloads.sumOf { it.bytesDownloaded }
+    val freeText = activeVolume?.let { it.spaceNote ?: "${DvrFormatting.formatBytes(it.freeBytes)} free" }.orEmpty()
     val kindLabel = activeVolume?.kind?.takeIf { it != DvrStorageKind.INTERNAL }?.label.orEmpty()
     return listOfNotNull(
         kindLabel.takeIf { it.isNotBlank() },
@@ -128,7 +128,7 @@ internal fun buildOfflineStorageSummary(
 }
 
 /** What the "Ready to watch" shelf holds. */
-internal fun List<DvrRecordingModel>.finished() = filter { !it.isRecording }
+internal fun List<DvrRecordingModel>.finished() = filter { !it.isRecording && it.upload == null }
 
 @JvmName("finishedDownloads")
 internal fun List<DownloadEntity>.finished() = filter { it.downloadState == DownloadState.DOWNLOADED }
@@ -140,8 +140,8 @@ internal fun buildReadySummary(
 ): String {
     val finishedRecordings = recordings.finished()
     val finishedDownloads = downloads.finished()
-    val usedBytes = finishedRecordings.sumOf { it.bytesWritten } + finishedDownloads.sumOf { it.bytesDownloaded }
-    val freeText = activeVolume?.let { "${DvrFormatting.formatBytes(it.freeBytes)} free" }.orEmpty()
+    val usedBytes = finishedRecordings.filterNot { it.inDrive }.sumOf { it.bytesWritten } + finishedDownloads.sumOf { it.bytesDownloaded }
+    val freeText = activeVolume?.let { it.spaceNote ?: "${DvrFormatting.formatBytes(it.freeBytes)} free" }.orEmpty()
     val kindLabel = activeVolume?.kind?.takeIf { it != DvrStorageKind.INTERNAL }?.label.orEmpty()
     return listOfNotNull(
         formatCount(finishedRecordings.size + finishedDownloads.size),
@@ -176,6 +176,7 @@ internal fun LibraryOfflineTab(
     onStopRecording: (DvrRecordingModel) -> Unit,
     onDeleteRecording: (DvrRecordingModel) -> Unit,
     modifier: Modifier = Modifier,
+    onRetryUpload: (DvrRecordingModel) -> Unit = {},
     driveConnectLabel: String? = null,
     onConnectDrive: () -> Unit = {},
 ) {
@@ -204,7 +205,7 @@ internal fun LibraryOfflineTab(
     }
 
     val queueItems = remember(recordings, downloads) {
-        val activeRecs = recordings.filter { it.isRecording }.map { OfflineQueueItem.Recording(it) }
+        val activeRecs = recordings.filter { it.isRecording || it.upload != null }.map { OfflineQueueItem.Recording(it) }
         val activeDownloads = downloads
             .filter { it.downloadState != DownloadState.DOWNLOADED }
             .sortedBy(::downloadQueueOrder)
@@ -257,7 +258,7 @@ internal fun LibraryOfflineTab(
             if (queueItems.isNotEmpty()) {
                 item(key = "queue_heading", contentType = "heading") {
                     GroupHeading(
-                        title = "Downloading",
+                        title = if (queueItems.any { it is OfflineQueueItem.Recording }) "In progress" else "Downloading",
                         count = formatCount(queueItems.size),
                         modifier = Modifier.padding(start = SlateSize.edgeStart, end = SlateSize.edgeEnd),
                     )
@@ -267,10 +268,17 @@ internal fun LibraryOfflineTab(
                         is OfflineQueueItem.Recording -> OfflineQueueRow(
                             title = item.model.title,
                             subtitle = item.model.channelName,
-                            statusText = buildRecordingStatus(item.model),
-                            statusTint = colors.stateLive,
+                            statusText = listOfNotNull(
+                                buildRecordingStatus(item.model).takeIf { item.model.isRecording },
+                                item.model.upload?.label,
+                            ).joinToString(" · "),
+                            statusTint = if (item.model.isRecording || item.model.upload?.canRetry == true) {
+                                colors.stateLive
+                            } else {
+                                colors.inkSecondary
+                            },
                             thumbnailUrl = item.model.channelLogoUrl,
-                            isLiveRecording = true,
+                            isLiveRecording = item.model.isRecording,
                             progressFraction = null,
                             onClick = { openRecordingMenu(item.model) },
                             modifier = Modifier.padding(
@@ -394,7 +402,8 @@ internal fun LibraryOfflineTab(
 
         // A menu's buttons must not become the place focus returns to
         CompositionLocalProvider(LocalFocusMemory provides null) {
-            actionForRecording?.let { rec ->
+            // Looked up again, so the panel follows the upload while it is open
+            actionForRecording?.let { opened -> recordings.firstOrNull { it.id == opened.id } ?: opened }?.let { rec ->
                 RecordingActionPanel(
                     recording = rec,
                     onPlay = {
@@ -404,6 +413,10 @@ internal fun LibraryOfflineTab(
                     onStop = {
                         actionForRecording = null
                         onStopRecording(rec)
+                    },
+                    onRetryUpload = {
+                        actionForRecording = null
+                        onRetryUpload(rec)
                     },
                     onDelete = {
                         actionForRecording = null
@@ -437,7 +450,11 @@ internal fun LibraryOfflineTab(
             confirmDeleteRecording?.let { rec ->
                 SlateConfirmPanel(
                     title = "Delete ${rec.title}?",
-                    message = "The recorded video file (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be removed from ${rec.storageKind.label}.",
+                    message = if (rec.inDrive) {
+                        "The recording (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be permanently deleted from Google Drive, on every device."
+                    } else {
+                        "The recorded video file (${DvrFormatting.formatBytes(rec.bytesWritten)}) will be removed from ${rec.storageKind.label}."
+                    },
                     confirmLabel = "Delete",
                     cancelLabel = "Keep",
                     onConfirm = {
@@ -827,9 +844,19 @@ internal fun RecordingActionPanel(
     onStop: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    onRetryUpload: () -> Unit = {},
 ) {
     val colors = SlateTheme.colors
     val first = remember { FocusRequester() }
+    val retry = recording.upload?.canRetry == true
+    // The one button focus starts on: the first that is there
+    val firstAction = when {
+        recording.canPlay -> 0
+        recording.isRecording -> 1
+        retry -> 2
+        else -> 3
+    }
+    fun focusIf(action: Int) = if (firstAction == action) Modifier.focusRequester(first) else Modifier
     RequestFocusOnce(first, recording.id)
 
     SlateBottomPanel(onDismiss = onDismiss) {
@@ -850,7 +877,8 @@ internal fun RecordingActionPanel(
                 append(DvrFormatting.formatBytes(recording.bytesWritten))
             }
             append(" · ")
-            append(recording.storageKind.label)
+            append(if (recording.inDrive) "In Google Drive" else recording.storageKind.label)
+            recording.upload?.let { append(" · ").append(it.label) }
         }
         Text(text = info, style = SlateTheme.typography.metaTabular, color = colors.inkSecondary)
         if (recording.errorMessage.isNotBlank()) {
@@ -859,26 +887,23 @@ internal fun RecordingActionPanel(
         }
         Spacer(Modifier.height(SlateSpace.s20))
         SlateActionRow {
-            if (recording.bytesWritten > 0L) {
+            if (recording.canPlay) {
                 val playLabel = when {
                     recording.isRecording -> "Watch from start"
                     recording.positionMs > 15_000L && !recording.watched -> "Resume"
                     else -> "Play"
                 }
-                SlateActionButton(onClick = onPlay, modifier = Modifier.focusRequester(first)) { ink ->
+                SlateActionButton(onClick = onPlay, modifier = focusIf(0)) { ink ->
                     ActionLabel(playLabel, ink)
                 }
             }
             if (recording.isRecording) {
-                SlateActionButton(
-                    onClick = onStop,
-                    modifier = if (recording.bytesWritten <= 0L) Modifier.focusRequester(first) else Modifier,
-                ) { ink -> ActionLabel("Stop recording", ink) }
+                SlateActionButton(onClick = onStop, modifier = focusIf(1)) { ink -> ActionLabel("Stop recording", ink) }
             }
-            SlateActionButton(
-                onClick = onDelete,
-                modifier = if (recording.bytesWritten <= 0L && !recording.isRecording) Modifier.focusRequester(first) else Modifier,
-            ) { ink -> ActionLabel("Delete", ink) }
+            if (retry) {
+                SlateActionButton(onClick = onRetryUpload, modifier = focusIf(2)) { ink -> ActionLabel("Retry upload", ink) }
+            }
+            SlateActionButton(onClick = onDelete, modifier = focusIf(3)) { ink -> ActionLabel("Delete", ink) }
         }
     }
 }
@@ -990,6 +1015,7 @@ internal fun buildRecordingCaption(rec: DvrRecordingModel): String = buildString
         append(" · ${formatMinutes(mins)}")
     }
     if (rec.bytesWritten > 0L) append(" · ${DvrFormatting.formatBytes(rec.bytesWritten)}")
+    if (rec.inDrive) append(" · In Google Drive")
     if (rec.watched) append(" · Watched")
 }
 

@@ -61,6 +61,7 @@ import com.slate.tv.domain.CatalogSource
 import com.slate.tv.domain.ChannelGroupModel
 import com.slate.tv.domain.DvrFormatting
 import com.slate.tv.domain.DvrSettings
+import com.slate.tv.domain.DvrStorageKind
 import com.slate.tv.domain.PlaybackSettings
 import com.slate.tv.domain.ProfileModel
 import com.slate.tv.domain.SlateRepositoryContract
@@ -580,7 +581,7 @@ fun SettingsScreen(
             val storageLabel = activeVol?.let { if (it.available) it.label else "${it.label} (Offline)" }
                 ?: "TV internal storage"
             val storageChoices = dvrVolumes.map { vol ->
-                val free = if (vol.available) {
+                val free = vol.spaceNote ?: if (vol.available) {
                     "${DvrFormatting.formatBytes(vol.freeBytes)} · ${DvrFormatting.formatEstimatedHours(vol.freeBytes)}"
                 } else {
                     "Offline"
@@ -618,7 +619,11 @@ fun SettingsScreen(
                 key = "dvr_storage",
                 label = "Save to",
                 value = storageLabel,
-                help = "Where new downloads and recordings go: this TV, a USB/SD drive, or a network folder.",
+                help = if (dvrVolumes.any { it.kind == DvrStorageKind.GOOGLE_DRIVE }) {
+                    "Where new recordings and downloads go. With Google Drive, downloads stay on this TV."
+                } else {
+                    "Where new downloads and recordings go: this TV, a USB/SD drive, or a network folder."
+                },
             ) { openRowKey = "dvr_storage" }
             choices["dvr_storage"] = OpenChoice(
                 rowKey = "dvr_storage",
@@ -905,11 +910,13 @@ fun SettingsScreen(
                         ) {
                             rows.forEach { row ->
                                 if (row.key == STORAGE_BLOCK) {
-                                    val volume = dvrVolumes.firstOrNull { it.id == dvrSettings?.storageId }
-                                        ?: dvrVolumes.firstOrNull()
+                                    // This TV's own space: what is in Drive takes none of it
+                                    val volume = dvrVolumes.firstOrNull {
+                                        it.id == dvrSettings?.storageId && it.kind != DvrStorageKind.GOOGLE_DRIVE
+                                    } ?: dvrVolumes.firstOrNull()
                                     StorageBlock(
                                         downloads = downloads?.let { downloadBytes },
-                                        recordings = recordings.sumOf { it.bytesWritten },
+                                        recordings = recordings.filterNot { it.inDrive }.sumOf { it.bytesWritten },
                                         free = volume?.takeIf { it.available }?.freeBytes,
                                     )
                                     return@forEach
