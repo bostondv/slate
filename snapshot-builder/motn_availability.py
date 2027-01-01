@@ -781,7 +781,7 @@ def apply_to_items(items: List[Dict[str, Any]], cache: Dict[str, Any]) -> Dict[s
             updated += 1
             cleared = old_pm & ~new_pm
             if cleared:
-                removed_bits += cleared.bit_count()
+                removed_bits += bin(cleared).count("1")  # int.bit_count needs Python 3.10
             item["pm"] = new_pm
 
     missing: List[Dict[str, Any]] = []
